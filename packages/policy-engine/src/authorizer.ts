@@ -21,6 +21,16 @@ export type EgressAuthorizationRequest = {
   context: EgressExceptionContext;
 };
 
+/**
+ * Whether the operator refuses a destination outright, public ones included.
+ * Only an explicit `forbid` refuses: public egress stays open when no rule
+ * speaks about it.
+ */
+export type RequestAuthorizationRequest = {
+  action: 'request';
+  context: EgressExceptionContext;
+};
+
 /** ADR-024 §1: capabilities a session can ask for, which the operator grants. */
 export type CapabilityAction =
   | 'cdp.attach'
@@ -46,6 +56,7 @@ export type CookieHandoffAuthorizationRequest = {
 
 export type AuthorizationRequest =
   | ActAuthorizationRequest
+  | RequestAuthorizationRequest
   | EgressAuthorizationRequest
   | CapabilityAuthorizationRequest
   | CookieHandoffAuthorizationRequest;
@@ -60,6 +71,13 @@ export interface Authorizer {
   readonly version: string;
   decide(request: AuthorizationRequest): PolicyDecision;
 }
+
+/** The answer for a destination no operator rule refuses. */
+export const REQUEST_NOT_FORBIDDEN: PolicyDecision = Object.freeze({
+  allowed: true,
+  reason: 'public addresses are not blocked by the floor',
+  ruleMatched: 'floor.public',
+});
 
 /** The three-valued approval outcome from the two `act` questions. */
 export function approvalModeOf(
@@ -77,5 +95,7 @@ export function egressExceptionsOf(authorizer: Authorizer): EgressExceptions {
       authorizer.decide({ action: 'request.loopback', context }).allowed,
     allowPrivate: (context: EgressExceptionContext) =>
       authorizer.decide({ action: 'request.private', context }).allowed,
+    allowRequest: (context: EgressExceptionContext) =>
+      authorizer.decide({ action: 'request', context }).allowed,
   });
 }

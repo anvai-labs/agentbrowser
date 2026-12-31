@@ -445,7 +445,10 @@ class ConnectionAttempt {
         return Object.freeze(parsed);
       });
       await this.external('addressPolicy', () =>
-        this.options.checkAddresses(validated.map((entry) => entry.address))
+        this.options.checkAddresses(
+          validated.map((entry) => entry.address),
+          { hostname: destination.hostname, port: destination.port }
+        )
       );
       this.assertActive();
       const selected = validated[0];

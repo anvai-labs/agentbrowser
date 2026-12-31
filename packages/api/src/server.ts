@@ -53,6 +53,7 @@ import type { StructuredLogger } from '@agentbrowser/core';
 import { InMemoryTracer, MetricsRegistry, type SecretManager } from '@agentbrowser/core';
 import type { BrowserEngine } from '@agentbrowser/engine';
 import { LoginBrowserError } from '@agentbrowser/engine-playwright';
+import { effectivePort } from '@agentbrowser/policy';
 import type { AgentCapability, SessionPolicy } from '@agentbrowser/protocol';
 import {
   agentModeAllows,
@@ -1336,6 +1337,9 @@ export async function buildServer(options: ServerOptions = {}): Promise<FastifyI
       // TD-BROWSER-15 phase 5: the policy query surface. Answers by
       // enumeration, never by resolution; bounded per tenant.
       // ------------------------------------------------------------------
+      const CHECK_ACT_CONTEXT = ['effect', 'matchedRule', 'hostname', 'action', 'role', 'name'];
+      const isPort = (value: unknown): value is number =>
+        Number.isInteger(value) && (value as number) >= 1 && (value as number) <= 65_535;
       const CHECK_ACTIONS = new Set([
         'request',
         'request.loopback',
@@ -1606,6 +1610,7 @@ export async function buildServer(options: ServerOptions = {}): Promise<FastifyI
           | {
               action?: unknown;
               target?: unknown;
+              port?: unknown;
               url?: unknown;
               context?: unknown;
               tenantId?: unknown;
@@ -1621,24 +1626,24 @@ export async function buildServer(options: ServerOptions = {}): Promise<FastifyI
             },
           });
         }
+        const invalid = (message: string) =>
+          reply.status(400).send({ error: { code: 'INVALID_REQUEST', message, retryable: false } });
         let target = typeof body?.target === 'string' ? body.target : undefined;
+        let port = body?.port;
         if (target === undefined && typeof body?.url === 'string') {
           try {
             target = new URL(body.url).hostname;
+            port ??= effectivePort(body.url);
           } catch {
-            return reply.status(400).send({
-              error: {
-                code: 'INVALID_REQUEST',
-                message: 'url must be a valid URL',
-                retryable: false,
-              },
-            });
+            return invalid('url must be a valid URL');
           }
         }
+        if (port !== undefined && !isPort(port))
+          return invalid('port must be an integer from 1 to 65535');
         // A caller cannot smuggle a tenant: the authenticated tenant decides.
         const context =
           body?.context !== null && typeof body?.context === 'object'
-            ? (body.context as { effect?: unknown; matchedRule?: unknown })
+            ? (body.context as Record<string, unknown>)
             : {};
         return {
           action,
@@ -1646,12 +1651,13 @@ export async function buildServer(options: ServerOptions = {}): Promise<FastifyI
           answers: service.policyCheck({
             action: action as never,
             ...(target !== undefined ? { target } : {}),
-            context: {
-              ...(typeof context.effect === 'string' ? { effect: context.effect } : {}),
-              ...(typeof context.matchedRule === 'string'
-                ? { matchedRule: context.matchedRule }
-                : {}),
-            },
+            ...(port !== undefined ? { port } : {}),
+            context: Object.fromEntries(
+              CHECK_ACT_CONTEXT.flatMap((key) => {
+                const value = context[key];
+                return typeof value === 'string' ? [[key, value]] : [];
+              })
+            ),
             ...(() => {
               const tenant = tenantOf(request);
               return tenant !== undefined ? { tenantId: tenant } : {};

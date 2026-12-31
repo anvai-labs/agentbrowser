@@ -61,12 +61,24 @@ describe('ActionRiskPolicy.classify', () => {
     });
     expect(
       policy.classify({ action: 'fill', url: 'https://x.example/', element: el('Pay') })
-    ).toEqual({ effect: 'transaction', rule: { id: 'pay-button', decision: 'deny' } });
+    ).toEqual({
+      effect: 'transaction',
+      rule: { id: 'pay-button', decision: 'deny' },
+      hostname: 'x.example',
+      action: 'fill',
+      role: 'button',
+      name: 'Pay',
+    });
     expect(policy.classify({ action: 'click', url: 'https://shop.example/' })).toEqual({
       effect: 'transaction',
       rule: { id: 'rule-0' },
+      hostname: 'shop.example',
+      action: 'click',
     });
-    expect(policy.classify({ action: 'hover', url: 'about:blank' })).toEqual({ effect: 'read' });
+    expect(policy.classify({ action: 'hover', url: 'about:blank' })).toEqual({
+      effect: 'read',
+      action: 'hover',
+    });
   });
 
   it.each([

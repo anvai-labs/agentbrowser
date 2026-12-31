@@ -9,7 +9,7 @@ import {
   type ScopeAssetHost,
   STATIC_ASSET_TYPES,
 } from '@agentbrowser/core';
-import { NetworkPolicyError } from './network-policy.js';
+import { type EgressDestination, NetworkPolicyError } from './network-policy.js';
 import { RotationAdvisor, type RotationAdvisory } from './scope-rotation.js';
 
 /**
@@ -365,7 +365,7 @@ export class EngagementScopePolicy {
       checkRedirectChain?(requests: Array<{ url: string; hostname?: string }>): Promise<void>;
       checkResponse?(response: { headers: Record<string, string> }): Promise<void>;
       checkBodySize?(bytes: number): Promise<void>;
-      checkResolvedAddresses?(addresses: string[]): Promise<void>;
+      checkResolvedAddresses?(addresses: string[], destination?: EgressDestination): Promise<void>;
     },
     scope: EngagementScopeOptions
   ) {
@@ -1066,9 +1066,12 @@ export class EngagementScopePolicy {
     }
   }
 
-  async checkResolvedAddresses(addresses: string[]): Promise<void> {
+  async checkResolvedAddresses(
+    addresses: string[],
+    destination?: EgressDestination
+  ): Promise<void> {
     if (this.base.checkResolvedAddresses !== undefined) {
-      await this.base.checkResolvedAddresses(addresses);
+      await this.base.checkResolvedAddresses(addresses, destination);
     }
   }
 }

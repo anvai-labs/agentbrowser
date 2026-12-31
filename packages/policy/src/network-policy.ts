@@ -6,7 +6,7 @@
  */
 
 import { BlockList, isIP } from 'node:net';
-import { RingBuffer, usableHost } from '@agentbrowser/core';
+import { canonicalHostname, policyHost, RingBuffer, usableHost } from '@agentbrowser/core';
 import { classifyIPAddress, isMetadataHostname } from './ip-address.js';
 
 export interface NetworkPolicyOptions {
@@ -44,6 +44,10 @@ export interface EgressExceptionContext {
   addressClasses: Array<'loopback' | 'private'>;
   /** What makes it private: the address as written and each private embedded IPv4. */
   privateSources: Array<{ address: string; type: 'ipv4' | 'ipv6' }>;
+  /** The hostname the request named, in both phases; absent when the caller did not say. */
+  host?: string;
+  /** The effective destination port; absent when the caller did not say. */
+  port?: number;
   /**
    * TD-BROWSER-15 phase 4: the session's tenant, injected by the service when
    * it binds an authorizer to a session. NetworkPolicy never sets it; the
@@ -57,6 +61,17 @@ export interface EgressExceptionContext {
 export interface EgressExceptions {
   allowLoopback(context: EgressExceptionContext): boolean;
   allowPrivate(context: EgressExceptionContext): boolean;
+  /**
+   * Whether the operator lets this destination be reached at all, asked of every
+   * destination the blocks above admit. Absent: no operator rule can refuse one.
+   */
+  allowRequest?(context: EgressExceptionContext): boolean;
+}
+
+/** What a resolved address was looked up for. */
+export interface EgressDestination {
+  readonly hostname: string;
+  readonly port?: number;
 }
 
 export interface NetworkRequest {
@@ -68,7 +83,10 @@ export interface NetworkRequest {
 /** TCP-only authorization: never substitute a fabricated URL for a request. */
 export interface DestinationPolicy {
   checkDestination(destination: Readonly<{ hostname: string; port: number }>): Promise<void>;
-  checkResolvedAddresses(addresses: readonly string[]): Promise<void>;
+  checkResolvedAddresses(
+    addresses: readonly string[],
+    destination?: EgressDestination
+  ): Promise<void>;
 }
 
 export interface GatewayPolicyOptions {
@@ -170,12 +188,32 @@ export class NetworkPolicy {
     phase: EgressExceptionContext['phase'],
     target: string,
     address: ReturnType<typeof classifyIPAddress>,
+    destination: EgressDestination | undefined,
     loopbackByName = false
   ): EgressExceptionContext {
     const addressClasses: EgressExceptionContext['addressClasses'] = [];
     if (address?.loopback || loopbackByName) addressClasses.push('loopback');
     if (address?.privateIP) addressClasses.push('private');
-    return { phase, target, addressClasses, privateSources: address?.privateSources ?? [] };
+    return {
+      phase,
+      target,
+      addressClasses,
+      privateSources: address?.privateSources ?? [],
+      ...(destination !== undefined ? { host: policyHost(destination.hostname) } : {}),
+      ...(destination?.port !== undefined ? { port: destination.port } : {}),
+    };
+  }
+
+  /** The operator's own refusal, asked last so a fixed block keeps its own rule id. */
+  private checkOperatorRule(context: EgressExceptionContext): void {
+    if (this.exceptions.allowRequest === undefined) return;
+    if (this.exceptions.allowRequest(context) === true) return;
+    throw new NetworkPolicyError(
+      'POLICY_DENIED',
+      `Operator policy forbids requests to ${context.host ?? context.target}`,
+      false,
+      { hostname: context.host ?? context.target, rule: 'requestForbidden' }
+    );
   }
 
   /**
@@ -183,11 +221,13 @@ export class NetworkPolicy {
    */
   async checkRequest(request: NetworkRequest): Promise<void> {
     const { hostname } = request;
-    this.checkHostname(hostname);
+    const port = effectivePort(request.url);
+    this.checkDestinationHost({ hostname, ...(port !== undefined ? { port } : {}) });
     if (this.options.enableLogging) this.logRequest({ ...request, action: 'allowed' });
   }
 
-  private checkHostname(hostname: string): void {
+  private checkDestinationHost(destination: EgressDestination): void {
+    const hostname = canonicalHostname(destination.hostname);
     const address = classifyIPAddress(hostname);
     // Do not fall through as a DNS name after rejecting malformed IP syntax.
     // Raw dotted quads with leading zeroes are ambiguous; URL callers already
@@ -199,12 +239,17 @@ export class NetworkPolicy {
     }
 
     const loopbackByName = hostname === 'localhost' || hostname === 'localhost.localdomain';
+    const context = this.exceptionContext(
+      'hostname',
+      hostname,
+      address,
+      destination,
+      loopbackByName
+    );
     if (
       this.options.blockLoopback &&
       (address?.loopback || loopbackByName) &&
-      this.exceptions.allowLoopback(
-        this.exceptionContext('hostname', hostname, address, loopbackByName)
-      ) !== true
+      this.exceptions.allowLoopback(context) !== true
     ) {
       throw new NetworkPolicyError(
         'POLICY_DENIED',
@@ -216,8 +261,8 @@ export class NetworkPolicy {
 
     if (
       this.options.blockPrivateIPs &&
-      address?.privateIP &&
-      this.exceptions.allowPrivate(this.exceptionContext('hostname', hostname, address)) !== true
+      context.privateSources.length > 0 &&
+      this.exceptions.allowPrivate(context) !== true
     ) {
       throw new NetworkPolicyError(
         'POLICY_DENIED',
@@ -235,6 +280,7 @@ export class NetworkPolicy {
         { hostname, rule: 'blockMetadata' }
       );
     }
+    this.checkOperatorRule(context);
   }
 
   /**
@@ -269,7 +315,10 @@ export class NetworkPolicy {
    * DNS-rebinding gate: validate every resolved address against the
    * loopback/private/metadata IP checks, regardless of the hostname.
    */
-  async checkResolvedAddresses(addresses: string[]): Promise<void> {
+  async checkResolvedAddresses(
+    addresses: string[],
+    destination?: EgressDestination
+  ): Promise<void> {
     if (addresses.length === 0) {
       throw new NetworkPolicyError('POLICY_DENIED', 'No resolved addresses', false, {
         rule: 'resolvedAddressInvalid',
@@ -282,12 +331,11 @@ export class NetworkPolicy {
           rule: 'resolvedAddressInvalid',
         });
       }
+      const context = this.exceptionContext('resolved', address, classification, destination);
       if (
         this.options.blockLoopback &&
         classification.loopback &&
-        this.exceptions.allowLoopback(
-          this.exceptionContext('resolved', address, classification)
-        ) !== true
+        this.exceptions.allowLoopback(context) !== true
       ) {
         throw new NetworkPolicyError(
           'POLICY_DENIED',
@@ -298,9 +346,8 @@ export class NetworkPolicy {
       }
       if (
         this.options.blockPrivateIPs &&
-        classification.privateIP &&
-        this.exceptions.allowPrivate(this.exceptionContext('resolved', address, classification)) !==
-          true
+        context.privateSources.length > 0 &&
+        this.exceptions.allowPrivate(context) !== true
       ) {
         throw new NetworkPolicyError(
           'POLICY_DENIED',
@@ -317,6 +364,7 @@ export class NetworkPolicy {
           { address, rule: 'resolvedMetadata' }
         );
       }
+      this.checkOperatorRule(context);
     }
   }
 
@@ -433,14 +481,15 @@ export class NetworkPolicy {
       ...(this.customExceptions ? { exceptions: this.customExceptions } : {}),
     });
     Object.freeze(snapshot.options);
-    const checkHostname = snapshot.checkHostname.bind(snapshot);
+    const checkHost = snapshot.checkDestinationHost.bind(snapshot);
     const checkAddresses = snapshot.checkResolvedAddresses.bind(snapshot);
     const destinationPolicy: DestinationPolicy = Object.freeze({
       async checkDestination({ hostname, port }: Readonly<{ hostname: string; port: number }>) {
         allowedPorts(port);
-        checkHostname(hostname.toLowerCase());
+        checkHost({ hostname: hostname.toLowerCase(), port });
       },
-      checkResolvedAddresses: (addresses: readonly string[]) => checkAddresses([...addresses]),
+      checkResolvedAddresses: (addresses: readonly string[], destination?: EgressDestination) =>
+        checkAddresses([...addresses], destination),
     });
     Object.freeze(snapshot);
     return Object.freeze({
@@ -487,6 +536,20 @@ export class NetworkPolicy {
       this.exceptions = exceptions;
     }
   }
+}
+
+const DEFAULT_PORTS: Readonly<Record<string, number>> = {
+  'http:': 80,
+  'ws:': 80,
+  'https:': 443,
+  'wss:': 443,
+};
+
+/** The port a URL connects to; undefined when it is absent, malformed or has no network port. */
+export function effectivePort(url: string | undefined): number | undefined {
+  if (url === undefined || !URL.canParse(url)) return undefined;
+  const { port, protocol } = new URL(url);
+  return port === '' ? DEFAULT_PORTS[protocol] : Number(port);
 }
 
 /**
@@ -563,8 +626,11 @@ export class SessionHostPolicy {
   async checkRedirectChain(requests: RedirectRequest[]): Promise<void> {
     await this.base.checkRedirectChain(requests);
   }
-  async checkResolvedAddresses(addresses: string[]): Promise<void> {
-    await this.base.checkResolvedAddresses(addresses);
+  async checkResolvedAddresses(
+    addresses: string[],
+    destination?: EgressDestination
+  ): Promise<void> {
+    await this.base.checkResolvedAddresses(addresses, destination);
   }
 
   async checkRequest(request: { hostname: string; url?: string }): Promise<void> {
@@ -667,7 +733,8 @@ class HostRules {
     }
   }
 
-  check(hostname: string): void {
+  check(requested: string): void {
+    const hostname = canonicalHostname(requested);
     if (this.blockedExact.has(hostname) || this.matchesSuffix(this.blockedSuffixes, hostname)) {
       throw new NetworkPolicyError(
         'POLICY_DENIED',

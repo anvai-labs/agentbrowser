@@ -29,6 +29,8 @@ function bindTenant(request: AuthorizationRequest, tenantId: string): Authorizat
     case 'act':
     case 'act.unattended':
       return { action: request.action, context: { ...request.context, tenantId } };
+    case 'request':
+      return { action: request.action, context: { ...request.context, tenantId } };
     case 'request.loopback':
     case 'request.private':
       return { action: request.action, context: { ...request.context, tenantId } };

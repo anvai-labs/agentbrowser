@@ -5,6 +5,31 @@ All notable changes to **AgentBrowser** are documented here. The format is based
 built by `.github/workflows/release.yml` (binaries + server tarballs on GitHub Releases;
 `@anvailabs/agentbrowser-mcp` on npm from 1.7.0 — [ADR-014](docs/adr/014-npm-distribution.md)).
 
+## [Unreleased]
+
+### Fixed
+
+- **`localhost` loads once loopback is allowed.** It resolves to `::1` and `127.0.0.1`, and `::1`
+  was also refused as a private address. A loopback address is now decided by the loopback rule
+  alone.
+- **Policy rules that were silently ignored now apply:** a `forbid` on `request`, and `act` rules
+  keyed on `hostname`, `action`, `role` or `name`. **Check your policy file before upgrading:** a
+  `forbid` that names no action now also blocks public browsing for whoever it matches.
+- **A trailing dot no longer slips past host rules.** `evil.example.` is now treated as
+  `evil.example` by policy rules, approval rules and a session's `blockedHosts`.
+- **Malformed Unicode can no longer disable the policy engine.** An unpaired surrogate in a policy
+  question made every later decision deny until restart.
+
+### Added
+
+- Egress rules can use `context.host` and `context.port`, so a policy can open one local port.
+  `policy check` accepts a port and the `act` attributes on every surface.
+
+### Changed
+
+- A policy whose conditions are always false (for example, a misspelled attribute behind `has`) refuses
+  startup. The `Session` and `Host` attributes that were never supplied left the schema.
+
 ## [1.35.1] — 2026-11-10
 
 ### Fixed

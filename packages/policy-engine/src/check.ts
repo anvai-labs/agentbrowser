@@ -1,7 +1,17 @@
-import { usableHost } from '@agentbrowser/core';
-import { classifyIPAddress, isMetadataHostname } from '@agentbrowser/policy';
+import { isIPv6 } from 'node:net';
+import { domainToASCII } from 'node:url';
+import { policyHost, usableHost } from '@agentbrowser/core';
+import {
+  classifyIPAddress,
+  type EgressExceptionContext,
+  isMetadataHostname,
+} from '@agentbrowser/policy';
 import type { PolicyDecision } from '@agentbrowser/protocol';
-import type { Authorizer, CapabilityAction } from './authorizer.js';
+import {
+  type Authorizer,
+  type CapabilityAction,
+  REQUEST_NOT_FORBIDDEN as FLOOR_PUBLIC,
+} from './authorizer.js';
 
 /**
  * TD-BROWSER-15 phase 5: the query surface's decision engine. `policy check`
@@ -29,8 +39,17 @@ export interface PolicyCheckRequest {
   action: CheckAction;
   /** An IP literal or a hostname; never resolved. */
   target?: string;
-  /** Declared act context (effect, matchedRule). */
-  context?: { effect?: string; matchedRule?: string };
+  /** The destination port; 443 (https) when absent, as enforcement always has one. */
+  port?: number;
+  /** Declared act context. */
+  context?: {
+    effect?: string;
+    matchedRule?: string;
+    hostname?: string;
+    action?: string;
+    role?: string;
+    name?: string;
+  };
   /** The tenant the question is asked for: the caller's authenticated one. */
   tenantId?: string;
 }
@@ -43,12 +62,6 @@ export interface PolicyCheckSetAnswer {
 
 export type PolicyCheckAnswer = PolicyCheckSetAnswer[];
 
-/** The reporting id for a fact of the floor, not an authorizer rule. */
-const FLOOR_PUBLIC: PolicyDecision = Object.freeze({
-  allowed: true,
-  reason: 'public addresses are not blocked by the floor',
-  ruleMatched: 'floor.public',
-});
 const FLOOR_INVALID_IP: PolicyDecision = Object.freeze({
   allowed: false,
   reason: 'not a valid IP literal or hostname',
@@ -68,11 +81,12 @@ export function policyCheck(
   const tenant = request.tenantId === undefined ? undefined : { tenantId: request.tenantId };
 
   if (request.action === 'act' || request.action === 'act.unattended') {
+    const { effect, matchedRule, hostname, ...subject } = request.context ?? {};
     const classification = {
-      effect: (request.context?.effect ?? 'unknown') as never,
-      ...(request.context?.matchedRule !== undefined
-        ? { rule: { id: request.context.matchedRule } }
-        : {}),
+      ...subject,
+      ...(hostname !== undefined ? { hostname: policyHost(hostname) } : {}),
+      effect: (effect ?? 'unknown') as never,
+      ...(matchedRule !== undefined ? { rule: { id: matchedRule } } : {}),
       ...tenant,
     };
     return [
@@ -126,35 +140,57 @@ export function policyCheck(
     ];
   }
 
-  const target = request.target ?? '';
-  const bare = target.replace(/^\[|\]$/g, '');
+  // Spelled as enforcement spells it: a URL hostname, IPv6 literals bracketed.
+  const requested = request.target ?? '';
+  const host = asciiHost(policyHost(requested));
+  if (host === undefined || (requested.startsWith('[') && !isIPv6(host)))
+    return one('invalid', FLOOR_INVALID_IP);
+  const target = isIPv6(host) ? `[${host}]` : host;
   // Refuse what enforcement refuses (review finding 4): a caller-supplied
   // prefix length, and IP-literal-SHAPED text that does not classify — the
-  // dotted-quad and bracket/percent guards mirror NetworkPolicy.checkHostname.
-  if (target.includes('/')) {
-    return [{ classSet: 'invalid', answer: { kind: 'decision', decision: FLOOR_INVALID_IP } }];
-  }
-  const classification = classifyIPAddress(bare);
+  // dotted-quad and bracket/percent guards mirror NetworkPolicy.
+  if (target.includes('/')) return one('invalid', FLOOR_INVALID_IP);
+  const classification = classifyIPAddress(host);
   // Colon/bracket/percent forms that do not classify, and dotted-quad shapes
   // that do not (leading zeroes are ambiguous; URL callers normalize). The
   // quad guard is exactly four groups, mirroring NetworkPolicy's regex —
   // 1.2.3 and 1.2.3.4.5 remain hostnames (review round 2, B).
-  if (classification === undefined && (/[:[\]%]/.test(target) || /^\d+(\.\d+){3}$/.test(target))) {
-    return [{ classSet: 'invalid', answer: { kind: 'decision', decision: FLOOR_INVALID_IP } }];
-  }
+  if (classification === undefined && (/[:[\]%]/.test(target) || /^\d+(\.\d+){3}$/.test(target)))
+    return one('invalid', FLOOR_INVALID_IP);
+
+  const byName = (addressClasses: AddressClasses): EgressExceptionContext => ({
+    phase: 'hostname',
+    target,
+    addressClasses,
+    privateSources: classification?.privateSources ?? [],
+    host,
+    port: request.port ?? DEFAULT_PORT,
+    ...tenant,
+  });
+  const byAddress = (address: string): EgressExceptionContext => {
+    const resolved = classifyIPAddress(address);
+    return {
+      ...byName(classesOf(resolved)),
+      phase: 'resolved',
+      target: address,
+      privateSources: resolved?.privateSources ?? [],
+    };
+  };
+  const decide = (...contexts: EgressExceptionContext[]) =>
+    egressDecision(authorizer, request.action, contexts);
 
   if (classification === undefined) {
     // A hostname (or empty): name-level rules first.
-    if (target !== '' && isMetadataHostname(bare.toLowerCase())) {
-      return [{ classSet: 'name', answer: { kind: 'decision', decision: FLOOR_METADATA } }];
-    }
-    const nameLevel = nameLevelDecision(authorizer, request, bare, tenant);
-    if (nameLevel !== undefined)
-      return [{ classSet: 'name', answer: { kind: 'decision', decision: nameLevel } }];
+    if (target !== '' && isMetadataHostname(target)) return one('name', FLOOR_METADATA);
+    if (LOOPBACK_NAMES.has(target) && request.action !== 'request.private')
+      return one('name', decide(byName(['loopback']), byAddress('::1'), byAddress('127.0.0.1')));
+    const named = decide(byName([]));
+    if (!named.allowed) return one('name', named);
     // The class sets the classifier can produce for a resolved address. The
-    // public set needs no address; the others genuinely depend on it.
+    // public set needs no particular address (the name stands in for it); the
+    // others genuinely depend on it.
     return [
-      { classSet: 'public', answer: { kind: 'decision', decision: FLOOR_PUBLIC } },
+      ...one('public', decide(byName([]), byAddress(host))),
       { classSet: 'loopback', answer: { kind: 'depends-on-resolution' } },
       { classSet: 'private', answer: { kind: 'depends-on-resolution' } },
       { classSet: 'loopback+private', answer: { kind: 'depends-on-resolution' } },
@@ -162,87 +198,62 @@ export function policyCheck(
   }
 
   // An IP literal: classified for real, answered as enforcement would.
-  if (classification.metadata) {
-    return [{ classSet: 'literal', answer: { kind: 'decision', decision: FLOOR_METADATA } }];
-  }
-  const classes: Array<'loopback' | 'private'> = [
-    ...(classification.loopback ? (['loopback'] as const) : []),
-    ...(classification.privateIP && classification.privateSources.length > 0
-      ? (['private'] as const)
-      : []),
-  ];
-  const setLabel = classes.join('+') || 'public';
-  if (classes.length === 0) {
-    return [{ classSet: setLabel, answer: { kind: 'decision', decision: FLOOR_PUBLIC } }];
-  }
-  const decision =
-    request.action === 'request.loopback' && !classification.loopback
+  if (classification.metadata) return one('literal', FLOOR_METADATA);
+  const classes = classesOf(classification);
+  return one(
+    classes.join('+') || 'public',
+    request.action === 'request.loopback' && classes.length > 0 && !classification.loopback
       ? { allowed: false, reason: 'not a loopback address', ruleMatched: 'env.block-loopback' }
-      : literalDecision(authorizer, request, classification, classes, tenant);
-  return [{ classSet: setLabel, answer: { kind: 'decision', decision } }];
+      : decide(byName(classes), byAddress(host))
+  );
 }
 
-type Classification = NonNullable<ReturnType<typeof classifyIPAddress>>;
+type AddressClasses = EgressExceptionContext['addressClasses'];
+
+const DEFAULT_PORT = 443;
+
+/** An internationalized name as a URL carries it; undefined when it has no such form. */
+const asciiHost = (host: string): string | undefined =>
+  /[^\0-\x7f]/.test(host) ? domainToASCII(host) || undefined : host;
+
+const LOOPBACK_NAMES = new Set(['localhost', 'localhost.localdomain']);
+
+const one = (classSet: string, decision: PolicyDecision): PolicyCheckAnswer => [
+  { classSet, answer: { kind: 'decision', decision } },
+];
+
+const classesOf = (address: ReturnType<typeof classifyIPAddress>): AddressClasses => [
+  ...(address?.loopback ? (['loopback'] as const) : []),
+  ...(address?.privateIP ? (['private'] as const) : []),
+];
 
 /**
- * The enforcement ask for a classified literal, mirrored exactly: phase
- * `hostname` (the literal IS the hostname), the FULL computed class set, and
- * every private source at once — the authorizer performs the per-source
- * split. Policies conditioning on phase or addressClasses therefore see the
- * same context from check as from enforcement (review finding 3).
+ * What enforcement decides: it asks by name and then by resolved address, and
+ * both must pass — first the exception each address class needs, then the
+ * operator's own `request` rule. A question about one exception action is asked
+ * by name only; just `request` means "may I go there".
  */
-function literalDecision(
+function egressDecision(
   authorizer: Authorizer,
-  request: PolicyCheckRequest,
-  classification: Classification,
-  classes: Array<'loopback' | 'private'>,
-  tenant: { tenantId: string } | undefined
+  action: CheckAction,
+  contexts: EgressExceptionContext[]
 ): PolicyDecision {
-  const context = {
-    phase: 'hostname' as const,
-    // The target exactly as the caller gave it — brackets included — matching
-    // what NetworkPolicy.checkHostname passes through (review round 2, A).
-    target: request.target ?? classification.address,
-    addressClasses: classes,
-    privateSources: classification.privateSources,
-    ...(tenant ?? {}),
-  };
-  if (classes.includes('loopback')) {
-    const loopback = authorizer.decide({ action: 'request.loopback', context });
-    if (!loopback.allowed) return loopback;
+  let granted = FLOOR_PUBLIC;
+  for (const context of action === 'request' ? contexts : contexts.slice(0, 1)) {
+    if (context.addressClasses.includes('loopback')) {
+      granted = authorizer.decide({ action: 'request.loopback', context });
+      if (!granted.allowed) return granted;
+    }
+    // `::1` is classed private too, but the loopback rule alone decides it.
+    if (context.privateSources.length > 0) {
+      granted = authorizer.decide({ action: 'request.private', context });
+      if (!granted.allowed) return granted;
+    }
+    if (action !== 'request') continue;
+    const operator = authorizer.decide({ action: 'request', context });
+    if (!operator.allowed) return operator;
   }
-  if (classes.includes('private')) {
-    return authorizer.decide({ action: 'request.private', context });
-  }
-  return FLOOR_PUBLIC;
-}
-
-/**
- * Name-level answers: a loopback NAME asks the loopback question at the
- * hostname phase. Other names have no name-level answer (the sets follow).
- */
-function nameLevelDecision(
-  authorizer: Authorizer,
-  request: PolicyCheckRequest,
-  hostname: string,
-  tenant: { tenantId: string } | undefined
-): PolicyDecision | undefined {
-  const named =
-    hostname !== '' &&
-    classifyIPAddress(hostname) === undefined &&
-    /^(localhost|localhost\.localdomain)$/i.test(hostname);
-  if (!named) return undefined;
-  if (request.action === 'request.private') return undefined;
-  return authorizer.decide({
-    action: 'request.loopback',
-    context: {
-      phase: 'hostname',
-      target: hostname,
-      addressClasses: ['loopback'],
-      privateSources: [],
-      ...(tenant ?? {}),
-    },
-  });
+  return granted;
 }
 
 function isCapability(action: CheckAction): action is CapabilityAction {

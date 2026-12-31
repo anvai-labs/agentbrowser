@@ -29,6 +29,7 @@ describe('NetworkPolicy egress exceptions hook', () => {
       target: 'localhost',
       addressClasses: ['loopback'],
       privateSources: [],
+      host: 'localhost',
     });
   });
 

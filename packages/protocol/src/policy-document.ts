@@ -24,27 +24,20 @@ export const CEDAR_SCHEMA_VERSION = 'agentbrowser-cedar/v1';
 export const CEDAR_SCHEMA = `namespace AgentBrowser {
   entity Tenant;
 
-  entity Session in [Tenant] = {
-    engine?: String,
-    cdpAttach?: Bool,
-    controlMode?: String,
-    headless?: Bool,
-  };
+  entity Session in [Tenant];
 
-  entity Host = {
-    domain?: String,
-  };
+  entity Host;
 
   action "request", "request.loopback" appliesTo {
     principal: [Session],
     resource: [Host],
-    context: { phase: String, target: String, addressClasses: Set<String>, tenantId?: String },
+    context: { phase: String, target: String, addressClasses: Set<String>, host?: String, port?: Long, tenantId?: String },
   };
 
   action "request.private" appliesTo {
     principal: [Session],
     resource: [Host],
-    context: { phase: String, target: String, addressClasses: Set<String>, ip?: ipaddr, tenantId?: String },
+    context: { phase: String, target: String, addressClasses: Set<String>, host?: String, port?: Long, ip?: ipaddr, tenantId?: String },
   };
 
   action "act", "act.unattended" appliesTo {

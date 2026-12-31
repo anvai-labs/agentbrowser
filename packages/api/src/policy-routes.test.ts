@@ -35,6 +35,18 @@ beforeAll(async () => {
           cedar:
             '@rule("operator.loopback") permit(principal, action == AgentBrowser::Action::"request.loopback", resource) when { principal in AgentBrowser::Tenant::"local" };',
         },
+        {
+          key: 'operator.no-database#1',
+          ruleId: 'operator.no-database',
+          cedar:
+            '@rule("operator.no-database") forbid(principal, action == AgentBrowser::Action::"request", resource) when { context has port && context.port == 5432 };',
+        },
+        {
+          key: 'operator.no-bank#1',
+          ruleId: 'operator.no-bank',
+          cedar:
+            '@rule("operator.no-bank") forbid(principal, action == AgentBrowser::Action::"act", resource) when { context has hostname && context.hostname == "bank.example" };',
+        },
       ],
     })
   );
@@ -92,6 +104,37 @@ describe('GET /v1/policy', () => {
 });
 
 describe('POST /v1/policy/check', () => {
+  const ask = async (payload: object) =>
+    policyApp.inject({ method: 'POST', url: '/v1/policy/check', payload });
+
+  it('answers for a port, given directly or in a url', async () => {
+    for (const [question, allowed] of [
+      [{ target: 'localhost', port: 3000 }, undefined],
+      [{ target: '127.0.0.1', port: 3000 }, true],
+      [{ target: '127.0.0.1', port: 5432 }, false],
+      [{ url: 'http://127.0.0.1:5432/' }, false],
+      [{ url: 'http://127.0.0.1/' }, true],
+    ] as const) {
+      const response = await ask({ action: 'request', ...question });
+      expect(response.statusCode).toBe(200);
+      if (allowed !== undefined)
+        expect(response.json().answers[0].answer.decision.allowed).toBe(allowed);
+    }
+    for (const port of [0, 65_536, 1.5, '80', null])
+      expect((await ask({ action: 'request', target: '127.0.0.1', port })).statusCode).toBe(400);
+  });
+
+  it('answers an act question about a page hostname', async () => {
+    const response = await ask({
+      action: 'act',
+      context: { effect: 'read', hostname: 'bank.example' },
+    });
+    expect(response.json().answers[0].answer.decision).toMatchObject({
+      allowed: false,
+      ruleMatched: 'operator.no-bank',
+    });
+  });
+
   it('answers the per-domain cookie.handoff question (review F1: the route door)', async () => {
     const ok = await app.inject({
       method: 'POST',

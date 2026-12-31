@@ -1,7 +1,12 @@
 import { legacyApprovalMode } from '@agentbrowser/core';
 import { compilePrivateCIDRs } from '@agentbrowser/policy';
 import type { PolicyDecision } from '@agentbrowser/protocol';
-import type { AuthorizationRequest, Authorizer, EgressAuthorizationRequest } from './authorizer.js';
+import {
+  type AuthorizationRequest,
+  type Authorizer,
+  type EgressAuthorizationRequest,
+  REQUEST_NOT_FORBIDDEN,
+} from './authorizer.js';
 
 export interface LegacyAuthorizerOptions {
   /** `AGENTBROWSER_APPROVAL_POLICY.unknownRisk`; default `allow`. */
@@ -34,6 +39,8 @@ export class LegacyAuthorizer implements Authorizer {
       case 'act':
       case 'act.unattended':
         return this.decideAct(request);
+      case 'request':
+        return REQUEST_NOT_FORBIDDEN;
       case 'request.loopback':
         return this.allowLoopback
           ? {

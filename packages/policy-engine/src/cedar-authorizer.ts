@@ -7,7 +7,13 @@ import {
   type PolicyDocument,
 } from '@agentbrowser/protocol';
 import * as cedar from '@cedar-policy/cedar-wasm/nodejs';
-import type { AuthorizationRequest, Authorizer, EgressAuthorizationRequest } from './authorizer.js';
+import {
+  type AuthorizationRequest,
+  type Authorizer,
+  type EgressAuthorizationRequest,
+  REQUEST_NOT_FORBIDDEN,
+  type RequestAuthorizationRequest,
+} from './authorizer.js';
 import { normalizeSourceForCedar } from './cedar-generator.js';
 
 /**
@@ -98,6 +104,19 @@ export class CedarAuthorizer implements Authorizer {
     if (validated.type !== 'success' || validated.validationErrors.length > 0) {
       throw new Error('Invalid policy document: Cedar validation failed');
     }
+    // A condition Cedar proves always false (often a misspelled attribute behind
+    // `has`) is only a warning, but the rule would silently never apply: refuse it
+    // by name. Matched on the fixed ending; the rest quotes operator text.
+    const dead = validated.validationWarnings.find(({ error }) =>
+      error.message.endsWith(
+        'policy is impossible: the policy expression evaluates to false for all valid requests'
+      )
+    );
+    if (dead !== undefined) {
+      throw new Error(
+        `Invalid policy document: policy ${JSON.stringify(dead.policyId)} can never apply: its conditions are always false; check its attribute names, or remove it`
+      );
+    }
     // Every policy's @rule annotation must match the document's ruleId;
     // @internal annotations are collected for confidential reporting.
     for (const [key, text] of Object.entries(this.staticPolicies)) {
@@ -137,6 +156,8 @@ export class CedarAuthorizer implements Authorizer {
     if (this.trapReason !== undefined) return DENY_ENGINE;
     try {
       switch (request.action) {
+        case 'request':
+          return this.decideRequest(request);
         case 'request.private':
           return this.decidePrivate(request);
         case 'request.loopback':
@@ -154,6 +175,12 @@ export class CedarAuthorizer implements Authorizer {
     } catch (error) {
       return this.trapped((error as Error).message);
     }
+  }
+
+  /** Only a deciding forbid refuses; "no policy permits this" leaves egress open. */
+  private decideRequest(request: RequestAuthorizationRequest): PolicyDecision {
+    const answer = this.ask(request.action, contextFor(request));
+    return answer === DENY_DEFAULT ? REQUEST_NOT_FORBIDDEN : answer;
   }
 
   private decidePrivate(request: EgressAuthorizationRequest): PolicyDecision {
@@ -261,6 +288,22 @@ export class CedarAuthorizer implements Authorizer {
 }
 
 function contextFor(request: AuthorizationRequest): cedar.Context {
+  return Object.fromEntries(
+    Object.entries(rawContextFor(request)).map(([key, value]) => [
+      key,
+      typeof value === 'string' ? wellFormed(value) : value,
+    ])
+  );
+}
+
+/**
+ * Cedar rejects a string holding an unpaired surrogate, and a rejected question
+ * latches the authorizer shut for every session. Element names come from the
+ * page, so malformed text is replaced rather than allowed to do that.
+ */
+const wellFormed = (text: string) => text.replace(/\p{Surrogate}/gu, '\ufffd');
+
+function rawContextFor(request: AuthorizationRequest): cedar.Context {
   switch (request.action) {
     case 'cookie.handoff':
       return {
@@ -270,13 +313,16 @@ function contextFor(request: AuthorizationRequest): cedar.Context {
     case 'act':
     case 'act.unattended':
       return actContext(request.context);
+    case 'request':
     case 'request.loopback':
     case 'request.private': {
-      const { phase, target, addressClasses, tenantId } = request.context;
+      const { phase, target, addressClasses, host, port, tenantId } = request.context;
       return {
         phase,
         target,
         addressClasses: [...addressClasses],
+        ...(host !== undefined ? { host } : {}),
+        ...(port !== undefined ? { port } : {}),
         ...(tenantId !== undefined ? { tenantId } : {}),
       };
     }
@@ -296,10 +342,15 @@ function tenantOf(context: Record<string, unknown>): string | undefined {
 function actContext(
   classification: ActionRiskClassification & { tenantId?: string }
 ): cedar.Context {
+  const { hostname, action, role, name, tenantId } = classification;
   return {
     effect: classification.effect,
     matchedRule: classification.rule?.id ?? 'none',
-    ...(classification.tenantId !== undefined ? { tenantId: classification.tenantId } : {}),
+    ...(hostname !== undefined ? { hostname } : {}),
+    ...(action !== undefined ? { action } : {}),
+    ...(role !== undefined ? { role } : {}),
+    ...(name !== undefined ? { name } : {}),
+    ...(tenantId !== undefined ? { tenantId } : {}),
   };
 }
 

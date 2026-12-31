@@ -292,6 +292,19 @@ async function readCheckedFindings(args: Record<string, unknown>) {
   return result;
 }
 
+const POLICY_ACT_CONTEXT = ['effect', 'matchedRule', 'hostname', 'action', 'role', 'name'];
+
+function policyActContext(value: unknown): Record<string, string> {
+  if (value === null || typeof value !== 'object' || Array.isArray(value))
+    throw new UsageError('context must be an object');
+  const entries = Object.entries(value);
+  const unknown = entries.find(([key]) => !POLICY_ACT_CONTEXT.includes(key));
+  if (unknown !== undefined) throw new UsageError(`context has no attribute "${unknown[0]}"`);
+  if (entries.some(([, text]) => typeof text !== 'string'))
+    throw new UsageError('context values must be strings');
+  return Object.fromEntries(entries);
+}
+
 export function buildTools(
   client: McpClient,
   boundSessionId?: string,
@@ -508,6 +521,20 @@ export function buildTools(
               'Optional: request, request.loopback, request.private, act, act.unattended, or a capability name. Absent returns the summary.',
           },
           target: { type: 'string', description: 'An IP literal or hostname; never resolved.' },
+          port: {
+            type: 'integer',
+            minimum: 1,
+            maximum: 65535,
+            description: 'Destination port; 443 when omitted.',
+          },
+          context: {
+            type: 'object',
+            description: 'What an act question is about. Undeclared attributes match no rule.',
+            properties: Object.fromEntries(
+              POLICY_ACT_CONTEXT.map((key) => [key, { type: 'string' }])
+            ),
+            additionalProperties: false,
+          },
         },
       },
       outputSchema: PolicyToolResultSchema,
@@ -520,9 +547,17 @@ export function buildTools(
         if (!client.policyCheck) throw new UsageError('Client does not support policy queries');
         if (args.target !== undefined && typeof args.target !== 'string')
           throw new UsageError('target must be a string');
+        const { port } = args;
+        if (
+          port !== undefined &&
+          !(typeof port === 'number' && Number.isInteger(port) && port >= 1 && port <= 65_535)
+        )
+          throw new UsageError('port must be an integer from 1 to 65535');
         return await client.policyCheck({
           action,
           ...(typeof args.target === 'string' ? { target: args.target } : {}),
+          ...(port !== undefined ? { port } : {}),
+          ...(args.context !== undefined ? { context: policyActContext(args.context) } : {}),
         });
       },
       annotations: { readOnlyHint: true, idempotentHint: true },

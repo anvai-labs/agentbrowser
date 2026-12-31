@@ -50,8 +50,6 @@ describe('canonical address policy (R14)', () => {
         '::ffff:1:203',
         '::ffff:c612:1',
         '::ffff:c613:ffff',
-        '0:0:0:0:0:0:0:1',
-        '0:0:0:0:0:0:0:0',
         'FE80:0:0:0:0:0:0:1',
         'FEBF:ffff::1',
         'FC00::1',

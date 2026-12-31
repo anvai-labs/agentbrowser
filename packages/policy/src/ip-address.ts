@@ -1,4 +1,5 @@
 import { BlockList, isIP } from 'node:net';
+import { canonicalHostname } from '@agentbrowser/core';
 
 // Private, fixed-size tables. Node compares parsed address identities, including
 // IPv4-mapped IPv6, rather than spelling/prefixes. No DNS, sockets or verdict cache.
@@ -122,11 +123,7 @@ const METADATA_SHORT_NAMES = new Set(['metadata', 'instance-data']); // GCP, AWS
  * Repeated trailing dots are stripped too.
  */
 export function isMetadataHostname(hostname: string): boolean {
-  // Strip trailing dots with a linear scan. A /\.+$/ regex backtracks
-  // quadratically on interior dot runs, and page content controls hostnames.
-  let end = hostname.length;
-  while (end > 0 && hostname.charCodeAt(end - 1) === 0x2e) end--;
-  const name = hostname.slice(0, end).toLowerCase();
+  const name = canonicalHostname(hostname);
   return (
     METADATA_SHORT_NAMES.has(name) ||
     METADATA_DOMAINS.some((domain) => name === domain || name.endsWith(`.${domain}`))
@@ -156,11 +153,13 @@ export function classifyIPAddress(input: string) {
     // What makes it private, for operator CIDR exceptions: the address itself
     // (matched against IPv6/IPv4 CIDRs as written) and each private embedded
     // IPv4 (matched against IPv4 CIDRs). An exception must cover every source.
+    // A loopback source (`::1`, `::`, `0.0.0.0`) is not one: the loopback rule
+    // alone decides it, or dual-stack `localhost` could never be admitted.
     privateSources: [
-      ...(privateIPs.check(address, type) ? [{ address, type }] : []),
-      ...embedded
-        .filter((v4) => privateIPs.check(v4, 'ipv4'))
-        .map((v4) => ({ address: v4, type: 'ipv4' as const })),
-    ],
+      { address, type },
+      ...embedded.map((v4) => ({ address: v4, type: 'ipv4' as const })),
+    ]
+      .filter((source) => privateIPs.check(source.address, source.type))
+      .filter((source) => !loopback.check(source.address, source.type)),
   };
 }

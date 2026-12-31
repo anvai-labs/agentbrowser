@@ -1,4 +1,4 @@
-import { isIP } from 'node:net';
+import { isIP, isIPv6 } from 'node:net';
 import { tldts } from './tldts-lazy.js';
 
 /**
@@ -101,6 +101,28 @@ export function covers(matcher: string, host: string): DomainVerdict {
     return dotted ? { ok: false, reason: 'suffix entries match subdomains only' } : { ok: true };
   if (!isSubdomainOf(h, m)) return { ok: false, reason: 'not a subdomain of the matcher' };
   return { ok: true };
+}
+
+/** One spelling per host: lowercase, without the root dot (`bank.example.` is `bank.example`). */
+export function canonicalHostname(hostname: string): string {
+  // A linear scan: /\.+$/ backtracks quadratically on interior dot runs, and
+  // page content controls hostnames.
+  let end = hostname.length;
+  while (end > 0 && hostname.charCodeAt(end - 1) === 0x2e) end--;
+  return hostname.slice(0, end).toLowerCase();
+}
+
+/**
+ * The host as operator rules see it: canonical, and an IPv6 literal in its
+ * shortest form without the brackets a URL puts around it.
+ */
+export function policyHost(hostname: string): string {
+  const name = canonicalHostname(hostname);
+  const literal = name.startsWith('[') && name.endsWith(']') ? name.slice(1, -1) : name;
+  // A scope (`%en0`) is refused by the address classifier, so leave it visible.
+  return isIPv6(literal) && !literal.includes('%')
+    ? new URL(`http://[${literal}]`).hostname.slice(1, -1)
+    : literal;
 }
 
 /**

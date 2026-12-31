@@ -3583,27 +3583,39 @@ export function buildCli(deps: CliDependencies): Cli {
           'request | request.loopback | request.private | act | act.unattended | a capability'
         )
         .argument('[target]', 'an IP literal or hostname')
+        .option('--port <port>', 'destination port for request questions (default 443)')
         .option('--effect <effect>', 'declared effect for act questions')
         .option('--matched-rule <id>', 'declared matched rule id for act questions')
+        .option('--hostname <hostname>', 'page hostname for act questions')
+        .option('--action <action>', 'page action for act questions, such as click')
+        .option('--role <role>', 'element role for act questions')
+        .option('--name <name>', 'element name for act questions')
         .action(
           action(
             async (
               ctx,
               action_: string,
               target: string | undefined,
-              options: { effect?: string; matchedRule?: string }
+              options: {
+                port?: string;
+                effect?: string;
+                matchedRule?: string;
+                hostname?: string;
+                action?: string;
+                role?: string;
+                name?: string;
+              }
             ) => {
               if (!ctx.client.policyCheck)
                 throw new UsageError('Client does not support policy queries');
+              const { port, ...context } = options;
+              if (port !== undefined && !/^\d{1,5}$/.test(port))
+                throw new UsageError('--port must be a port number');
               const result = await ctx.client.policyCheck({
                 action: action_,
                 ...(target !== undefined ? { target } : {}),
-                context: {
-                  ...(options.effect !== undefined ? { effect: options.effect } : {}),
-                  ...(options.matchedRule !== undefined
-                    ? { matchedRule: options.matchedRule }
-                    : {}),
-                },
+                ...(port !== undefined ? { port: Number(port) } : {}),
+                context,
               });
               ctx.emit(result, () =>
                 result.answers.map((a) => {

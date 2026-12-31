@@ -2262,7 +2262,14 @@ export function buildOpenApiDocument(options: { serverUrl?: string } = {}): obje
                 },
                 url: {
                   type: 'string',
-                  description: 'Alternative to target; its hostname is classified.',
+                  description:
+                    'Alternative to target and port; its hostname is classified and its effective port used.',
+                },
+                port: {
+                  type: 'integer',
+                  minimum: 1,
+                  maximum: 65535,
+                  description: 'Destination port; 443 when omitted.',
                 },
                 context: {
                   type: 'object',
@@ -2270,6 +2277,10 @@ export function buildOpenApiDocument(options: { serverUrl?: string } = {}): obje
                   properties: {
                     effect: { type: 'string' },
                     matchedRule: { type: 'string' },
+                    hostname: { type: 'string' },
+                    action: { type: 'string' },
+                    role: { type: 'string' },
+                    name: { type: 'string' },
                   },
                 },
               },
