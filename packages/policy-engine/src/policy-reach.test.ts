@@ -170,6 +170,33 @@ describe('text from a page cannot disable the policy engine', () => {
 });
 
 describe('policy check answers as enforcement does', () => {
+  it('spells an act hostname as enforcement does', () => {
+    const authorizer = load(
+      PERMIT_ACT,
+      `forbid(principal, action == ${ACTION}"act", resource) when { context has hostname && ["bank.example", "::1"].contains(context.hostname) };`
+    );
+    for (const hostname of ['BANK.example', 'bank.example.', '[::1]'])
+      expect(
+        policyCheck(authorizer, { action: 'act', context: { effect: 'read', hostname } })[0]?.answer
+      ).toMatchObject({ decision: { allowed: false } });
+    expect(
+      approvalModeOf(
+        authorizer,
+        new ActionRiskPolicy().classify({ action: 'click', url: 'http://[::1]/' })
+      )
+    ).toBe('deny');
+  });
+
+  it('refuses a bracketed IPv4 address, as enforcement does', async () => {
+    const authorizer = load(PERMIT_ACT);
+    await expect(
+      networkPolicyFor(authorizer).checkRequest({ hostname: '[8.8.8.8]' })
+    ).rejects.toThrow();
+    expect(policyCheck(authorizer, { action: 'request', target: '[8.8.8.8]' })[0]).toMatchObject({
+      classSet: 'invalid',
+    });
+  });
+
   const forbid = (condition: string) =>
     `forbid(principal, action == ${ACTION}"request", resource) when { ${condition} };`;
   const permit = (condition: string) =>
@@ -184,18 +211,32 @@ describe('policy check answers as enforcement does', () => {
     ['localhost', permit('context.target == "localhost"'), false],
     ['::1', permit('context has host && context.host == "::1"'), true],
     ['[::1]', permit('context.target == "[::1]"'), false],
+    [
+      'bücher.example',
+      forbid('context has host && context.host == "xn--bcher-kva.example"'),
+      false,
+    ],
+    [
+      '[2606:4700:0:0:0:0:0:1111]',
+      forbid('context has host && context.host == "2606:4700::1111"'),
+      false,
+    ],
+    ['[::ffff:8.8.8.8]', forbid('context has host && context.host == "::ffff:808:808"'), false],
+    ['good.example', forbid('!(context has port)'), true],
   ])('%s under %s', async (target, rule, allowed) => {
     const authorizer = load(rule);
-    const hostname = target === '::1' ? '[::1]' : target;
+    // Enforcement always sees what a URL carries: a normalized host and a port.
+    const { hostname } = new URL(`https://${target === '::1' ? '[::1]' : target}/`);
+    const destination = { hostname, port: 443 };
     const resolved = /localhost/i.test(target)
       ? ['::1', '127.0.0.1']
       : target.includes('::1')
         ? ['::1']
-        : ['93.184.216.34'];
+        : [hostname.startsWith('[') ? hostname.slice(1, -1) : '93.184.216.34'];
     const policy = networkPolicyFor(authorizer);
     const enforced = await policy
-      .checkRequest({ hostname })
-      .then(() => policy.checkResolvedAddresses(resolved, { hostname }))
+      .checkRequest({ hostname, url: `https://${hostname}/` })
+      .then(() => policy.checkResolvedAddresses(resolved, destination))
       .then(
         () => true,
         () => false

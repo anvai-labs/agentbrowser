@@ -1,5 +1,5 @@
 import type { ActionEffectType, ApprovalPolicy, PageElement } from '@agentbrowser/protocol';
-import { canonicalHostname } from './domain-matcher.js';
+import { policyHost } from './domain-matcher.js';
 
 export type ApprovalMode = 'allow' | 'required' | 'deny';
 export interface ActionRiskRule {
@@ -152,13 +152,13 @@ export class ActionRiskPolicy {
   }): ActionRiskClassification {
     let hostname = '';
     try {
-      hostname = canonicalHostname(new URL(input.url).hostname);
+      hostname = policyHost(new URL(input.url).hostname);
     } catch {
       /* Blank pages have no host. */
     }
     const index = this.rules.findIndex(
       (candidate) =>
-        (candidate.hostname === undefined || canonicalHostname(candidate.hostname) === hostname) &&
+        (candidate.hostname === undefined || policyHost(candidate.hostname) === hostname) &&
         (candidate.action === undefined || candidate.action === input.action) &&
         (candidate.role === undefined || candidate.role === input.element?.role) &&
         (candidate.name === undefined || candidate.name === input.element?.name)

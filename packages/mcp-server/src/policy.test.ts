@@ -56,6 +56,15 @@ describe('the policy MCP tool', () => {
     await expect(tool?.handler({ action: 'act', context: { effect: 1 } })).rejects.toThrow(
       'context values must be strings'
     );
+    // A question the server would silently narrow must not get a confident answer.
+    for (const bad of [
+      { context: { hostnme: 'bank.example' } },
+      { context: ['a'] },
+      { port: '3000' },
+      { port: 0 },
+    ])
+      await expect(tool?.handler({ action: 'request', ...bad })).rejects.toThrow(/context|port/);
+    expect(policyCheck).toHaveBeenCalledTimes(1);
   });
 
   it('refuses a missing client gracefully', async () => {

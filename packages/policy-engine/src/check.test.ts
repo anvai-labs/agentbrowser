@@ -222,11 +222,11 @@ describe('policyCheck: invalid literals and prefixes (review 4)', () => {
 });
 
 describe('policyCheck: round-2 residues', () => {
-  it('a target-equality policy sees the raw bracketed form (review A)', async () => {
+  it('a target-equality policy sees the bracketed form a URL carries (review A)', async () => {
     const cedar =
-      '@rule("operator.p") permit(principal, action == AgentBrowser::Action::"request.private", resource) when { ["[::ffff:10.1.2.3]", "::ffff:10.1.2.3"].contains(context.target) };';
+      '@rule("operator.p") permit(principal, action == AgentBrowser::Action::"request.private", resource) when { ["[::ffff:a01:203]", "::ffff:a01:203"].contains(context.target) };';
     await expect(
-      cedarPolicy(cedar).checkRequest({ hostname: '[::ffff:10.1.2.3]' })
+      cedarPolicy(cedar).checkRequest({ hostname: new URL('http://[::ffff:10.1.2.3]').hostname })
     ).resolves.toBeUndefined();
     expect(checkFor([cedar], '[::ffff:10.1.2.3]')).toBe(true);
   });

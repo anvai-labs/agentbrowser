@@ -6,7 +6,7 @@
  */
 
 import { BlockList, isIP } from 'node:net';
-import { canonicalHostname, RingBuffer, usableHost } from '@agentbrowser/core';
+import { canonicalHostname, policyHost, RingBuffer, usableHost } from '@agentbrowser/core';
 import { classifyIPAddress, isMetadataHostname } from './ip-address.js';
 
 export interface NetworkPolicyOptions {
@@ -199,7 +199,7 @@ export class NetworkPolicy {
       target,
       addressClasses,
       privateSources: address?.privateSources ?? [],
-      ...(destination !== undefined ? { host: hostOf(destination.hostname) } : {}),
+      ...(destination !== undefined ? { host: policyHost(destination.hostname) } : {}),
       ...(destination?.port !== undefined ? { port: destination.port } : {}),
     };
   }
@@ -536,11 +536,6 @@ export class NetworkPolicy {
       this.exceptions = exceptions;
     }
   }
-}
-
-/** A policy's one spelling of a host: canonical, and an IPv6 literal without its brackets. */
-export function hostOf(hostname: string): string {
-  return canonicalHostname(hostname).replace(/^\[(.*)\]$/, '$1');
 }
 
 const DEFAULT_PORTS: Readonly<Record<string, number>> = {

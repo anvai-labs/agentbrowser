@@ -261,7 +261,8 @@ The schema is the versioned contract `CEDAR_SCHEMA` (`agentbrowser-cedar/v1`) in
 - `act`, `act.unattended` — whether a classified action may run, and whether it may run
   unattended. They carry `effect`, `matchedRule` (the first matching approval rule's id, or
   `rule-<index>`, or `none`), and optional `tenantId`, `hostname`, `action`, `role`, `name`.
-  `role` and `name` come from the page: use them to restrict, never to grant.
+  `hostname` is spelled like `host` above. `role` and `name` come from the page: use them to
+  restrict, never to grant.
 - The capabilities — `cdp.attach`, `downloads`, `serviceWorkers`, `cookie.seed`,
   `cookie.export`, `session.headed` — carrying `tenantId`.
 
@@ -326,7 +327,7 @@ agentbrowser policy-check act --effect transaction --hostname bank.example
 ```
 
 or `POST /v1/policy/check`, or the read-only `policy` MCP tool, or the SDK's
-`client.policyCheck()`. Answers come by **enumeration, never DNS resolution**: an IP literal is
+`client.policyCheck()`. A `request` question is about port 443 unless you name another. Answers come by **enumeration, never DNS resolution**: an IP literal is
 classified and answered exactly as enforcement would answer it; a hostname passes the name-level
 rules (metadata names are floor-denied; `localhost` answers by name) and then gets one answer per
 class set — the public set is decided, and the loopback/private sets honestly answer

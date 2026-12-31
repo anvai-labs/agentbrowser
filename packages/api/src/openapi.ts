@@ -2269,8 +2269,7 @@ export function buildOpenApiDocument(options: { serverUrl?: string } = {}): obje
                   type: 'integer',
                   minimum: 1,
                   maximum: 65535,
-                  description:
-                    'Destination port. A rule that requires a port does not match without it.',
+                  description: 'Destination port; 443 when omitted.',
                 },
                 context: {
                   type: 'object',

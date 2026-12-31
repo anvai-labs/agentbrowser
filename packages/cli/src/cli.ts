@@ -3583,7 +3583,7 @@ export function buildCli(deps: CliDependencies): Cli {
           'request | request.loopback | request.private | act | act.unattended | a capability'
         )
         .argument('[target]', 'an IP literal or hostname')
-        .option('--port <port>', 'destination port for request questions')
+        .option('--port <port>', 'destination port for request questions (default 443)')
         .option('--effect <effect>', 'declared effect for act questions')
         .option('--matched-rule <id>', 'declared matched rule id for act questions')
         .option('--hostname <hostname>', 'page hostname for act questions')

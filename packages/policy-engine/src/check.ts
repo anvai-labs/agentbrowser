@@ -1,9 +1,9 @@
 import { isIPv6 } from 'node:net';
-import { canonicalHostname, usableHost } from '@agentbrowser/core';
+import { domainToASCII } from 'node:url';
+import { policyHost, usableHost } from '@agentbrowser/core';
 import {
   classifyIPAddress,
   type EgressExceptionContext,
-  hostOf,
   isMetadataHostname,
 } from '@agentbrowser/policy';
 import type { PolicyDecision } from '@agentbrowser/protocol';
@@ -39,7 +39,7 @@ export interface PolicyCheckRequest {
   action: CheckAction;
   /** An IP literal or a hostname; never resolved. */
   target?: string;
-  /** The destination port. A rule that needs one does not match without it. */
+  /** The destination port; 443 (https) when absent, as enforcement always has one. */
   port?: number;
   /** Declared act context. */
   context?: {
@@ -81,9 +81,10 @@ export function policyCheck(
   const tenant = request.tenantId === undefined ? undefined : { tenantId: request.tenantId };
 
   if (request.action === 'act' || request.action === 'act.unattended') {
-    const { effect, matchedRule, ...subject } = request.context ?? {};
+    const { effect, matchedRule, hostname, ...subject } = request.context ?? {};
     const classification = {
       ...subject,
+      ...(hostname !== undefined ? { hostname: policyHost(hostname) } : {}),
       effect: (effect ?? 'unknown') as never,
       ...(matchedRule !== undefined ? { rule: { id: matchedRule } } : {}),
       ...tenant,
@@ -140,8 +141,11 @@ export function policyCheck(
   }
 
   // Spelled as enforcement spells it: a URL hostname, IPv6 literals bracketed.
-  const host = hostOf(request.target ?? '');
-  const target = isIPv6(host) ? `[${host}]` : canonicalHostname(request.target ?? '');
+  const requested = request.target ?? '';
+  const host = asciiHost(policyHost(requested));
+  if (host === undefined || (requested.startsWith('[') && !isIPv6(host)))
+    return one('invalid', FLOOR_INVALID_IP);
+  const target = isIPv6(host) ? `[${host}]` : host;
   // Refuse what enforcement refuses (review finding 4): a caller-supplied
   // prefix length, and IP-literal-SHAPED text that does not classify — the
   // dotted-quad and bracket/percent guards mirror NetworkPolicy.
@@ -160,7 +164,7 @@ export function policyCheck(
     addressClasses,
     privateSources: classification?.privateSources ?? [],
     host,
-    ...(request.port !== undefined ? { port: request.port } : {}),
+    port: request.port ?? DEFAULT_PORT,
     ...tenant,
   });
   const byAddress = (address: string): EgressExceptionContext => {
@@ -205,6 +209,12 @@ export function policyCheck(
 }
 
 type AddressClasses = EgressExceptionContext['addressClasses'];
+
+const DEFAULT_PORT = 443;
+
+/** An internationalized name as a URL carries it; undefined when it has no such form. */
+const asciiHost = (host: string): string | undefined =>
+  /[^\0-\x7f]/.test(host) ? domainToASCII(host) || undefined : host;
 
 const LOOPBACK_NAMES = new Set(['localhost', 'localhost.localdomain']);
 
