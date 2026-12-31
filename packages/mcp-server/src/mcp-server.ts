@@ -292,6 +292,17 @@ async function readCheckedFindings(args: Record<string, unknown>) {
   return result;
 }
 
+const POLICY_ACT_CONTEXT = ['effect', 'matchedRule', 'hostname', 'action', 'role', 'name'];
+
+function policyActContext(value: unknown): Record<string, string> {
+  if (value === null || typeof value !== 'object')
+    throw new UsageError('context must be an object');
+  const entries = Object.entries(value);
+  if (entries.some(([, text]) => typeof text !== 'string'))
+    throw new UsageError('context values must be strings');
+  return Object.fromEntries(entries);
+}
+
 export function buildTools(
   client: McpClient,
   boundSessionId?: string,
@@ -508,6 +519,20 @@ export function buildTools(
               'Optional: request, request.loopback, request.private, act, act.unattended, or a capability name. Absent returns the summary.',
           },
           target: { type: 'string', description: 'An IP literal or hostname; never resolved.' },
+          port: {
+            type: 'integer',
+            minimum: 1,
+            maximum: 65535,
+            description: 'Destination port; a rule that requires a port does not match without it.',
+          },
+          context: {
+            type: 'object',
+            description: 'What an act question is about. Undeclared attributes match no rule.',
+            properties: Object.fromEntries(
+              POLICY_ACT_CONTEXT.map((key) => [key, { type: 'string' }])
+            ),
+            additionalProperties: false,
+          },
         },
       },
       outputSchema: PolicyToolResultSchema,
@@ -523,6 +548,8 @@ export function buildTools(
         return await client.policyCheck({
           action,
           ...(typeof args.target === 'string' ? { target: args.target } : {}),
+          ...(typeof args.port === 'number' ? { port: args.port } : {}),
+          ...(args.context !== undefined ? { context: policyActContext(args.context) } : {}),
         });
       },
       annotations: { readOnlyHint: true, idempotentHint: true },

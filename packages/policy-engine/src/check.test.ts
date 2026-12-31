@@ -165,22 +165,24 @@ describe('policyCheck: acts and capabilities', () => {
 });
 
 describe('policyCheck: parity with policies conditioning on ask context (review 3)', () => {
-  it('a phase-conditioned loopback permit matches enforcement on 127.0.0.1', async () => {
-    // Enforcement asks literals at the hostname phase; check must too.
+  it('a permit for one phase only is not enough on 127.0.0.1', async () => {
+    // Enforcement asks a literal by name, then as a resolved address.
     const cedar =
       '@rule("operator.l") permit(principal, action == AgentBrowser::Action::"request.loopback", resource) when { context.phase == "hostname" };';
     await expect(
       cedarPolicy(cedar).checkRequest({ hostname: '127.0.0.1' })
     ).resolves.toBeUndefined();
-    expect(checkFor([cedar], '127.0.0.1')).toBe(true);
+    await expect(cedarPolicy(cedar).checkResolvedAddresses(['127.0.0.1'])).rejects.toMatchObject({
+      code: 'POLICY_DENIED',
+    });
+    expect(checkFor([cedar], '127.0.0.1')).toBe(false);
   });
 
   it('an addressClasses-conditioned policy sees the full class set', async () => {
-    // 0.0.0.0 is loopback AND private: enforcement asks BOTH actions with the
-    // full class set, so both permits are needed and both surfaces agree.
+    // 0.0.0.0 is classed loopback AND private, and a condition sees both classes,
+    // but the loopback permit alone decides it.
     const both = [
       '@rule("operator.l") permit(principal, action == AgentBrowser::Action::"request.loopback", resource) when { context.addressClasses == ["loopback", "private"] };',
-      '@rule("operator.p") permit(principal, action == AgentBrowser::Action::"request.private", resource) when { context.addressClasses == ["loopback", "private"] };',
     ];
     await expect(
       cedarPolicy(...both).checkRequest({ hostname: '0.0.0.0' })
@@ -222,7 +224,7 @@ describe('policyCheck: invalid literals and prefixes (review 4)', () => {
 describe('policyCheck: round-2 residues', () => {
   it('a target-equality policy sees the raw bracketed form (review A)', async () => {
     const cedar =
-      '@rule("operator.p") permit(principal, action == AgentBrowser::Action::"request.private", resource) when { context.target == "[::ffff:10.1.2.3]" };';
+      '@rule("operator.p") permit(principal, action == AgentBrowser::Action::"request.private", resource) when { ["[::ffff:10.1.2.3]", "::ffff:10.1.2.3"].contains(context.target) };';
     await expect(
       cedarPolicy(cedar).checkRequest({ hostname: '[::ffff:10.1.2.3]' })
     ).resolves.toBeUndefined();

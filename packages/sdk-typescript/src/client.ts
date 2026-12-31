@@ -1313,8 +1313,17 @@ export class AgentBrowserClient {
   async policyCheck(request: {
     action: string;
     target?: string;
+    /** Destination port; taken from `url` when that is given instead. */
+    port?: number;
     url?: string;
-    context?: { effect?: string; matchedRule?: string };
+    context?: {
+      effect?: string;
+      matchedRule?: string;
+      hostname?: string;
+      action?: string;
+      role?: string;
+      name?: string;
+    };
   }): Promise<{
     action: string;
     target?: string;

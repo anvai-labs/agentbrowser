@@ -1,4 +1,5 @@
 import type { ActionEffectType, ApprovalPolicy, PageElement } from '@agentbrowser/protocol';
+import { canonicalHostname } from './domain-matcher.js';
 
 export type ApprovalMode = 'allow' | 'required' | 'deny';
 export interface ActionRiskRule {
@@ -35,6 +36,15 @@ export interface ActionRiskClassification {
   effect: ActionEffectType | 'unknown';
   /** The first matching operator rule, if any: its id and its own decision. */
   rule?: { id: string; decision?: ApprovalMode };
+  /**
+   * What the action touches, so an authorizer can decide on it directly.
+   * `role` and `name` come from the page: a rule may use them to restrict,
+   * never as proof that a control is harmless.
+   */
+  hostname?: string;
+  action?: string;
+  role?: string;
+  name?: string;
 }
 
 /**
@@ -142,13 +152,13 @@ export class ActionRiskPolicy {
   }): ActionRiskClassification {
     let hostname = '';
     try {
-      hostname = new URL(input.url).hostname;
+      hostname = canonicalHostname(new URL(input.url).hostname);
     } catch {
       /* Blank pages have no host. */
     }
     const index = this.rules.findIndex(
       (candidate) =>
-        (candidate.hostname === undefined || candidate.hostname.toLowerCase() === hostname) &&
+        (candidate.hostname === undefined || canonicalHostname(candidate.hostname) === hostname) &&
         (candidate.action === undefined || candidate.action === input.action) &&
         (candidate.role === undefined || candidate.role === input.element?.role) &&
         (candidate.name === undefined || candidate.name === input.element?.name)
@@ -157,9 +167,17 @@ export class ActionRiskPolicy {
     const effect =
       rule?.effect ??
       (READ_ACTIONS.has(input.action) ? 'read' : (input.element?.risk ?? 'unknown'));
-    if (!rule) return { effect };
-    return {
+    const classification: ActionRiskClassification = {
       effect,
+      action: input.action,
+      ...(hostname !== '' ? { hostname } : {}),
+      ...(input.element !== undefined
+        ? { role: input.element.role, name: input.element.name }
+        : {}),
+    };
+    if (!rule) return classification;
+    return {
+      ...classification,
       rule: {
         id: rule.id ?? `rule-${index}`,
         ...(rule.decision !== undefined ? { decision: rule.decision } : {}),

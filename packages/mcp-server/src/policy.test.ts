@@ -12,7 +12,12 @@ describe('the policy MCP tool', () => {
     const policy = all.find((tool) => tool.name === 'policy');
     expect(policy).toBeDefined();
     expect(policy?.requiredCapabilities).toEqual(['session.control', 'page.observe']);
-    expect(Object.keys(policy?.inputSchema.properties ?? {}).sort()).toEqual(['action', 'target']);
+    expect(Object.keys(policy?.inputSchema.properties ?? {}).sort()).toEqual([
+      'action',
+      'context',
+      'port',
+      'target',
+    ]);
     // Delegated modes filter the same list; policy is read-only and stays.
     // (buildTools' mode filtering applies at registration; the definition
     // itself carries no session binding.)
@@ -33,9 +38,24 @@ describe('the policy MCP tool', () => {
       answers: [{ classSet: 'public', answer: { kind: 'decision' } }],
     });
     const tool = buildTools(client({ policyCheck })).find((t) => t.name === 'policy');
-    const result = await tool?.handler({ action: 'request', target: 'example.com' });
-    expect(policyCheck).toHaveBeenCalledWith({ action: 'request', target: 'example.com' });
+    const result = await tool?.handler({ action: 'request', target: 'localhost', port: 3000 });
+    expect(policyCheck).toHaveBeenCalledWith({
+      action: 'request',
+      target: 'localhost',
+      port: 3000,
+    });
     expect(result).toMatchObject({ action: 'request' });
+  });
+
+  it('forwards declared act context', async () => {
+    const policyCheck = vi.fn().mockResolvedValue({ action: 'act', answers: [] });
+    const tool = buildTools(client({ policyCheck })).find((t) => t.name === 'policy');
+    const context = { effect: 'transaction', hostname: 'bank.example', action: 'click' };
+    await tool?.handler({ action: 'act', context });
+    expect(policyCheck).toHaveBeenCalledWith({ action: 'act', context });
+    await expect(tool?.handler({ action: 'act', context: { effect: 1 } })).rejects.toThrow(
+      'context values must be strings'
+    );
   });
 
   it('refuses a missing client gracefully', async () => {

@@ -1591,6 +1591,13 @@ export interface RequestEventSink {
 /**
  * PlaywrightChromiumEngine implements BrowserEngine using Playwright
  */
+/** What a routed request connects to, for policies that tell ports apart. */
+function destinationOf(url: string): { hostname: string; port: number } {
+  const { hostname, port, protocol } = new URL(url);
+  const secure = protocol === 'https:' || protocol === 'wss:';
+  return { hostname, port: port === '' ? (secure ? 443 : 80) : Number(port) };
+}
+
 /** Synthetic denial served to the page for policy-blocked requests. */
 const BLOCKED_RESPONSE = {
   status: 403,
@@ -2450,7 +2457,7 @@ export class PlaywrightChromiumEngine implements BrowserEngine {
         if (egress.checkResolvedAddresses !== undefined) {
           const addresses = await resolveOf(hostname);
           if (addresses.length > 0) {
-            await egress.checkResolvedAddresses(addresses);
+            await egress.checkResolvedAddresses(addresses, destinationOf(url));
           }
         }
         verdict = 'allow';

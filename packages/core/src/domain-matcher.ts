@@ -103,6 +103,15 @@ export function covers(matcher: string, host: string): DomainVerdict {
   return { ok: true };
 }
 
+/** One spelling per host: lowercase, without the root dot (`bank.example.` is `bank.example`). */
+export function canonicalHostname(hostname: string): string {
+  // A linear scan: /\.+$/ backtracks quadratically on interior dot runs, and
+  // page content controls hostnames.
+  let end = hostname.length;
+  while (end > 0 && hostname.charCodeAt(end - 1) === 0x2e) end--;
+  return hostname.slice(0, end).toLowerCase();
+}
+
 /**
  * Boolean host-pattern matcher shared by the session host policy and the
  * engagement scope (T10 consolidation, post-#588): `.suffix` patterns match

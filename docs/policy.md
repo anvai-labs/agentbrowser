@@ -247,17 +247,21 @@ confirm the configuration survives regeneration; upgrades never touch any of it.
 The schema is the versioned contract `CEDAR_SCHEMA` (`agentbrowser-cedar/v1`) in
 `@agentbrowser/protocol`. Its actions are the decision seam's actions:
 
-- `request` — reserved in the schema for public-egress rules. Nothing evaluates it today:
-  public egress is what the floor already allows (it blocks loopback, private and metadata
-  addresses and permits the rest), so no permit is needed to browse.
+- `request` — asked for **every** destination the floor and the exception actions admit. Only a
+  `forbid` has an effect: with no matching rule the destination stays reachable, so no permit is
+  needed to browse. A `forbid` written without naming an action (`forbid(principal, action,
+  resource)`) covers `request` too.
 - `request.loopback`, `request.private` — the **exception actions**: the only way an operator can
-  let traffic reach loopback or private addresses. They carry `phase`, `target`,
+  let traffic reach loopback or private addresses. Like `request`, they carry `phase`, `target`,
   `addressClasses` (a **set**: an address can be `loopback` and `private` at once, `::1` is), and
-  for `request.private` one normalized `ip` — the server asks once per private source (the
+  optional `host` (the hostname the request named, in both phases) and `port`. A loopback address
+  is decided by `request.loopback` alone, so one permit covers `localhost` on IPv4 and IPv6.
+  `request.private` also carries one normalized `ip` — the server asks once per private source (the
   address as written and each private IPv4 it embeds) and **every** source must be covered.
 - `act`, `act.unattended` — whether a classified action may run, and whether it may run
   unattended. They carry `effect`, `matchedRule` (the first matching approval rule's id, or
   `rule-<index>`, or `none`), and optional `tenantId`, `hostname`, `action`, `role`, `name`.
+  `role` and `name` come from the page: use them to restrict, never to grant.
 - The capabilities — `cdp.attach`, `downloads`, `serviceWorkers`, `cookie.seed`,
   `cookie.export`, `session.headed` — carrying `tenantId`.
 
@@ -265,6 +269,27 @@ Entities: `Tenant`; `Session in [Tenant]`; `Host`. The session's parent is the d
 with API keys, the caller's **authenticated** tenant; without keys, the implicit
 `Tenant::"local"` whatever a caller claims. A caller-supplied `tenantId` in a policy-check
 request never overrides it.
+
+A policy whose conditions Cedar proves always false — usually a misspelled attribute behind
+`has`, but also `when { false }` — **refuses startup** with its key. A misspelled *value*
+(`context.phase == "resolvd"`) cannot be detected; confirm a rule with `policy check`.
+
+### One local port
+
+Each destination is asked about twice, by name and then by resolved address, so key the rule on
+`host` and `port`, which are the same both times. `host` is lowercase, with no trailing dot and
+no brackets around an IPv6 address:
+
+```cedar
+@rule("operator.dev-server")
+permit(principal, action == AgentBrowser::Action::"request.loopback", resource)
+when { context has port && context.port == 3000 };
+```
+
+**Limit:** without an engagement scope, the browser itself follows a redirect that answers a
+`POST`, `PUT` or `PATCH`, and that next destination is **not** checked. A page you allow can
+therefore send such a request to a local port you did not open. See the
+[threat model](threat-model.md).
 
 ### The per-tenant pattern
 
@@ -296,6 +321,8 @@ and is not read yet.
 ```sh
 agentbrowser policy-check request example.com
 agentbrowser policy-check request 10.1.2.3
+agentbrowser policy-check request localhost --port 3000
+agentbrowser policy-check act --effect transaction --hostname bank.example
 ```
 
 or `POST /v1/policy/check`, or the read-only `policy` MCP tool, or the SDK's

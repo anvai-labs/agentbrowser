@@ -238,9 +238,8 @@ const actInputArb = fc.record({
 
 /**
  * Every egress question enforcement asks for these targets, from the real path.
- * The capture ALLOWS, so each check continues past it: an address that is both
- * loopback and private (`::1`) is asked both questions, as production asks
- * `request.private` after a loopback exception.
+ * The capture ALLOWS, so each check continues past it to the operator's own
+ * `request` rule, as production does after an exception.
  */
 export async function egressRequests(
   hosts: string[],
@@ -248,7 +247,8 @@ export async function egressRequests(
 ): Promise<AuthorizationRequest[]> {
   const asked: AuthorizationRequest[] = [];
   const capture =
-    (action: 'request.loopback' | 'request.private') => (context: EgressExceptionContext) => {
+    (action: 'request' | 'request.loopback' | 'request.private') =>
+    (context: EgressExceptionContext) => {
       asked.push({ action, context });
       return true;
     };
@@ -258,6 +258,7 @@ export async function egressRequests(
     exceptions: {
       allowLoopback: capture('request.loopback'),
       allowPrivate: capture('request.private'),
+      allowRequest: capture('request'),
     },
   });
   for (const hostname of hosts) await policy.checkRequest({ hostname }).catch(() => {});

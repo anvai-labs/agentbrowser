@@ -1,5 +1,5 @@
 import { classifyIPAddress, isMetadataHostname } from './ip-address.js';
-import { NetworkPolicyError } from './network-policy.js';
+import { type EgressDestination, NetworkPolicyError } from './network-policy.js';
 
 /** The request-policy port (engine `RequestPolicy`), structurally. */
 export interface RequestPolicyChain {
@@ -26,7 +26,7 @@ export interface RequestPolicyChain {
   ): Promise<void>;
   checkResponse?(response: { headers: Record<string, string> }): Promise<void>;
   checkBodySize?(bytes: number): Promise<void>;
-  checkResolvedAddresses?(addresses: string[]): Promise<void>;
+  checkResolvedAddresses?(addresses: string[], destination?: EgressDestination): Promise<void>;
   /** Every redirect hop must be checked (EngagementScopePolicy); see the engine port. */
   readonly requireRedirectGuard?: boolean;
   /** Service-side navigation preflight without spending scope budget (EngagementScopePolicy). */
@@ -102,11 +102,11 @@ export class MetadataFloorPolicy implements RequestPolicyChain {
     if (checkResponse) this.checkResponse = (response) => checkResponse.call(base, response);
     if (checkBodySize) this.checkBodySize = (bytes) => checkBodySize.call(base, bytes);
     if (checkResolvedAddresses) {
-      this.checkResolvedAddresses = async (addresses) => {
+      this.checkResolvedAddresses = async (addresses, destination) => {
         for (const address of addresses) {
           if (classifyIPAddress(address)?.metadata) refuse(address);
         }
-        await checkResolvedAddresses.call(base, addresses);
+        await checkResolvedAddresses.call(base, addresses, destination);
       };
     }
     Object.freeze(this);

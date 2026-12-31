@@ -123,8 +123,6 @@ describe('Network Policy', () => {
         ['0.1.2.3', '0.0.0.0/8 "this network" (non-zero)'],
         ['198.18.0.5', '198.18.0.0/15 benchmarking'],
         ['198.19.255.1', '198.18.0.0/15 benchmarking upper bound'],
-        ['::1', 'IPv6 loopback'],
-        ['[::1]', 'IPv6 loopback (bracketed URL form)'],
         ['fe80::1', 'IPv6 link-local'],
         ['fc00::1', 'IPv6 unique-local'],
         ['fd12:3456:789a::1', 'IPv6 unique-local fd'],
@@ -133,6 +131,20 @@ describe('Network Policy', () => {
       const policy = new NetworkPolicy({ blockPrivateIPs: true });
       await expect(policy.checkRequest({ hostname })).rejects.toThrow(/private/i);
     });
+
+    it.each(['127.0.0.1', '::1', '[::1]', '::', '0.0.0.0'])(
+      'leaves loopback %s to blockLoopback, in either family',
+      async (hostname) => {
+        await expect(
+          new NetworkPolicy({ blockPrivateIPs: true }).checkRequest({ hostname })
+        ).resolves.toBeUndefined();
+        await expect(
+          new NetworkPolicy({ blockPrivateIPs: true, blockLoopback: true }).checkRequest({
+            hostname,
+          })
+        ).rejects.toMatchObject({ details: { rule: 'blockLoopback' } });
+      }
+    );
 
     it('still allows public addresses', async () => {
       const policy = new NetworkPolicy({ blockPrivateIPs: true });

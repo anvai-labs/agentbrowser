@@ -162,9 +162,13 @@ export interface RequestPolicy {
    * Optional DNS-rebinding gate: engines that resolve hostnames call this
    * with EVERY resolved address before connecting. Verdict caches must key
    * on the resolved set so a changed resolution re-validates. Throw to
-   * block.
+   * block. `destination` says what was looked up, so a policy can tell one
+   * port of a host from another; pass it whenever it is known.
    */
-  checkResolvedAddresses?(addresses: string[]): Promise<void>;
+  checkResolvedAddresses?(
+    addresses: string[],
+    destination?: { readonly hostname: string; readonly port?: number }
+  ): Promise<void>;
 }
 
 /**

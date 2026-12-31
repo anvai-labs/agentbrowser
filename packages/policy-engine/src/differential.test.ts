@@ -80,10 +80,13 @@ describe('differential oracle', () => {
     const asked = await egressRequests(['localhost', '[::1]'], ['10.0.0.1', '64:ff9b::7f00:1']);
     expect(asked.map((r) => r.action)).toEqual([
       'request.loopback', // localhost by name
-      'request.loopback', // [::1] is loopback...
-      'request.private', // ...and private: both are asked, as in production
+      'request',
+      'request.loopback', // [::1]: the loopback rule alone decides it
+      'request',
       'request.private', // 10.0.0.1
+      'request',
       'request.loopback', // NAT64 of 127.0.0.1
+      'request',
     ]);
   });
 });

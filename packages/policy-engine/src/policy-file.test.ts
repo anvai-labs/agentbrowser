@@ -67,7 +67,7 @@ describe('loadPolicyFile refusals', () => {
       key: 'operator.qa#1',
       ruleId: 'operator.qa',
       cedar:
-        '@rule("operator.qa") permit(principal == AgentBrowser::Tenant::"qa", action, resource) when { context.t == AgentBrowser::Tenant::"deep" };',
+        '@rule("operator.qa") permit(principal in AgentBrowser::Tenant::"qa", action, resource) when { principal in AgentBrowser::Tenant::"deep" };',
     });
     const path = await write(document);
     // The literal is found in the scope AND inside the condition.
