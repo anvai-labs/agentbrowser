@@ -40,7 +40,7 @@ Three scoped rules:
    through Playwright's own registry and ignores the configured path — review
    finding). Playwright 1.62 does not pass `--enable-automation` (verified against
    its default switch list), so no `ignoreDefaultArgs` is needed. The **headless
-   pool keeps stock Playwright defaults** — detection there is honest and desired; a
+   pool keeps stock Playwright defaults** (except the OS sandbox, on by default on macOS and Windows after 1.35.1) — detection there is honest and desired; a
    headless agent SHOULD be identifiable as automation. The webdriver rewrite is
    context-level and therefore also applies to CDP-attached headed sessions
    (attached browsers may themselves be automated; the scrub is cheap and

@@ -60,6 +60,7 @@ depend on completion of this deployment profile.
 const browser = await playwright.chromium.launch({
   // No existing contexts - fresh process
   headless: true,
+  chromiumSandbox: true, // Playwright's default is false
 
   // Isolate from other sessions
   // Each session.launch() creates new process
@@ -168,6 +169,7 @@ async createProcessSession(options) {
   // Launch new Chromium process
   const browser = await playwright.chromium.launch({
     headless: true,
+    chromiumSandbox: true, // Playwright's default is false
     // No args that share state
     args: [
       "--no-first-run",

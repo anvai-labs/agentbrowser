@@ -16226,6 +16226,18 @@
                   }
                 ]
               },
+              "chromiumSandbox": {
+                "anyOf": [
+                  {
+                    "const": "on",
+                    "type": "string"
+                  },
+                  {
+                    "const": "off",
+                    "type": "string"
+                  }
+                ]
+              },
               "launchMode": {
                 "anyOf": [
                   {
@@ -16610,6 +16622,18 @@
               },
               {
                 "const": "unknown",
+                "type": "string"
+              }
+            ]
+          },
+          "chromiumSandbox": {
+            "anyOf": [
+              {
+                "const": "on",
+                "type": "string"
+              },
+              {
+                "const": "off",
                 "type": "string"
               }
             ]

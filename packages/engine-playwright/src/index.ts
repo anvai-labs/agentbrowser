@@ -1,3 +1,4 @@
+import { chromiumSandboxEnabled, explainSandboxFailure } from './chromium-sandbox.js';
 import { CoordinateController } from './coordinate-input.js';
 import { checkDestination } from './destination-check.js';
 import { type SummaryInfo, selectDisclosureRows } from './disclosure-rows.js';
@@ -1706,6 +1707,7 @@ export function resolveContextViewport(
 // because index.ts re-exports LoginBrowser and the import would cycle).
 // extraChromiumArgs is re-exported to keep its existing public import path.
 export { extraChromiumArgs } from './chrome-binary.js';
+export { chromiumSandboxWarning } from './chromium-sandbox.js';
 
 /** A session owns its context and, only for a local headed launch, its browser. */
 async function closeSessionResources(
@@ -1794,6 +1796,7 @@ export class PlaywrightChromiumEngine implements BrowserEngine {
   private readonly cdpEndpoint: string | undefined;
   private readonly operatorCdp: { endpoint: string; allowUnenforcedEgress: boolean } | undefined;
   private operatorAttachReserved = false;
+  private readonly chromiumSandbox: boolean | undefined;
   private activeAttachedSession: PlaywrightSession | undefined;
   private readonly chromeBinaryPath: string | undefined;
   private readonly preferBundled: boolean;
@@ -1807,6 +1810,8 @@ export class PlaywrightChromiumEngine implements BrowserEngine {
     this.webSocketPolicy = options.webSocketPolicy;
     this.forceWebrtcIpHandlingPolicy = options.forceWebrtcIpHandlingPolicy === true;
     this.browserFamily = options.browser ?? 'chromium';
+    // Read once, here: a bad value fails at construction, not per session.
+    this.chromiumSandbox = this.browserFamily === 'chromium' ? chromiumSandboxEnabled() : undefined;
     this.supportsCoordinateInput =
       this.browserFamily === 'chromium' && options.coordinateInput !== false;
     // CDP-compatible adapters (a foreign Chrome we do not launch) are not
@@ -2273,14 +2278,19 @@ export class PlaywrightChromiumEngine implements BrowserEngine {
       // honest); the login-browser flag is the one exception (ADR-025 §3).
       options = { args: ['--force-webrtc-ip-handling-policy=disable_non_proxied_udp'] };
     }
-    const browser = await launcher.launch({
+    const sandbox = this.chromiumSandbox;
+    const launching = launcher.launch({
       headless,
+      ...(sandbox !== undefined ? { chromiumSandbox: sandbox } : {}),
       // Headed sessions exist for human-in-the-loop flows (logins, SSO, Cloudflare
       // turnstiles). Playwright's bundled build + navigator.webdriver=true make
       // those challenges loop even with a real display and real clicks — observed
       // live against npmjs.com's turnstile. De-fingerprint headed only (ADR-013):
       // the headless pool keeps its defaults (detection there is honest).
       ...options,
+    });
+    const browser = await launching.catch((error) => {
+      throw explainSandboxFailure(error, sandbox === true);
     });
     const version = browserVersion(browser);
     return {
@@ -2290,6 +2300,7 @@ export class PlaywrightChromiumEngine implements BrowserEngine {
         browserFamily: this.browserFamily,
         ...(version !== undefined ? { browserVersion: version } : {}),
         executableSelection,
+        ...(sandbox !== undefined ? { chromiumSandbox: sandbox ? 'on' : 'off' } : {}),
         launchMode: headless ? 'headless' : 'headed',
         resourceModel: headless ? 'shared_local_browser' : 'dedicated_local_browser',
       },
@@ -3549,7 +3560,9 @@ class PlaywrightSession implements EngineSession {
     if (this.closed) {
       throw new Error('Session is closed');
     }
-    const playwrightPage = await this.context.newPage();
+    const playwrightPage = await this.context.newPage().catch((error) => {
+      throw explainSandboxFailure(error, this.diagnostics?.chromiumSandbox === 'on');
+    });
     try {
       await redirectGuards.get(this.context)?.ready(playwrightPage);
       return await this.registerPlaywrightPage(playwrightPage, options?.viewport);

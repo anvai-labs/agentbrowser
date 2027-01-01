@@ -15,6 +15,7 @@ import {
   resolveChromeBinaryPreference,
   SLOW_LOGIN_LAUNCH_MS,
 } from './chrome-binary.js';
+import { chromiumSandboxEnabled } from './chromium-sandbox.js';
 
 /**
  * TD-BROWSER-16 phase 4 (ADR-025 §1): the operator's login browser.
@@ -178,8 +179,11 @@ export class LoginBrowser {
   /** Resolved once: an invalid explicit value must fail at construction. */
   private readonly launchTimeoutMs: number;
 
+  private readonly chromiumSandbox: boolean;
+
   constructor(private readonly options: LoginBrowserOptions) {
     this.chromePreference = resolveChromeBinaryPreference(options);
+    this.chromiumSandbox = chromiumSandboxEnabled();
     this.launchTimeoutMs = loginLaunchTimeout(options.loginLaunchTimeoutMs);
   }
 
@@ -272,6 +276,7 @@ export class LoginBrowser {
     try {
       this.context = await chromium.launchPersistentContext(this.options.profileDir, {
         headless,
+        chromiumSandbox: this.chromiumSandbox,
         args,
         ignoreDefaultArgs: [...LOGIN_BROWSER_DISABLE_FLAGS],
         ...(executablePath !== undefined ? { executablePath } : {}),
@@ -754,7 +759,11 @@ export class LoginBrowser {
         },
       };
     }
-    const probedRaw = await probeChromeVersion(resolved, this.launchTimeoutMs);
+    const probedRaw = await probeChromeVersion(
+      resolved,
+      this.launchTimeoutMs,
+      this.chromiumSandbox
+    );
     const probed = parseChromeVersion(probedRaw);
     if (probed === undefined) refuse('the candidate binary did not report a comparable version');
     const order = compareChromeVersion(probed, pinned);
@@ -995,7 +1004,8 @@ async function processName(pid: number): Promise<string | undefined> {
  */
 async function probeChromeVersion(
   executablePath: string,
-  timeoutMs: number
+  timeoutMs: number,
+  chromiumSandbox: boolean
 ): Promise<string | undefined> {
   let browser: Awaited<ReturnType<typeof chromium.launch>> | undefined;
   try {
@@ -1006,7 +1016,12 @@ async function probeChromeVersion(
     // destroys the logins the gate exists to protect. It also runs on the
     // one-time bundled->branded migration, i.e. the launch most likely to be
     // slow under launchd — exactly the wrong place for a tight budget.
-    browser = await chromium.launch({ headless: true, executablePath, timeout: timeoutMs });
+    browser = await chromium.launch({
+      headless: true,
+      chromiumSandbox,
+      executablePath,
+      timeout: timeoutMs,
+    });
     return browser.version();
   } catch {
     return undefined;
