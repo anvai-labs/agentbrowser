@@ -1,9 +1,9 @@
 import { once } from 'node:events';
 import { createServer } from 'node:http';
 import type { Socket } from 'node:net';
+import { ConnectionAuthority, ConnectionBudget } from '@agentbrowser/egress-gateway';
 import { NetworkPolicy } from '@agentbrowser/policy';
 import { describe, expect, it, vi } from 'vitest';
-import { ConnectionAuthority, ConnectionBudget } from './connection-authority.js';
 import { DownloadBudget, DownloadTransport } from './download-transport.js';
 
 describe('request and destination consumers share one TCP owner', () => {

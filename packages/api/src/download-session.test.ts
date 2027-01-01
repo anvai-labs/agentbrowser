@@ -5,10 +5,10 @@ import {
   SessionState,
   StructuredLogger,
 } from '@agentbrowser/core';
+import { ConnectionBudget } from '@agentbrowser/egress-gateway';
 import { NetworkPolicy } from '@agentbrowser/policy';
 import { FakeEngine } from '@agentbrowser/testkit';
 import { describe, expect, it, vi } from 'vitest';
-import { ConnectionBudget } from './connection-authority.js';
 import { AgentBrowserService } from './service.js';
 
 describe('session-owned downloads', () => {

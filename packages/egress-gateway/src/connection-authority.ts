@@ -10,7 +10,7 @@ import {
   type ScopeDenialCode,
 } from '@agentbrowser/protocol';
 
-// Internal TCP ownership primitive. Intentionally not re-exported by api/index.
+// Internal TCP ownership primitive.
 // No browser, HTTP, TLS, redirects, proxy or session integration lives here.
 const MAX_TIMER_MS = 2_147_483_647;
 const codes = new Set<string>(Object.values(ErrorCode));

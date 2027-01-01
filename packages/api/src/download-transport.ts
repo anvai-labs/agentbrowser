@@ -6,6 +6,11 @@ import type { Transform } from 'node:stream';
 import { connect as connectTls, type TLSSocket } from 'node:tls';
 import { createBrotliDecompress, createGunzip, createInflate } from 'node:zlib';
 import {
+  ConnectionAuthority,
+  ConnectionBudget,
+  type SessionTcpAdmission,
+} from '@agentbrowser/egress-gateway';
+import {
   EngineError,
   normalizeEngineError,
   type ProtocolErrorCode,
@@ -17,11 +22,6 @@ import {
   isScopeDenialCode,
   refusalRule,
 } from '@agentbrowser/protocol';
-import {
-  ConnectionAuthority,
-  ConnectionBudget,
-  type SessionTcpAdmission,
-} from './connection-authority.js';
 
 export interface DownloadOptions {
   maxBytes: number;

@@ -4,13 +4,13 @@ import { createServer as httpsServer } from 'node:https';
 import { isIP, type Server, type Socket, createServer as tcpServer } from 'node:net';
 import { connect as connectTls, type TLSSocket } from 'node:tls';
 import { NetworkPolicy } from '@agentbrowser/policy';
+import { certificates } from '@agentbrowser/testkit';
 import { beforeAll, describe, expect, it, vi } from 'vitest';
 import {
   ConnectionAuthority,
   ConnectionBudget,
   type ConnectionLease,
 } from './connection-authority.js';
-import { certificates } from './test-support/tls-fixture.js';
 
 let key: string;
 let cert: string;

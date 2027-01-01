@@ -40,7 +40,8 @@ agentbrowser/
 │   ├── core/              # Session coordination, observation normalization, action execution
 │   ├── policy/            # Network egress policy (SSRF defense)
 │   ├── policy-engine/     # Authorizer seam for operator decisions (ADR-024; embedded Cedar)
-│   ├── grants/            # Human decisions: the access rule, grant requests and grants (ADR-036; not wired in yet)
+│   ├── grants/            # Human decisions: the access rule, grant requests and grants (ADR-036)
+│   ├── egress-gateway/    # Outgoing connections: policy check, pinned address, revocation (ADR-035)
 │   ├── extraction/        # Deterministic + model-adapter page extraction
 │   ├── testkit/           # FakeEngine for contract testing, test utilities
 │   ├── sdk-typescript/    # TypeScript client SDK
@@ -233,7 +234,7 @@ The following ADRs in `docs/adr/` are critical for understanding design choices:
 25. **ADR-025**: operator login browser (pipe, no port) and operator-approved cookie handoff into a contained session
 26. **ADR-026**: policy reload without restart — tighten live sessions, never relax them (not implemented)
 27. **ADR-035**: per-session egress gateway for destination control (not implemented)
-28. **ADR-036**: grants, roles and a pending queue for human approval (not implemented)
+28. **ADR-036**: grants, roles and a pending queue for human approval (opt-in; default in the `local` profile)
 29. **ADR-037**: one config file with local and hosted profiles (not implemented)
 
 ## Core Concepts
