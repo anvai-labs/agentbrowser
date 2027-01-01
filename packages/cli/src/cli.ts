@@ -3492,7 +3492,7 @@ export function buildCli(deps: CliDependencies): Cli {
               grants.length === 0
                 ? ['no approval is in force']
                 : grants.flatMap((grant) => [
-                    `${grant.id}  ${grant.reach}  session ${grant.sessionId}`,
+                    `${grant.id}  ${grant.reach}  session ${grant.sessionId}${grant.usesLeft === undefined ? '' : `  ${grant.usesLeft} uses left`}`,
                     ...question(grant),
                   ])
             );

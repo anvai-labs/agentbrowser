@@ -263,6 +263,27 @@ describe('GrantService grants', () => {
     expect(service.signInChanged('s1')).toBe(0);
   });
 
+  it('counts uses, and gives no more than was asked for', () => {
+    const service = create({ maxGrantTtlMs: 1000 });
+    const subject = { ...site, resource: { kind: 'site', site: 'https://a.example' } } as const;
+    const limits = { uses: 2, lifetimeMs: 500 };
+    for (const wrong of [{ uses: 0 }, { uses: 1.5 }, { lifetimeMs: 1001 }])
+      expect(code(() => service.request(subject, says, { ...limits, ...wrong }))).toBe('INVALID');
+    expect(code(() => service.request(click, says, limits))).toBe('INVALID');
+
+    const { id } = service.request(subject, says, limits);
+    const decide = (more = {}) =>
+      service.decide('one', id, { outcome: 'approve', reach: 'session', ...more }, 'vera');
+    expect(code(() => decide({ expiresInMs: 501 }))).toBe('INVALID');
+    expect(decide()).toMatchObject({ usesLeft: 2, expiresAt: now + 500 });
+    expect(service.take(subject)).toMatchObject({ usesLeft: 2 });
+    expect(service.find(subject)).toMatchObject({ usesLeft: 1 });
+    expect(service.getRequest('one', id).status).toBe('approved');
+    expect(service.take(subject)).toMatchObject({ usesLeft: 1 });
+    expect(service.take(subject)).toBeUndefined();
+    expect(service.getRequest('one', id).status).toBe('ended');
+  });
+
   it('refuses decisions that it could not keep', () => {
     const service = create({ maxGrantTtlMs: 1000 });
     for (const reach of ['session', 'always'] as const)

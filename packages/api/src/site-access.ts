@@ -9,7 +9,7 @@ import type {
   GrantService,
   GrantSummary,
 } from '@agentbrowser/grants';
-import { clip, plain } from './action-grants.js';
+import { clip, oneUse, plain } from './action-grants.js';
 import { askOperator, type Refusal } from './ask-operator.js';
 
 export interface SessionOwner {
@@ -102,7 +102,6 @@ export class SiteAccess {
   }
 }
 
-/** Service workers can only be allowed when a session is made, so each new session asks. */
 const MODIFIERS = /^(?:(?:Shift|Control|ControlOrMeta|Alt|Meta)\+)*/;
 const TYPES_NOTHING =
   /^(?:Tab|Enter|Escape|Space| |Backspace|Delete|Home|End|Page(?:Up|Down)|Arrow\w+|F\d+|Shift|Control|ControlOrMeta|Alt|Meta|CapsLock)$/;
@@ -111,6 +110,56 @@ const SHORTCUT = /^(?:Control|ControlOrMeta|Meta)\+(?:Key)?[acxyz]$/i;
 /** Pressing it may put text in a field. Every key that is not known to be harmless may. */
 export const mayType = (key: string): boolean =>
   !SHORTCUT.test(key) && !TYPES_NOTHING.test(key.replace(MODIFIERS, ''));
+
+/** Not containers, text or pictures: a click on those presses whatever control is there. */
+const CONTROLS =
+  /^(?:button|link|checkbox|radio|switch|combobox|listbox|option|tab|slider|spinbutton|textbox|searchbox|menuitem(?:checkbox|radio)?|treeitem)$/;
+
+/**
+ * What one answer for a site covers: using the very control that the rules were applied to,
+ * as `exactTarget` makes sure. Otherwise a rule for "Pay now" could be passed by pointing near it.
+ */
+export const isOrdinary = (
+  { action, value }: { action: string; value?: unknown },
+  element: { readonly role?: string } | undefined
+): boolean =>
+  CONTROLS.test(element?.role ?? '') &&
+  (['click', 'dblclick', 'fill', 'clear', 'check', 'uncheck', 'select'].includes(action) ||
+    // A line break is the Enter key.
+    (action === 'typeText' && !/[\r\n]/.test(String(value))));
+
+/** One action at a time for each page, except those that another one may be waiting for. */
+export const takesTurn = (action: string | undefined): boolean =>
+  !['wait', 'acceptDialog', 'dismissDialog'].includes(action ?? '');
+
+/**
+ * ADR-025 section 5: a session that holds the operator's own sign-in asks for every site, and
+ * an answer is short. Actions with a known high risk are not covered: they ask one by one.
+ */
+const AS_OPERATOR = { uses: 100, lifetimeMs: 30 * 60 * 1000 };
+
+export function actingAsOperator(
+  grants: GrantService,
+  owner: SessionOwner,
+  url: string,
+  refuse: Refusal
+) {
+  const site = siteOf(url);
+  const { uses, lifetimeMs } = AS_OPERATOR;
+  return oneUse(
+    grants,
+    { ...owner, action: 'act.signed-in', resource: { kind: 'site', site } },
+    {
+      summary: {
+        facts: `click, type (stored secrets too) and change things on ${site}, signed in as you: up to ${uses} times within ${lifetimeMs / 60_000} minutes`,
+      },
+      limits: AS_OPERATOR,
+      what: 'acting as them on this site',
+      again: 'send only this request or step again',
+      refuse,
+    }
+  );
+}
 
 /** Cookies were given to the session, or a person uses or used its browser. */
 export const mayArriveSignedIn = (request: {
@@ -122,6 +171,7 @@ export const mayArriveSignedIn = (request: {
   request.cdpAttach === true ||
   request.controlMode === 'delegated';
 
+/** Service workers can only be allowed when a session is made, so each new session asks. */
 export function serviceWorkers(
   grants: GrantService,
   owner: Omit<SessionOwner, 'sessionId'>,

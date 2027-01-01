@@ -46,8 +46,8 @@ protection.
    lease if you choose: `--lease hosts=example.com minutes=30 actions=100`.
    With `AGENTBROWSER_GRANTS_FILE` set, you decide it [like any other approval](operations.md#approving-actions-yourself)
    instead: the request has a request id and no token, and the agent sends the same call again after your answer.
-   This answer cannot carry a lease. To give one, send `POST /v1/sessions/<session>/lease` with your operator key
-   after the transfer. If one domain's login is gone before the transfer, you are asked again; if all are gone,
+   You need no lease then: the first ordinary action on a site asks once for up to 100 actions in 30 minutes.
+   If one domain's login is gone before the transfer, you are asked again; if all are gone,
    the transfer is refused.
 4. **The transfer.** On your approval the server re-reads the login browser, **marks** the
    session, registers every cookie value as a session secret, removes WebRTC peer connections
@@ -63,9 +63,11 @@ A marked session (`credentialSource: "operator"` in its view) fails closed:
   need an `act.reviewed` decision — no rule or lease can allow them through.
   With `AGENTBROWSER_GRANTS_FILE` set, you give it [like any other approval](operations.md#approving-actions-yourself).
 - **Unknown-effect actions** need the same decision, **unless your lease covers the page's host**
-  — within the lease they run, one count per action, until its expiry or count. `read`/
+  — within the lease they run, one count per action, until its expiry or count. Where grants are on and there is
+  no lease, your yes for the site covers ordinary ones. `read`/
   `write-local` classification rules keep routine controls routine.
-- **`autofill`** runs only inside a covering lease (each field write spends one count);
+- **`autofill`** runs only inside a covering lease (each field write spends one count). Where grants are on, its
+  fields follow the rules for single actions instead;
   **`application.execute`** is refused outright.
 
 ## What is guaranteed, and what is not

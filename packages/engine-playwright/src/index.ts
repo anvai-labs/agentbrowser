@@ -2,6 +2,7 @@ import { chromiumSandboxEnabled, explainSandboxFailure } from './chromium-sandbo
 import { CoordinateController } from './coordinate-input.js';
 import { checkDestination } from './destination-check.js';
 import { type SummaryInfo, selectDisclosureRows } from './disclosure-rows.js';
+import { assertPlainOptions, assertTakesText, pressOnly } from './exact-target.js';
 import { InFlightRequests } from './in-flight-requests.js';
 import { denyWorkersInDocument } from './worker-document-policy.js';
 /**
@@ -6367,7 +6368,9 @@ class PlaywrightPage implements EnginePage {
   private async driveComboboxSelect(
     dom: Page | import('playwright').Frame,
     control: ElementHandle,
-    values: string[]
+    values: string[],
+    /** Throws once the page has gone to another site. Opening the list can take it there. */
+    assertOrigin: () => void
   ): Promise<string[]> {
     const matched: string[] = [];
     for (const value of values) {
@@ -6393,6 +6396,7 @@ class PlaywrightPage implements EnginePage {
           .evaluate(visibleComboboxOptions, pattern.scopeId)
           .catch(() => [] as ComboboxRow[]);
       }
+      assertOrigin();
       if (rows.length === 0) {
         throw new EngineError(
           'ACTION_TIMEOUT',
@@ -6426,6 +6430,7 @@ class PlaywrightPage implements EnginePage {
         text: match.text,
       });
       const row = handle.asElement();
+      assertOrigin();
       if (row === null) {
         await handle.dispose().catch(() => {});
         throw new EngineError(
@@ -6986,6 +6991,8 @@ class PlaywrightPage implements EnginePage {
       );
     };
     assertOrigin();
+    const press = (target: ElementHandle, run: () => Promise<void>) =>
+      action.exactTarget ? pressOnly(target, run) : run();
     onDispatch();
     // Execute action based on type. Targeted actions go through the ref
     // store, addressing elements semantically; selectors never appear.
@@ -7035,7 +7042,7 @@ class PlaywrightPage implements EnginePage {
         break;
       case 'click': {
         const locator = this.locatorFor(targetRef(action));
-        await locator.click();
+        await press(locator, () => locator.click());
         this.bumpRevision();
         break;
       }
@@ -7116,6 +7123,8 @@ class PlaywrightPage implements EnginePage {
         const tag = await locator
           .evaluate((node) => node.tagName.toLowerCase())
           .catch(() => undefined);
+        if (action.exactTarget)
+          await assertPlainOptions(locator, (action.values as string[]) ?? []);
         if (tag !== undefined && tag !== 'select') {
           const pattern = await locator.evaluate(comboboxPattern).catch(() => {
             // The element answered the tag probe, so a failed classify read
@@ -7149,7 +7158,7 @@ class PlaywrightPage implements EnginePage {
           // observed in a child iframe is driven through its frame, never the
           // main frame (whose option rows are unrelated page data).
           const dom = this.bindings.get(targetRef(action))?.frame ?? this.page;
-          const matchedOptions = await this.driveComboboxSelect(dom, locator, values);
+          const matchedOptions = await this.driveComboboxSelect(dom, locator, values, assertOrigin);
           this.bumpRevision();
           selectMatchedOption = matchedOptions.at(-1);
           break;
@@ -7290,7 +7299,7 @@ class PlaywrightPage implements EnginePage {
       }
       case 'dblclick': {
         const locator = this.locatorFor(targetRef(action));
-        await locator.dblclick();
+        await press(locator, () => locator.dblclick());
         this.bumpRevision();
         break;
       }
@@ -7309,6 +7318,12 @@ class PlaywrightPage implements EnginePage {
         if (!text) throw new EngineError('INVALID_REQUEST', 'typeText requires a value');
         const delay = Math.max(0, Math.min(1000, Math.trunc(Number(action.delay ?? 0)) || 0));
         const locator = action.target ? this.locatorFor(targetRef(action)) : undefined;
+        const exact = action.exactTarget ? locator : undefined;
+        if (exact) {
+          // Before anything that would end an approval for this state of the page.
+          await exact.focus();
+          await assertTakesText(exact, false);
+        }
         try {
           // focus + keyboard.type is the same event stream Playwright's
           // pressSequentially produces (per-char keydown/textInput/keyup).
@@ -7319,10 +7334,12 @@ class PlaywrightPage implements EnginePage {
             await locator.evaluate(sensitiveFillProbe, false).catch(() => {});
             await locator.focus();
           }
-          if (action.onOrigin === undefined) await this.page.keyboard.type(text, { delay });
+          if (action.onOrigin === undefined && !exact)
+            await this.page.keyboard.type(text, { delay });
           else
-            for (const character of text) {
+            for (const [index, character] of [...text].entries()) {
               assertOrigin();
+              if (exact) await assertTakesText(exact, index > 0);
               await this.page.keyboard.type(character, { delay });
             }
         } finally {
@@ -7367,14 +7384,14 @@ class PlaywrightPage implements EnginePage {
         try {
           const label = labelHandle.asElement();
           if (label) {
-            await label.click();
+            await press(handle, () => label.click());
             if ((await handle.isChecked()) !== desired)
               throw new EngineError(
                 'VALUE_MISMATCH',
                 'Associated label click did not establish the requested checked state; observe before retrying.'
               );
           } else {
-            await handle.setChecked(desired);
+            await press(handle, () => handle.setChecked(desired));
           }
         } finally {
           void labelHandle.dispose().catch(() => {});

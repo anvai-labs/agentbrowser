@@ -199,9 +199,14 @@ text is refused until the agent names an observed element. A denial holds for 15
   Typed text, request bodies and address parameters are described, not shown.
   If you need to see them, use a delegated session with `policy.approval.review: "operator"`. Its
   reviews also need the operator key while this setting is on.
-- **After a cookie handoff,** high-risk actions, and unknown ones without a lease, ask here too. Nobody has to
-  take the session over to approve them. These sessions cannot use the detailed review described above, so typed
-  text stays hidden. When the login is replaced, open questions and unused approvals end, except for addresses.
+- **After a cookie handoff,** the first ordinary click, text entry, tick or autofill on a site asks. Your yes covers up to
+  100 of them on that site within 30 minutes, stored secrets included, then it asks again. It covers
+  only plain controls: the one that the agent names, with no other control in or around it, checked again when the
+  click or key arrives. Custom widgets, high-risk actions, uploads, key presses, dialogs, actions that do not name
+  an observed control, and anything that your rules hold back ask one by one. What your rules allow as `read` or
+  `write-local` does not ask. A page that you do not trust can still change what a button does. Nobody has to take
+  the session over to approve them. These sessions cannot use the detailed review described above, so typed text
+  stays hidden. When the login is replaced, open questions and unused approvals end, except for addresses.
 - **Which actions ask** is still decided by your approval rules. Without rules for it, an action whose
   effect is unknown runs without asking.
 - **What this does not cover.** Changes to a session's engagement scope or budget keep their present rules.

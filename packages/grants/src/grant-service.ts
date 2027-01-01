@@ -25,8 +25,15 @@ export interface GrantSummary {
   readonly pageText?: string;
 }
 
+/** The most that an approval of a request can give. Set by the service, and part of what it asks. */
+export interface GrantLimits {
+  readonly uses: number;
+  readonly lifetimeMs: number;
+}
+
 export interface GrantRequest extends AccessSubject {
   readonly summary: GrantSummary;
+  readonly limits?: GrantLimits;
   readonly id: string;
   /** `ended`: approved, but the grant has been used, revoked or has expired. */
   readonly status: 'pending' | 'approved' | 'denied' | 'ended';
@@ -38,6 +45,8 @@ export interface Grant extends AccessSubject {
   readonly summary: GrantSummary;
   readonly id: string;
   readonly reach: GrantReach;
+  /** Absent when it is not counted. */
+  readonly usesLeft?: number;
   readonly decidedBy: string;
   readonly createdAt: number;
   /** Absent only for `always`. */
@@ -207,8 +216,10 @@ export class GrantService {
   }
 
   /** Ask a human. Asking again for the same thing returns the same request, denied ones included. */
-  request(input: AccessSubject, text: GrantSummary): GrantRequest {
+  request(input: AccessSubject, text: GrantSummary, limits?: GrantLimits): GrantRequest {
     const subject = copySubject(input);
+    if (limits && !this.canLimit(subject.resource, limits))
+      throw new GrantError('INVALID', 'The limits are out of range');
     const summary = copySummary(text);
     this.dropExpired();
     const key = requestKey(subject);
@@ -230,6 +241,7 @@ export class GrantService {
     const request: GrantRequest = Object.freeze({
       ...subject,
       summary,
+      ...(limits ? { limits: Object.freeze({ ...limits }) } : {}),
       id: this.options.newId(),
       status: 'pending',
       createdAt: now,
@@ -282,10 +294,14 @@ export class GrantService {
     return grant;
   }
 
-  /** A grant that covers this access, used up if it was for one time. */
+  /** A grant that covers this access. One use of it is gone, if its uses are counted. */
   take(input: AccessSubject): Grant | undefined {
     const grant = this.find(input);
-    if (grant?.reach === 'once') this.endGrant(grant.id);
+    if (grant === undefined) return undefined;
+    const { id, usesLeft = Number.POSITIVE_INFINITY } = grant;
+    if (grant.reach === 'once' || usesLeft <= 1) this.endGrant(id);
+    else if (grant.usesLeft !== undefined)
+      this.grants.set(id, Object.freeze({ ...grant, usesLeft: usesLeft - 1 }));
     return grant;
   }
 
@@ -363,6 +379,11 @@ export class GrantService {
     }
   }
 
+  private canLimit({ kind }: GrantResource, { uses, lifetimeMs }: GrantLimits): boolean {
+    const whole = [uses, lifetimeMs].every((limit) => Number.isSafeInteger(limit) && limit > 0);
+    return kind === 'site' && whole && lifetimeMs <= this.options.maxGrantTtlMs;
+  }
+
   private grantFor(
     request: GrantRequest,
     decision: Extract<GrantDecision, { outcome: 'approve' }>,
@@ -372,11 +393,13 @@ export class GrantService {
     const reaches = reachesOf(request.resource);
     if (!reaches.some((possible) => possible === reach))
       throw new GrantError('INVALID', `This can only be allowed for: ${reaches.join(' or ')}`);
-    const usual = { once: this.options.requestTtlMs, session: this.options.maxGrantTtlMs };
+    const { limits } = request;
+    const longest = limits?.lifetimeMs ?? this.options.maxGrantTtlMs;
+    const usual = { once: this.options.requestTtlMs, session: longest };
     const lifetime = expiresInMs ?? (reach === 'always' ? undefined : usual[reach]);
     if (
       lifetime !== undefined &&
-      (!Number.isSafeInteger(lifetime) || lifetime < 1 || lifetime > this.options.maxGrantTtlMs)
+      (!Number.isSafeInteger(lifetime) || lifetime < 1 || lifetime > longest)
     )
       throw new GrantError('INVALID', 'The lifetime is out of range');
     if (this.grants.size >= this.options.maxGrants)
@@ -392,6 +415,7 @@ export class GrantService {
       summary,
       id: this.options.newId(),
       reach,
+      ...(limits ? { usesLeft: limits.uses } : {}),
       decidedBy,
       createdAt: now,
       ...(lifetime !== undefined ? { expiresAt: now + lifetime } : {}),

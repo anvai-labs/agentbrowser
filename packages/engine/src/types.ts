@@ -350,6 +350,11 @@ export interface EngineAction {
   remap?: boolean;
   /** Act only while the page is on this origin. Input in several steps stops when it changes. */
   onOrigin?: string;
+  /**
+   * Press, type or choose only in the target itself: never in a control within, around or over it.
+   * Refuses with reason `exact_target`, and `started: false` while the page has received nothing.
+   */
+  exactTarget?: boolean;
   [key: string]: unknown;
 }
 
