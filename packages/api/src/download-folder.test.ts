@@ -92,6 +92,42 @@ it.each([
   expect(safeFilename(given)).toBe(expected);
 });
 
+it.each(['con .txt', 'CONIN$', 'desktop.ini', 'AutoRun.inf'])('defuses %s', (name) => {
+  expect(safeFilename(name)).toBe(`_${name}`);
+});
+
+it('replaces invisible characters and names that are only space', () => {
+  expect(safeFilename('a\u3164\u2800\u034f.txt')).toBe('a___.txt');
+  expect(safeFilename('\u00a0')).toBe('download');
+});
+
+it.each([' ', '.', 'ü', '\u202e'])('takes no time for a hostile name full of %j', (char) => {
+  const started = performance.now();
+  expect(safeFilename(`a${char.repeat(1_000_000)}b.pdf`)).toMatch(/^a.*\.pdf$/);
+  expect(performance.now() - started).toBeLessThan(500);
+});
+
+it('never takes the name of a protected file that is missing', async () => {
+  const guarded = createDownloadFolder({
+    roots: [at('inbox')],
+    protectedPaths: [at('inbox/policy.json')],
+  });
+  const { path } = await guarded.save(at('inbox'), 'Policy.json', bytes);
+  expect(path).toBe(at('inbox/Policy (1).json'));
+});
+
+it('leaves nothing behind but the file, and nothing at all when saving fails', async () => {
+  await folder().save(at('inbox/sub'), 'a', bytes);
+  expect(await readdir(at('inbox/sub'))).toEqual(['a']);
+  // Every name is taken, after the draft was written.
+  const broken = folder(async () => {
+    for (let copy = 0; copy < 100; copy++)
+      await writeFile(at('inbox/sub', copy === 0 ? 'b' : `b (${copy})`), '');
+  });
+  await expect(broken.save(at('inbox/sub'), 'b', bytes)).rejects.toThrow('many files');
+  expect((await readdir(at('inbox/sub'))).filter((name) => name.endsWith('.part'))).toEqual([]);
+});
+
 it('shortens a long name but keeps its ending', () => {
   const name = safeFilename(`${'ü'.repeat(300)}.pdf`);
   expect(Buffer.byteLength(name)).toBeLessThanOrEqual(200);

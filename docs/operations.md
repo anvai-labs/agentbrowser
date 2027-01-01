@@ -725,10 +725,12 @@ Downloads are kept as artifacts, which expire. To let agents keep files, set
   `operator.download-roots` before anything is fetched. Symbolic links are resolved first.
 - A file is saved only after every scanner and hook passed it. The artifact is stored too.
 - Nothing is replaced: a second `report.pdf` becomes `report (1).pdf`.
-- Path separators, control and invisible characters, leading dots and names that Windows reserves
-  are changed. Long names are shortened.
+- Path separators, control and invisible characters, leading dots and names that Windows treats
+  specially are changed. Long names are shortened.
 - The file is readable by the service user only and not executable. On macOS and Windows it is marked
   as downloaded, so the system can warn before it is opened. Linux has no such mark.
+- The file gets its name only once it is complete. This needs hard links, so a folder on a disk
+  without them, such as exFAT, does not work.
 - If saving fails, the download still succeeds as an artifact, with a warning and no `savedPath`.
 
 Every client that may download can save there, and files are not removed or limited in total. Choose

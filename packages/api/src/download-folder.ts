@@ -5,10 +5,11 @@
  * marked as coming from the internet where the system has such a mark.
  */
 import { execFile } from 'node:child_process';
-import { realpath, stat, writeFile } from 'node:fs/promises';
-import { isAbsolute, join, resolve } from 'node:path';
+import { randomUUID } from 'node:crypto';
+import { link, realpath, rm, stat, writeFile } from 'node:fs/promises';
+import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
 import { promisify } from 'node:util';
-import { PrivateFileError, writePrivateFile } from '@agentbrowser/core/private-file';
+import { writePrivateFile } from '@agentbrowser/core/private-file';
 import { pathProblem, protectedPathsFromEnvironment, rootsFromEnvironment } from './path-guard.js';
 
 export interface SavedDownload {
@@ -54,48 +55,70 @@ export function createDownloadFolder(options: {
       // Again: the folder can change while the file is fetched and scanned.
       const folder = await admit(directory);
       if (folder === undefined) throw new Error('the folder is no longer available');
-      const path = await createUnique(folder, safeFilename(filename), bytes);
-      const marked = await mark(path).then(
-        () => true,
-        () => false
-      );
-      return { path, marked };
+      // Written and marked under a name of our own first, so that no half-written or
+      // unmarked file ever has the real name.
+      const draft = join(folder, `.agentbrowser-${randomUUID()}.part`);
+      try {
+        await writePrivateFile(draft, bytes);
+        const marked = await mark(draft).then(
+          () => true,
+          () => false
+        );
+        const reserved = await reservedNames(folder, options.protectedPaths);
+        const path = await publish(draft, folder, safeFilename(filename), reserved);
+        return { path, marked };
+      } finally {
+        await rm(draft, { force: true });
+      }
     },
   };
 }
 
-async function createUnique(folder: string, name: string, bytes: Uint8Array): Promise<string> {
+/** Puts a finished file in the folder under the first free name. */
+async function publish(source: string, folder: string, name: string, reserved: Set<string>) {
   const dot = name.lastIndexOf('.');
   const [stem, extension] = dot > 0 ? [name.slice(0, dot), name.slice(dot)] : [name, ''];
   for (let copy = 0; copy < MAX_SAME_NAME; copy++) {
-    const path = join(folder, copy === 0 ? name : `${stem} (${copy})${extension}`);
+    const candidate = copy === 0 ? name : `${stem} (${copy})${extension}`;
+    if (reserved.has(candidate.toLowerCase())) continue;
+    const path = join(folder, candidate);
     try {
-      await writePrivateFile(path, bytes);
+      // Unlike a rename, this fails when the name is taken, also by a symbolic link.
+      await link(source, path);
       return path;
     } catch (error) {
-      const taken =
-        error instanceof PrivateFileError &&
-        error.stage === 'create' &&
-        // A symbolic link of that name counts as taken too.
-        ['EEXIST', 'ELOOP'].includes(error.code);
-      if (!taken) throw new Error('writing the file failed');
+      if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error;
     }
   }
   throw new Error('the folder already holds many files with this name');
 }
 
-/** Names that Windows gives to devices, with or without an ending. */
-const DEVICE_NAME = /^(?:con|prn|aux|nul|com[0-9¹²³]|lpt[0-9¹²³])(?:\.|$)/i;
+/** Names of protected files that belong in this folder, which may not exist at the moment. */
+async function reservedNames(folder: string, protectedPaths: readonly string[]) {
+  const names = await Promise.all(
+    protectedPaths.map(async (path) => {
+      const parent = await realpath(dirname(resolve(path))).catch(() => undefined);
+      return parent === folder ? [basename(path).normalize('NFC').toLowerCase()] : [];
+    })
+  );
+  return new Set(names.flat());
+}
+
+/** Names that Windows gives to devices, with or without an ending, and files that it obeys. */
+const SPECIAL_NAME =
+  /^(?:(?:con|prn|aux|nul|conin\$|conout\$|com[0-9¹²³]|lpt[0-9¹²³])\s*(?:\.|$)|(?:desktop\.ini|autorun\.inf)$)/i;
 
 /** A file name that means the same on every system and cannot leave its folder. */
-export function safeFilename(filename: string | undefined): string {
-  const cleaned = (filename ?? '')
+export function safeFilename(filename = ''): string {
+  // Cut first, so that a hostile length costs nothing. The ending tells the type.
+  const bounded = filename.length > 1000 ? filename.slice(0, 900) + filename.slice(-100) : filename;
+  const cleaned = bounded
     .normalize('NFC')
     // Separators, characters Windows reserves, control characters, and invisible
     // ones, which can make `gpj.exe` read as `exe.jpg`.
-    .replace(/[\\/:*?"<>|]|\p{C}|\p{Zl}|\p{Zp}/gu, '_')
-    .replace(/^[. ]+|[. ]+$/g, '');
-  const name = DEVICE_NAME.test(cleaned) ? `_${cleaned}` : cleaned;
+    .replace(/[\\/:*?"<>|\u2800]|\p{C}|\p{Zl}|\p{Zp}|\p{Default_Ignorable_Code_Point}/gu, '_')
+    .replace(/^[.\s]+|[.\s]+$/g, '');
+  const name = SPECIAL_NAME.test(cleaned) ? `_${cleaned}` : cleaned;
   return shorten(name) || 'download';
 }
 
