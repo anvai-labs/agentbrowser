@@ -2,7 +2,6 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { type AddressInfo, createServer, type Server, type Socket } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { FakeEngine } from '@agentbrowser/testkit';
 import { afterEach, expect, it, vi } from 'vitest';
 import {
   type ClamdAddress,
@@ -13,7 +12,7 @@ import {
   signatureDate,
 } from './clamd-inspector.js';
 import { DownloadInspection } from './download-inspection.js';
-import { buildServer } from './server.js';
+import { downloadServer } from './test-support/download-server.js';
 
 const cleanups: (() => Promise<unknown>)[] = [];
 afterEach(async () => {
@@ -179,25 +178,14 @@ it('scans through the server when configured, and keeps sessions off the scanner
   vi.stubEnv('AGENTBROWSER_CLAMD', `tcp://127.0.0.1:${port}`);
   vi.stubEnv('AGENTBROWSER_ALLOW_LOOPBACK', '1');
   cleanups.push(async () => vi.unstubAllEnvs());
-  const server = await buildServer({
-    engine: new FakeEngine(),
-    downloader: async () => ({ bytes: Buffer.from('x'), contentType: 'text/plain' }),
-  });
-  cleanups.push(async () => server.close());
-  const post = (url: string, payload: object) =>
-    server.inject({ method: 'POST', url: `/v1${url}`, payload });
-  const { sessionId } = (
-    await post('/sessions', { tenantId: 'local', policy: { allowDownloads: true } })
-  ).json();
-  const { pageId } = (await post(`/sessions/${sessionId}/pages`, {})).json();
-  const page = `/sessions/${sessionId}/pages/${pageId}`;
-  const refused = await post(`${page}/download`, { url: 'https://example.com/a' });
+  const server = await downloadServer(cleanups);
+  const refused = await server.download();
   expect(refused.statusCode).toBe(403);
   expect(refused.json().error).toMatchObject({
     code: 'DOWNLOAD_BLOCKED',
     details: { rule: 'download.infected', finding: 'Eicar-Test', inspector: 'clamav' },
   });
-  const visit = await post(`${page}/navigate`, { url: `http://127.0.0.1:${port}/` });
+  const visit = await server.navigate(`http://127.0.0.1:${port}/`);
   expect(visit.statusCode).toBe(403);
   expect(visit.json().error.details.rule).toBe('floor.self');
 });

@@ -414,6 +414,7 @@ and `ClientOptions.apiKey`; the SDK does not read these environment variables.
 | `AGENTBROWSER_ALLOWED_CIDRS` | service entrypoint | Comma-separated operator private-IP exceptions, e.g. `192.168.1.89/32,fd12::/64`. Unset/blank: none. Invalid CIDRs or empty list entries abort startup; `/0` warns. Loopback, metadata and session host restrictions still apply. Metadata includes the whole link-local ranges (`169.254.0.0/16`, `fe80::/10`), so a CIDR exception cannot reach link-local devices. |
 | `AGENTBROWSER_CLAMD` | service entrypoint | The ClamAV daemon that must clear every downloaded file: an absolute socket path (not on Windows), or `tcp://127.0.0.1:3310`. Unset: files are not scanned, with a startup warning. An invalid value aborts startup. See [scanning downloads](#scanning-downloads). |
 | `AGENTBROWSER_CLAMD_ALLOW_REMOTE` | service entrypoint | `1`: accept a `tcp://` address on another machine. Downloaded files then cross the network unencrypted. |
+| `AGENTBROWSER_DOWNLOAD_HOOK` | service entrypoint | Your own program that must clear every downloaded file: an absolute path, or a JSON array with its arguments, e.g. `["/usr/local/bin/check-file","--strict"]`. Startup is refused when it is missing or, except on Windows, not executable or writable by every user. Only this file is checked, not its folder or its arguments. See [your own check](#your-own-check). |
 | `AGENTBROWSER_UPLOAD_ROOTS` | service entrypoint | Absolute directories that `upload` and `uploadAt` may read from, separated as in `PATH` (`:`; `;` on Windows), e.g. `/Users/me/outbox`. Symbolic links are resolved first. Unset: any file the service user can read, with a startup warning. A relative or empty entry aborts startup. AgentBrowser's own key, policy, journal, engagement and login-profile files, and `/proc`, `/sys` and `/dev`, are refused either way. **The service cannot know a file that only your launcher reads (such as the Homebrew `env` file holding API keys), the profile of an attached Chrome, saved artifacts, or a hard link into one of its directories: set roots to keep them out of reach.** |
 | `AGENTBROWSER_CORS_ORIGINS` | service entrypoint | Comma-separated exact browser origins (`scheme://host[:port]`) allowed to call the API and to receive CORS headers, e.g. `https://console.example`. Unset/blank: none — cross-origin browser requests are refused with `403 FORBIDDEN` and no CORS headers are sent; the same-origin [operator panel](#browser-request-guard) still works. Malformed origins or empty list entries abort startup. `*` disables the origin check (loud warning). Merged with `ServerOptions.corsOrigin`. |
 | `AGENTBROWSER_ALLOWED_HOSTS` | service entrypoint | Comma-separated hostnames (no port) accepted in the `Host` header in addition to loopback names, e.g. `agentbrowser.internal`. Without API keys only loopback names are accepted on **any** bind (DNS-rebinding defense), so Compose/LAN clients that use a container or host name must be listed here; setting the list also enables the Host check on keyed wide binds. See [browser request guard](#browser-request-guard). |
@@ -725,6 +726,48 @@ update ClamAV.
   gets no such protection: keep it out of the sessions' egress policy.
 - `scan: clean` means no known threat matched. It does not prove a file is safe. Text an agent reads
   with `page_fetch` is not scanned.
+
+#### Your own check
+
+`AGENTBROWSER_DOWNLOAD_HOOK` runs a program of yours on every downloaded file, after ClamAV when both
+are set. Every check must pass. The file arrives on standard input, and the exit code is the answer:
+
+| Exit code | Meaning |
+|---|---|
+| `0` | Clean |
+| `10` | Threat found; the first line of output may name it (no spaces, up to 100 characters) |
+| `11` | The file could not be checked |
+| Anything else | No verdict, so the file is refused as `download.scanner-unavailable` |
+
+`AGENTBROWSER_DOWNLOAD` holds JSON with `sha256`, `size`, `contentType`, `sessionId`, and, when known,
+`filename`, `sourceOrigin` and `tenantId`. **The name and type come from the website or the agent: never
+build a shell command from them.** Each run starts in its own empty temporary folder, also named by
+`TMPDIR`, which is deleted afterwards. Write only there: `mktemp` on macOS ignores `TMPDIR`. A script should use `set -eu`, so that a failed step does not
+end in `0`. This one wraps a scanner that exits `0` for clean and `1` for a threat, as
+`clamscan` does (add `--alert-encrypted=yes --alert-exceeds-max=yes`, or it passes what it skipped):
+
+```sh
+#!/bin/sh
+set -eu
+scanner=/usr/local/bin/my-scanner
+[ -x "$scanner" ]  # Without this, macOS reports a missing scanner as a threat.
+cat > "$TMPDIR/file"
+result=0
+"$scanner" "$TMPDIR/file" > /dev/null || result=$?
+case $result in
+  0) exit 0 ;;
+  1) exit 10 ;;
+  *) exit 11 ;;
+esac
+```
+
+The program is started without a shell. Of the service's environment it gets only `PATH`, `HOME`
+and `LANG` (and `SystemRoot` on Windows), never API keys. Its error output is discarded, and more than 4 KB
+of output refuses the file. Programs it started are
+killed when it ends, and all of them when time runs out (20 seconds for all checks together); on
+Windows, only the program itself. If the service crashes, a running program and its folder are left
+behind. It runs as the service user and is not
+sandboxed. On Windows it must be an `.exe`.
 
 ### Egress and download limits
 
