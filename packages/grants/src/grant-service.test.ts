@@ -1,0 +1,223 @@
+import { beforeEach, describe, expect, it } from 'vitest';
+import { type AccessSubject, GrantService, type GrantServiceOptions } from './grant-service.js';
+
+let now = 0;
+let ids = 0;
+const create = (options: Partial<GrantServiceOptions> = {}) =>
+  new GrantService({ now: () => now, newId: () => `id-${++ids}`, ...options });
+const code = (run: () => unknown): string => {
+  try {
+    run();
+  } catch (error) {
+    return (error as { code: string }).code;
+  }
+  return 'no error';
+};
+
+const site: AccessSubject = {
+  tenant: 'one',
+  sessionId: 's1',
+  action: 'connect',
+  resource: { kind: 'destination', host: 'localhost', port: 3000 },
+  chain: 'p1',
+};
+const click: AccessSubject = {
+  ...site,
+  action: 'act',
+  resource: { kind: 'action', fingerprint: 'abc' },
+};
+const approve = (
+  service: GrantService,
+  subject: AccessSubject,
+  reach: 'once' | 'session' | 'always',
+  expiresInMs?: number
+) =>
+  service.decide(
+    subject.tenant,
+    service.request(subject).id,
+    { outcome: 'approve', reach, ...(expiresInMs !== undefined ? { expiresInMs } : {}) },
+    'vera'
+  );
+
+beforeEach(() => {
+  now = 1000;
+  ids = 0;
+});
+
+describe('GrantService requests', () => {
+  it('gives no access until a human approves', () => {
+    const service = create();
+    expect(service.request(site)).toMatchObject({ status: 'pending' });
+    expect(service.take(site)).toBeUndefined();
+  });
+
+  it('answers the same question with the same request, and a denial stays denied', () => {
+    const service = create();
+    const first = service.request(site);
+    expect(service.request({ ...site })).toBe(first);
+    service.decide('one', first.id, { outcome: 'deny' }, 'vera');
+    expect(service.request(site)).toMatchObject({ id: first.id, status: 'denied' });
+    expect(service.take(site)).toBeUndefined();
+  });
+
+  it('asks anew for another port, session or policy', () => {
+    const service = create();
+    const first = service.request(site).id;
+    for (const other of [
+      { ...site, sessionId: 's2' },
+      { ...site, chain: 'p2' },
+      { ...site, resource: { kind: 'destination', host: 'localhost', port: 5432 } as const },
+    ])
+      expect(service.request(other).id).not.toBe(first);
+  });
+
+  it('is decided once', () => {
+    const service = create();
+    const { id } = service.request(site);
+    service.decide('one', id, { outcome: 'approve', reach: 'once' }, 'vera');
+    expect(code(() => service.decide('one', id, { outcome: 'deny' }, 'vera'))).toBe(
+      'ALREADY_DECIDED'
+    );
+  });
+
+  it('hides another tenant completely', () => {
+    const service = create();
+    const { id } = service.request(site);
+    const grant = approve(service, click, 'session');
+    expect(service.listRequests('two')).toEqual([]);
+    expect(service.listGrants('two')).toEqual([]);
+    expect(code(() => service.getRequest('two', id))).toBe('NOT_FOUND');
+    expect(code(() => service.decide('two', id, { outcome: 'deny' }, 'eve'))).toBe('NOT_FOUND');
+    expect(code(() => service.revoke('two', grant?.id ?? ''))).toBe('NOT_FOUND');
+    expect(service.take({ ...click, tenant: 'two' })).toBeUndefined();
+  });
+
+  it('expires, and cannot be approved afterwards', () => {
+    const service = create({ requestTtlMs: 100 });
+    const { id } = service.request(site);
+    now += 100;
+    expect(code(() => service.decide('one', id, { outcome: 'approve', reach: 'once' }, 'v'))).toBe(
+      'NOT_FOUND'
+    );
+    expect(service.request(site).id).not.toBe(id);
+  });
+
+  it('limits one session without blocking another', () => {
+    const service = create({ maxOpenPerSession: 2 });
+    const at = (sessionId: string, port: number): AccessSubject => ({
+      ...site,
+      sessionId,
+      resource: { kind: 'destination', host: 'localhost', port },
+    });
+    service.request(at('s1', 1));
+    const denied = service.request(at('s1', 2));
+    service.decide('one', denied.id, { outcome: 'deny' }, 'vera');
+    expect(code(() => service.request(at('s1', 3)))).toBe('QUOTA_EXCEEDED');
+    expect(service.request(at('s2', 3)).status).toBe('pending');
+  });
+
+  it('makes room by forgetting answered requests, never open ones', () => {
+    const service = create({ maxRequests: 2 });
+    const open = service.request(site);
+    approve(service, click, 'session');
+    service.request({ ...site, sessionId: 's2' });
+    expect(service.getRequest('one', open.id)).toBe(open);
+    expect(code(() => service.request({ ...site, sessionId: 's3' }))).toBe('QUOTA_EXCEEDED');
+    expect(service.take(click)).toBeDefined();
+  });
+});
+
+describe('GrantService grants', () => {
+  it('gives a one-time grant exactly once', () => {
+    const service = create();
+    approve(service, site, 'once');
+    expect(service.take(site)).toMatchObject({ reach: 'once', decidedBy: 'vera' });
+    expect(service.take(site)).toBeUndefined();
+    expect(service.request(site).status).toBe('pending');
+  });
+
+  it('keeps a session grant to its session, host and port', () => {
+    const service = create();
+    approve(service, site, 'session');
+    expect(service.take(site)).toBeDefined();
+    expect(service.take(site)).toBeDefined();
+    expect(service.take({ ...site, sessionId: 's2' })).toBeUndefined();
+    expect(service.take({ ...site, action: 'other' })).toBeUndefined();
+    for (const [host, port] of [
+      ['localhost', 5432],
+      ['other', 3000],
+    ] as const)
+      expect(
+        service.take({ ...site, resource: { kind: 'destination', host, port } })
+      ).toBeUndefined();
+  });
+
+  it('applies an always grant to later sessions of that tenant', () => {
+    const service = create();
+    approve(service, site, 'always');
+    service.closeSession('s1');
+    now += 10 * 24 * 60 * 60 * 1000;
+    expect(service.take({ ...site, sessionId: 's2', chain: 'p9' })).toBeDefined();
+  });
+
+  it('voids an action grant when the policy changes, but not a destination grant', () => {
+    const service = create();
+    approve(service, click, 'session');
+    approve(service, site, 'session');
+    expect(service.take({ ...click, chain: 'p2' })).toBeUndefined();
+    expect(service.take({ ...site, chain: 'p2' })).toBeDefined();
+  });
+
+  it('does not spend a one-time grant while a lasting one covers the access', () => {
+    const service = create();
+    approve(service, site, 'once');
+    const lasting = approve(service, site, 'session');
+    expect(service.take(site)?.id).toBe(lasting?.id);
+    service.revoke('one', lasting?.id ?? '');
+    expect(service.take(site)?.reach).toBe('once');
+  });
+
+  it('ends on revocation, expiry and session close', () => {
+    const service = create();
+    const revoked = approve(service, site, 'session');
+    service.revoke('one', revoked?.id ?? '');
+    expect(service.take(site)).toBeUndefined();
+    approve(service, site, 'session', 50);
+    now += 50;
+    expect(service.take(site)).toBeUndefined();
+    approve(service, site, 'session');
+    service.closeSession('s1');
+    expect(service.take(site)).toBeUndefined();
+    expect(service.listRequests('one')).toEqual([]);
+  });
+
+  it('refuses decisions that it could not keep', () => {
+    const service = create({ maxGrantTtlMs: 1000 });
+    expect(code(() => approve(service, click, 'always'))).toBe('INVALID');
+    for (const lifetime of [0, -1, 1.5, Number.NaN, 1001])
+      expect(code(() => approve(service, site, 'session', lifetime))).toBe('INVALID');
+    expect(code(() => approve(service, site, 'forever' as 'always'))).toBe('INVALID');
+    expect(service.listGrants('one')).toEqual([]);
+    // A refused decision leaves the request open.
+    expect(service.request(site).status).toBe('pending');
+  });
+
+  it.each([
+    { kind: 'destination', host: 'LOCALHOST', port: 80 },
+    { kind: 'destination', host: 'localhost.', port: 80 },
+    { kind: 'destination', host: '', port: 80 },
+    { kind: 'destination', host: 'localhost', port: 0 },
+    { kind: 'action', fingerprint: '' },
+  ] as const)('refuses a resource it could confuse: %j', (resource) => {
+    expect(code(() => create().request({ ...site, resource }))).toBe('INVALID');
+  });
+
+  it('is not changed by a caller that edits its input or a result', () => {
+    const service = create();
+    const resource = { kind: 'destination' as const, host: 'localhost', port: 3000 };
+    const request = service.request({ ...site, resource });
+    resource.port = 22;
+    expect(request.resource).toMatchObject({ port: 3000 });
+    expect(Object.isFrozen(request) && Object.isFrozen(request.resource)).toBe(true);
+  });
+});
