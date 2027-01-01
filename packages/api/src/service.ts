@@ -39,6 +39,7 @@ import {
   validateSessionRequest,
 } from '@agentbrowser/protocol';
 import { actionGrant, describeAction } from './action-grants.js';
+import type { Refusal } from './ask-operator.js';
 import { applyBountyDefaults, bountyPacing } from './bounty-defaults.js';
 import { DestinationAccess } from './destination-access.js';
 import { createDownloadFolder, type DownloadFolder } from './download-folder.js';
@@ -61,6 +62,7 @@ import {
 import { type OwnerPublication, ownerPublication } from './owner-publication.js';
 import { PRODUCT_VERSION } from './product-version.js';
 import { SessionAuthority } from './session-authority.js';
+import { mayArriveSignedIn, mayType, SiteAccess, serviceWorkers } from './site-access.js';
 /**
  * AgentBrowserService - the composition root
  *
@@ -665,8 +667,8 @@ export interface ServiceDependencies {
   approvalGate?: ApprovalGate;
   /** ADR-036: a human decides actions that need approval; without it the caller's token does. */
   grants?: GrantService;
-  /** Ask the operator about loopback and private addresses that no policy rule covers. */
-  askDestinations?: boolean;
+  /** `local` profile: ask the operator about risky things that no policy rule covers. */
+  askOnRisk?: boolean;
   /** Secret registry; values are redacted from every service output. */
   secretManager?: SecretManager;
   /** Operator startup opt-in: disable the loopback block for local-machine
@@ -766,6 +768,8 @@ export interface PreparedNativeFormRead {
 }
 
 interface PageContext {
+  /** The origin that the last rules and answers were about, in sessions that ask. */
+  answeredFor?: string | undefined;
   sessionId: string;
   enginePage: EnginePage;
   /** Service page id of the window.open opener, when adopted as a popup. */
@@ -910,6 +914,13 @@ interface AdoptedPopup {
   startPump: boolean;
 }
 
+const refuseForOperator: Refusal = (code, message, details) =>
+  new ServiceError(code, message, false, { ...details, review: 'operator' });
+
+/** Older adapters fall back to a live observation, never an empty or stale URL. */
+const currentUrlOf = async ({ enginePage }: PageContext): Promise<string> =>
+  enginePage.getUrl ? enginePage.getUrl() : (await enginePage.observe({})).url;
+
 export class AgentBrowserService {
   readonly authority: SessionAuthority;
   /**
@@ -941,8 +952,10 @@ export class AgentBrowserService {
   private readonly tenantsConfigured: boolean;
   private readonly approvalGate: ApprovalGate;
   private readonly grants: GrantService | undefined;
-  private readonly askDestinations: boolean;
+  private readonly askOnRisk: boolean;
   private readonly destinationAccess = new Map<string, DestinationAccess>();
+  private readonly siteAccess = new Map<string, SiteAccess>();
+  private readonly pageTurns = new Map<string, Promise<void>>();
   private readonly secretManager: SecretManager;
   private readonly artifacts: ArtifactStore;
   private readonly downloader: ServiceDependencies['downloader'];
@@ -1204,7 +1217,7 @@ export class AgentBrowserService {
         ...(deps.logger !== undefined ? { logger: deps.logger } : {}),
       });
     this.grants = deps.grants;
-    this.askDestinations = deps.askDestinations === true;
+    this.askOnRisk = deps.askOnRisk === true;
     // An empty registry redacts nothing; a populated one is enforced at every
     // output boundary (observations, error messages, error details).
     this.secretManager = deps.secretManager ?? new SecretManager();
@@ -1301,6 +1314,7 @@ export class AgentBrowserService {
     this.sessionDownloadPolicy.delete(sessionId);
     this.sessionPolicies.delete(sessionId);
     this.destinationAccess.delete(sessionId);
+    this.siteAccess.delete(sessionId);
     const ledger = this.sessionLedgers.get(sessionId);
     if (ledger !== undefined) {
       this.sessionLedgers.delete(sessionId);
@@ -2768,14 +2782,15 @@ export class AgentBrowserService {
         : request.allowDownloads
           ? this.networkPolicy.snapshot()
           : this.networkPolicy;
+      const asking = this.askOnRisk ? this.grants : undefined;
+      const grantOwner = {
+        tenant: request.tenantId ?? '',
+        chain: this.policyVersion ?? 'legacy',
+      };
+      // A scope or bounty session reaches only what its rules allow.
       const access =
-        // A scope or bounty session keeps to the rules it was given.
-        this.grants && this.askDestinations && !request.scope && request.mode !== 'bounty'
-          ? new DestinationAccess(this.grants, {
-              tenant: request.tenantId ?? '',
-              sessionId: () => recordOwnerId,
-              chain: this.policyVersion ?? 'legacy',
-            })
+        asking && !request.scope && request.mode !== 'bounty'
+          ? new DestinationAccess(asking, { ...grantOwner, sessionId: () => recordOwnerId })
           : undefined;
       const basePolicy = access
         ? sharedPolicy.withExceptions((exceptions) => access.exceptions(exceptions))
@@ -2933,6 +2948,15 @@ export class AgentBrowserService {
       ] as const) {
         if (requested) this.requireCapability(action, request.tenantId);
       }
+      const askForWorkers = (how: 'find' | 'take') => {
+        if (
+          asking &&
+          request.allowServiceWorkers === true &&
+          this.isUnruled('serviceWorkers', request.tenantId)
+        )
+          serviceWorkers(asking, grantOwner, refuseForOperator, how);
+      };
+      askForWorkers('find');
       if (request.viewport !== undefined) engineRequest.viewport = request.viewport;
       if (request.locale !== undefined) engineRequest.locale = request.locale;
       if (request.timezoneId !== undefined) engineRequest.timezoneId = request.timezoneId;
@@ -3032,6 +3056,7 @@ export class AgentBrowserService {
         ) {
           throw new ServiceError('SESSION_NOT_FOUND', 'Session ended during creation');
         }
+        askForWorkers('take');
         // A late old allocation must not publish cleanup into a replacement
         // owner's textual session id. Fence every owner-indexed publication.
         if (disposeSecrets) this.sessionSecretDisposers.set(session.sessionId, disposeSecrets);
@@ -3074,6 +3099,16 @@ export class AgentBrowserService {
         });
         this.sessionPolicies.set(session.sessionId, sessionPolicy);
         if (access) this.destinationAccess.set(session.sessionId, access);
+        if (asking)
+          this.siteAccess.set(
+            session.sessionId,
+            new SiteAccess(
+              asking,
+              { ...grantOwner, sessionId: session.sessionId },
+              refuseForOperator,
+              mayArriveSignedIn(request)
+            )
+          );
         traceSessionId = session.sessionId;
         if (request.scope || request.trace !== undefined)
           this.scopeTraceModes.set(session.sessionId, traceMode);
@@ -3705,13 +3740,31 @@ export class AgentBrowserService {
     return new TenantBindingAuthorizer(this.authorizer, tenantId);
   }
 
-  /** Refuse, naming the deciding rule, unless the authorizer grants the capability. */
-  private requireCapability(action: CapabilityAction, tenantId: string | undefined): void {
+  /** Allowed only because nobody wrote a rule; `policy export` writes that default by name. */
+  private isUnruled(action: CapabilityAction, tenantId: string | undefined): boolean {
+    const { ruleMatched, rulesMatched } = this.decideCapability(action, tenantId);
+    return (rulesMatched ?? [ruleMatched]).every((rule) => rule === 'env.capability.default');
+  }
+
+  /** The session's questions about downloads, unless the operator's rules already answer them. */
+  private downloadQuestions(sessionId: string): SiteAccess | undefined {
+    const sites = this.siteAccess.get(sessionId);
+    return sites && this.isUnruled('downloads', this.getSession(sessionId)?.tenantId)
+      ? sites
+      : undefined;
+  }
+
+  private decideCapability(action: CapabilityAction, tenantId: string | undefined) {
     // Without API keys a tenantId is a claim, not an identity (TD-15 phase 4
     // review): no tenant reaches the policy, and the implicit local tenant
     // decides.
     const context = this.tenantsConfigured && tenantId !== undefined ? { tenantId } : {};
-    const decision = this.authorizer.decide({ action, context });
+    return this.authorizer.decide({ action, context });
+  }
+
+  /** Refuse, naming the deciding rule, unless the authorizer grants the capability. */
+  private requireCapability(action: CapabilityAction, tenantId: string | undefined): void {
+    const decision = this.decideCapability(action, tenantId);
     if (decision.allowed === true) return;
     throw new ServiceError(
       'POLICY_DENIED',
@@ -3733,11 +3786,13 @@ export class AgentBrowserService {
     const view = this.getSession(sessionId);
     if (view) this.requireCapability('cookie.export', view.tenantId);
     this.refuseExportIfMarked(sessionId);
-    try {
-      return await this.coordinator.cookies(sessionId);
-    } catch (error) {
+    const cookies = await this.coordinator.cookies(sessionId).catch((error) => {
       throw this.mapError(error);
-    }
+    });
+    const sites = this.siteAccess.get(sessionId);
+    if (sites && view && this.isUnruled('cookie.export', view.tenantId))
+      sites.exportCookies(cookies.map(({ domain }) => domain));
+    return cookies;
   }
 
   /**
@@ -5444,6 +5499,14 @@ export class AgentBrowserService {
     pageId: string,
     request: { url: string; waitUntil?: 'load' | 'domcontentloaded' | 'networkidle' | undefined }
   ): Promise<import('@agentbrowser/engine').NavigationResult> {
+    return this.inTurn(sessionId, pageId, () => this.navigateNow(sessionId, pageId, request));
+  }
+
+  private async navigateNow(
+    sessionId: string,
+    pageId: string,
+    request: Parameters<AgentBrowserService['navigate']>[2]
+  ): Promise<import('@agentbrowser/engine').NavigationResult> {
     return this.traced('navigate', { sessionId, pageId }, async (span) => {
       this.assertInputAdmitted(sessionId);
       const page = this.requirePage(sessionId, pageId);
@@ -5535,13 +5598,7 @@ export class AgentBrowserService {
         }
         await this.destinationAccess
           .get(sessionId)
-          ?.ask(
-            error,
-            url,
-            checkPolicy,
-            (code, message, details) =>
-              new ServiceError(code, message, false, { ...details, review: 'operator' })
-          );
+          ?.ask(error, url, checkPolicy, refuseForOperator);
         throw this.mapError(error);
       }
 
@@ -5964,8 +6021,43 @@ export class AgentBrowserService {
     return this.actWithDispatchObserver(sessionId, pageId, request);
   }
 
+  /**
+   * An answer is about the page that is open now. In sessions that ask, one action or
+   * navigation at a time keeps it that way while the action runs.
+   */
+  private async inTurn<T>(sessionId: string, pageId: string, run: () => Promise<T>): Promise<T> {
+    if (!this.siteAccess.has(sessionId)) return run();
+    while (this.pageTurns.has(pageId)) await this.pageTurns.get(pageId);
+    const turn = run();
+    const over = turn.then(
+      () => {},
+      () => {}
+    );
+    this.pageTurns.set(pageId, over);
+    try {
+      return await turn;
+    } finally {
+      this.pageTurns.delete(pageId);
+    }
+  }
+
   /** Internal single-action seam used by orchestration to observe real dispatch. */
   private async actWithDispatchObserver(
+    sessionId: string,
+    pageId: string,
+    input: ServiceActRequest,
+    onDispatch?: () => void
+  ): Promise<ServiceActResult | ServiceBatchActResult> {
+    const run = () => this.actNow(sessionId, pageId, input, onDispatch);
+    const { type } = input as unknown as { type?: string };
+    // Each step of a batch takes its own turn. A dialog holds up the action that opened it.
+    return input.steps !== undefined ||
+      ['wait', 'acceptDialog', 'dismissDialog'].includes(input.action ?? type)
+      ? run()
+      : this.inTurn(sessionId, pageId, run);
+  }
+
+  private async actNow(
     sessionId: string,
     pageId: string,
     input: ServiceActRequest,
@@ -5975,14 +6067,9 @@ export class AgentBrowserService {
     // awaits, including nested target/values/paths. Legacy input semantics stay intact.
     let request = input;
     const legacy = input as unknown as Record<string, unknown>;
-    if (
-      !('action' in legacy) &&
-      (legacy.type === 'clickAt' || legacy.type === 'uploadAt' || legacy.type === 'fetch')
-    ) {
-      // Normalize the deprecated `type` alias for the reviewed actions too: a
-      // `{type: 'fetch'}` caller must reach the probe gates, not the legacy
-      // act path (review finding: alias input skipped probe detection and died
-      // deep in the engine instead of being refused or prepared here).
+    if (!('action' in legacy) && typeof legacy.type === 'string') {
+      // The deprecated `type` alias, which batch steps may still use. Every rule and question
+      // below reads `action`, so an alias must never get past this point.
       const { type, ...fields } = legacy;
       request = { ...fields, action: type } as unknown as ServiceActRequest;
     }
@@ -6655,7 +6742,8 @@ export class AgentBrowserService {
     // remap is stripped from the retry: one heal per action, and a retry
     // failure surfaces instead of recursing. The retry is always the
     // single-action variant - remapAct is unreachable from the batch path.
-    const retry = (await this.act(sessionId, pageId, {
+    // It belongs to the turn that this action already has.
+    const retry = (await this.actNow(sessionId, pageId, {
       ...request,
       target: { ref: fresh.ref },
       remap: undefined,
@@ -6957,10 +7045,28 @@ export class AgentBrowserService {
       const transport = this.downloads.get(sessionId);
       if (!transport)
         throw new ServiceError('SESSION_NOT_FOUND', 'Session download owner is unavailable');
+      const questions = this.downloadQuestions(sessionId);
+      if (URL.canParse(request.url)) questions?.download(request.url);
+      let question: unknown;
+      const onRedirect = (url: string) => {
+        try {
+          questions?.download(url);
+        } catch (error) {
+          question = error;
+          throw error;
+        }
+      };
       return this.withInspection(sessionId, async (slot) => {
-        const { bytes, contentType: declared } = await transport.download(request.url, {
-          maxBytes: policy.maxDownloadBytes,
-        });
+        const {
+          bytes,
+          contentType: declared,
+          url: source = request.url,
+        } = await transport
+          .download(request.url, { maxBytes: policy.maxDownloadBytes, onRedirect })
+          // The transport reports only that it failed.
+          .catch((error) => {
+            throw question ?? error;
+          });
         owner.signal.throwIfAborted();
         this.requirePage(sessionId, pageId);
 
@@ -6974,7 +7080,8 @@ export class AgentBrowserService {
         }
 
         const name = request.filename ?? nameInUrl(request.url);
-        const type = fileTypeOf({ bytes, filename: name, declared });
+        const alsoNamed = [nameInUrl(request.url), nameInUrl(source)];
+        const type = fileTypeOf({ bytes, filename: name, alsoNamed, declared });
         const scan = await this.inspectDownload(sessionId, slot, {
           bytes,
           contentType: type.contentType,
@@ -6982,6 +7089,7 @@ export class AgentBrowserService {
           ...(request.filename !== undefined ? { filename: request.filename } : {}),
         });
         this.requirePage(sessionId, pageId);
+        if (type.program) questions?.program(bytes, name);
         const stored = this.storeDownload(sessionId, type, bytes, request.filename, scan);
         return this.saveDownload(stored, name, bytes, request.saveTo);
       });
@@ -7008,11 +7116,18 @@ export class AgentBrowserService {
       if (!policy?.allowDownloads)
         throw new ServiceError('DOWNLOAD_BLOCKED', 'Downloads are disabled for this session');
       await this.admitSaving(options.saveTo);
+      const questions = this.downloadQuestions(sessionId);
+      const { engineSession } = this.requireSession(sessionId);
+      const pageUrl = questions ? await currentUrlOf(page) : '';
       // Reserved before the file is taken, because taking it consumes it.
       return this.withInspection(sessionId, async (slot) => {
-        const captured = await this.requireSession(sessionId).engineSession.takeDownload?.(
+        const found = engineSession.findDownload?.(page.enginePage.id, filename);
+        const source = found?.source;
+        // An engine that cannot say where a file came from leaves only the page that is open.
+        if (found || !engineSession.findDownload) questions?.download(source ?? pageUrl);
+        const captured = await engineSession.takeDownload?.(
           page.enginePage.id,
-          filename
+          found?.downloadId ?? filename
         );
         const bytes = captured?.bytes;
 
@@ -7029,7 +7144,8 @@ export class AgentBrowserService {
           );
         const capturedFilename = captured?.filename ?? filename;
 
-        const type = fileTypeOf({ bytes, filename: capturedFilename });
+        const alsoNamed = source ? [nameInUrl(source)] : [];
+        const type = fileTypeOf({ bytes, filename: capturedFilename, alsoNamed });
         const scan = await this.inspectDownload(sessionId, slot, {
           bytes,
           contentType: type.contentType,
@@ -7038,6 +7154,7 @@ export class AgentBrowserService {
         // A cookie handoff or a close can land while the scanner works.
         this.refuseExportIfMarked(sessionId);
         this.requirePage(sessionId, pageId);
+        if (type.program) questions?.program(bytes, capturedFilename);
         const stored = this.storeDownload(sessionId, type, bytes, capturedFilename, scan);
         return this.saveDownload(stored, capturedFilename, bytes, options.saveTo);
       });
@@ -8401,6 +8518,38 @@ export class AgentBrowserService {
    *   a fresh `APPROVAL_REQUIRED`, exactly as an immediate consume would.
    */
   private async prepareApproval(
+    ...args: Parameters<AgentBrowserService['settleApproval']>
+  ): ReturnType<AgentBrowserService['settleApproval']> {
+    const plan = await this.settleApproval(...args);
+    const [sessionId, , page, request] = args;
+    const sites = this.siteAccess.get(sessionId);
+    if (!sites || !this.mayTypeSecret(page, request)) return plan;
+    return {
+      ...plan,
+      commit: async () => {
+        await plan.commit();
+        sites.noteSignIn();
+      },
+    };
+  }
+
+  /** Without an element that was seen before, nobody knows what kind of field gets the text. */
+  private mayTypeSecret(page: PageContext, request: ServiceActRequest): boolean {
+    const { action, target, value, key } = request;
+    const { sensitive } = request as { sensitive?: boolean };
+    const typesText =
+      ['fill', 'type', 'typeText'].includes(action) || (action === 'press' && mayType(key ?? ''));
+    if (!typesText) return false;
+    const element = target?.ref ? page.lastObservation?.byRef.get(target.ref) : undefined;
+    return (
+      sensitive === true ||
+      element === undefined ||
+      element.valueRedacted === true ||
+      (value !== undefined && this.secretManager.isReference(value))
+    );
+  }
+
+  private async settleApproval(
     sessionId: string,
     pageId: string,
     page: PageContext,
@@ -8413,9 +8562,10 @@ export class AgentBrowserService {
     const element = ref !== undefined ? page.lastObservation?.byRef.get(ref) : undefined;
     // Cached observations can precede history or out-of-band navigation.
     // Older adapters fall back to a live observation, never an empty/stale URL.
-    const currentUrl = page.enginePage.getUrl
-      ? await page.enginePage.getUrl()
-      : (await page.enginePage.observe({})).url;
+    const currentUrl = await currentUrlOf(page);
+    // An answer is for one site, so the action must end there too.
+    if (this.siteAccess.has(sessionId))
+      page.answeredFor = URL.canParse(currentUrl) ? new URL(currentUrl).origin : 'null';
     // Classify (first-match operator rule), decide through the Authorizer seam,
     // then let the session's own approval policy tighten (never relax) it.
     const classification = this.actionRiskPolicy.classify({
@@ -8498,6 +8648,11 @@ export class AgentBrowserService {
       }
       if (!(isHighRiskEffect(risk) || risk === 'unknown') && decision === 'allow') return none;
     } else if (decision === 'allow') {
+      if (risk === 'unknown' && !classification.rule) {
+        const sites = this.siteAccess.get(sessionId);
+        if (request.action === 'upload') sites?.upload(currentUrl, request.paths ?? []);
+        else sites?.change(currentUrl);
+      }
       return none;
     }
     const decoded = decodeWireAction(request);
@@ -8872,8 +9027,11 @@ class RefTranslatingPage implements EnginePage {
 
   async act(action: { type: string; target?: { ref: string }; [key: string]: unknown }) {
     const oldRevision = this.page.revision;
+    const onOrigin = this.page.answeredFor;
+    this.page.answeredFor = undefined;
     const projected = {
       ...action,
+      ...(onOrigin !== undefined ? { onOrigin } : {}),
       ...(this.coordinateBinding
         ? {
             coordinateToken: this.coordinateBinding.prepared.token,

@@ -763,7 +763,7 @@ export async function buildServer(options: ServerOptions = {}): Promise<FastifyI
     }
     service = new AgentBrowserService({
       ...(grants !== undefined ? { grants } : {}),
-      askDestinations: profile === 'local',
+      askOnRisk: profile === 'local',
       ...(serviceJournal !== undefined ? { operationJournal: serviceJournal.journal } : {}),
       ...(historyJournals.length > 0 ? { historyJournals } : {}),
       ...(refusedHistory.length > 0 ? { refusedHistoryNamespaces: refusedHistory } : {}),

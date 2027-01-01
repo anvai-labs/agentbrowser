@@ -133,6 +133,8 @@ const MEDIA_TYPE = /^[\w!#$&^.+-]{1,100}\/[\w!#$&^.+-]{1,100}(?:;[\x20-\x7e]{0,1
 
 export interface FileType {
   readonly contentType: string;
+  /** Whether it starts or installs something when opened. */
+  readonly program: boolean;
   /** For the agent. Fixed text: nothing in it comes from the file or its name. */
   readonly warnings: readonly string[];
 }
@@ -141,6 +143,8 @@ export interface FileType {
 export function fileTypeOf(file: {
   readonly bytes: Uint8Array;
   readonly filename?: string | undefined;
+  /** Other names that it goes by: any of them can show that it is a program. */
+  readonly alsoNamed?: readonly string[];
   readonly declared?: string | undefined;
 }): FileType {
   const ending = endingOf(file.filename ?? '') ?? '';
@@ -153,11 +157,15 @@ export function fileTypeOf(file: {
     kind === undefined
       ? expected !== undefined && expected.length > 0
       : expected !== undefined && !expected.includes(kind);
+  const program =
+    kind?.program === true ||
+    [ending, ...(file.alsoNamed ?? []).map(endingOf)].some((end) => PROGRAM_ENDINGS.has(end ?? ''));
   return {
+    program,
     contentType: kind?.contentType ?? text ?? declared ?? 'application/octet-stream',
     warnings: [
       ...(wrong ? ["The content does not match the type that the file's name says."] : []),
-      ...(kind?.program || PROGRAM_ENDINGS.has(ending)
+      ...(program
         ? ['This file is a program. Do not open or run it unless the user asked for it.']
         : []),
     ],

@@ -3459,7 +3459,10 @@ export function buildCli(deps: CliDependencies): Cli {
             : []),
         ]);
       };
-      decide('allow', 'let an action run once, or open an address for the session')
+      decide(
+        'allow',
+        'let an action run once, or allow an address or a use of a site for the session'
+      )
         .option(
           '--always',
           'open the address in every session of this tenant, now and later',
@@ -3473,7 +3476,7 @@ export function buildCli(deps: CliDependencies): Cli {
             })
           )
         );
-      decide('deny', 'refuse an action or an address').action(
+      decide('deny', 'refuse what was asked').action(
         action((ctx, requestId: string) => decided(ctx, requestId, { decision: 'deny' }))
       );
       approvals

@@ -65,6 +65,9 @@ built by `.github/workflows/release.yml` (binaries + server tarballs on GitHub R
   first start makes separate keys for the agent and for you. The MCP server can read its key from
   `AGENTBROWSER_API_KEY_FILE`.
 - **Browsers no longer inherit AgentBrowser's own settings,** such as API keys, as environment variables.
+- **The `local` profile asks before risky things:** attaching files, downloads, downloaded programs, reading
+  cookies, service workers, and changes on sites where the session may be signed in. Most are asked once per site
+  and session.
 - **Downloads can be scanned with ClamAV.** Set `AGENTBROWSER_CLAMD` to a running `clamd` socket;
   only a clean answer lets an agent use a file, and a stopped scanner refuses every download. Without
   it the service warns at startup that downloads are not scanned.
