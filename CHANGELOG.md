@@ -9,6 +9,8 @@ built by `.github/workflows/release.yml` (binaries + server tarballs on GitHub R
 
 ### Fixed
 
+- **Closing a session no longer hangs** when its page is just leaving for another site. Closing only such a page
+  now fails after five seconds instead of never answering; close the session then.
 - **`localhost` loads once loopback is allowed.** It resolves to `::1` and `127.0.0.1`, and `::1`
   was also refused as a private address. A loopback address is now decided by the loopback rule
   alone.

@@ -1783,6 +1783,8 @@ function browserVersion(browser: Browser): string | undefined {
 export type { LoginBrowserOptions, LoginCookie, ReadLoginCookiesResult } from './login-browser.js';
 export { LoginBrowser, LoginBrowserError } from './login-browser.js';
 
+const PAGE_CLOSE_TIMEOUT_MS = 5_000;
+
 export class PlaywrightChromiumEngine implements BrowserEngine {
   private _name = 'playwright-chromium';
   private _version = '1.0.0';
@@ -3893,17 +3895,15 @@ class PlaywrightSession implements EngineSession {
 
   private async disposeSession(_reason?: string): Promise<void> {
     if (this.attached !== undefined) return this.closeAttached();
-    try {
-      for (const page of this.pageMap.values()) {
-        await page.close();
-      }
-    } finally {
-      this.pageMap.clear();
-      this.downloads.clear();
-      const ownedBrowser = this.ownedBrowser;
-      this.ownedBrowser = undefined;
-      await closeSessionResources(this.context, ownedBrowser);
-    }
+    // Not one after the other: closing the context also closes a page that does not answer.
+    const pages = Promise.all([...this.pageMap.values()].map((page) => page.close()));
+    pages.catch(() => {});
+    this.pageMap.clear();
+    this.downloads.clear();
+    const ownedBrowser = this.ownedBrowser;
+    this.ownedBrowser = undefined;
+    await closeSessionResources(this.context, ownedBrowser);
+    await pages;
   }
 
   private async closeAttached(): Promise<void> {
@@ -7580,6 +7580,25 @@ class PlaywrightPage implements EnginePage {
     this.page.off('framenavigated', this.onFrameNavigated);
     await this.formIdentityState?.dispose().catch(() => {});
     this.formIdentityState = undefined;
-    await this.page.close();
+    // With requests intercepted, Chromium can lose this while the page leaves for another site.
+    let timer: NodeJS.Timeout | undefined;
+    const late = new Promise<never>((_resolve, reject) => {
+      timer = setTimeout(
+        () =>
+          reject(
+            new EngineError(
+              'ACTION_TIMEOUT',
+              'The browser did not close the page. Close the session instead.',
+              false
+            )
+          ),
+        PAGE_CLOSE_TIMEOUT_MS
+      );
+    });
+    try {
+      await Promise.race([this.page.close(), late]);
+    } finally {
+      clearTimeout(timer);
+    }
   }
 }
