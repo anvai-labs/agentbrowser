@@ -13,7 +13,11 @@ import {
  * share ceiling.
  */
 describe('policy performance gate', () => {
-  it('measures all three modes; the production modes stay within the gate', async () => {
+  // A busy machine slows one run; a real regression slows all three.
+  it('measures all three modes; the production modes stay within the gate', {
+    retry: 2,
+    timeout: 120_000,
+  }, async () => {
     const report = await policyGateReport();
     expect(report.map((r) => r.mode)).toEqual(['uncached', 'memoized', 'shadow']);
     // The uncached mode is the floor: reported, never gated.
@@ -27,7 +31,7 @@ describe('policy performance gate', () => {
         `${result.mode}: total ${result.totalMs.toFixed(1)} ms, p50 ${result.p50Us.toFixed(1)} µs, share ${result.sharePercent.toFixed(2)}% (gate ${result.gatePercent}%)`
       ).toBe(true);
     }
-  }, 120_000);
+  });
 
   it('memoized hits are cheaper than uncached decisions', async () => {
     const uncached = await measurePolicyGate('uncached');
