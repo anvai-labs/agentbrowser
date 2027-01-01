@@ -51,9 +51,11 @@ function engine(options: ConstructorParameters<typeof PlaywrightChromiumEngine>[
 
 beforeEach(() => {
   vi.resetAllMocks();
+  vi.stubEnv('AGENTBROWSER_CHROMIUM_SANDBOX', '1');
 });
 
 afterEach(async () => {
+  vi.unstubAllEnvs();
   await Promise.allSettled(engines.splice(0).map((item) => item.close()));
 });
 
@@ -64,7 +66,7 @@ describe('bounded launch diagnostics', () => {
     const session = await engine({ preferBundled: true }).createSession({ headless: true });
 
     expect(mocks.access).not.toHaveBeenCalled();
-    expect(mocks.launch).toHaveBeenCalledWith({ headless: true });
+    expect(mocks.launch).toHaveBeenCalledWith({ headless: true, chromiumSandbox: true });
     expect(host.newContext).toHaveBeenCalledWith(
       expect.objectContaining({ viewport: { width: 1280, height: 720 } })
     );
@@ -73,6 +75,7 @@ describe('bounded launch diagnostics', () => {
       browserFamily: 'chromium',
       browserVersion: 'Chromium 140.0.1',
       executableSelection: 'playwright_default',
+      chromiumSandbox: 'on',
       launchMode: 'headless',
       resourceModel: 'shared_local_browser',
       context: {

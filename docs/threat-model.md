@@ -103,6 +103,10 @@ proves the control works. Residual risks are named, not hidden.
   body-bearing `POST`/`PUT/PATCH` requests still pass through natively
   (the 2026-09-12 fidelity exception), so their redirects remain
   unchecked; OS-enforced containment remains a separate layer.
+- **Renderer sandbox (PARTIAL)**: launched Chromium runs inside its OS sandbox on
+  macOS and Windows. On Linux, including the Docker image, it runs **without** one
+  unless `AGENTBROWSER_CHROMIUM_SANDBOX=1`, so there a renderer exploit has the
+  service user's access and the container is the boundary.
 - **DNS rebinding (PARTIAL)**: routed requests recheck all resolved addresses
   per hop, without hostname-verdict caching, and session policies delegate
   those checks. Browser connections are not pinned to those addresses.

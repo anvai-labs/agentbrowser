@@ -10,7 +10,7 @@
 
 import { MetricsRegistry, StructuredLogger } from '@agentbrowser/core';
 import type { BrowserEngine } from '@agentbrowser/engine';
-import { PlaywrightChromiumEngine } from '@agentbrowser/engine-playwright';
+import { chromiumSandboxWarning, PlaywrightChromiumEngine } from '@agentbrowser/engine-playwright';
 import {
   CedarAuthorizer,
   loadPolicyFile,
@@ -128,6 +128,8 @@ if (operatorCdp)
     '[agentbrowser] Operator CDP attachment configured (local authenticated admission required): dedicated profile required. Only initial explicit navigation URLs and the addresses they resolve to are checked; redirects, subresources, workers, clicks, forms, downloads and operator activity are outside network containment.'
   );
 
+const sandboxWarning = chromiumSandboxWarning();
+if (sandboxWarning) console.warn(`[agentbrowser] ${sandboxWarning}`);
 if (!process.env.AGENTBROWSER_UPLOAD_ROOTS?.trim())
   console.warn(
     '[agentbrowser] AGENTBROWSER_UPLOAD_ROOTS is not set: an agent can attach any file this user can read to a web page, except the files AgentBrowser itself is configured with. Set it to the directories uploads may come from.'
@@ -192,7 +194,8 @@ if (process.env.AGENTBROWSER_SKIP_ENGINE_PREFLIGHT !== '1') {
       `[agentbrowser] Engine "${engine.name}" failed to launch a browser:\n${cause}\n` +
         '[agentbrowser] The service will not start. Common causes: a missing or stale ' +
         'Chromium build (reinstall it, e.g. `playwright install chromium`), or a wrong ' +
-        'AGENTBROWSER_CHROME_PATH. Set AGENTBROWSER_SKIP_ENGINE_PREFLIGHT=1 to bypass.\n'
+        'AGENTBROWSER_CHROME_PATH, or a page crash where the OS sandbox is unavailable ' +
+        '(AGENTBROWSER_CHROMIUM_SANDBOX=0 turns it off). Set AGENTBROWSER_SKIP_ENGINE_PREFLIGHT=1 to bypass.\n'
     );
     await engine.close().catch(() => {});
     process.exit(1);

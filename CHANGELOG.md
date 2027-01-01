@@ -42,6 +42,9 @@ built by `.github/workflows/release.yml` (binaries + server tarballs on GitHub R
 
 ### Changed
 
+- **Chromium now runs inside its OS sandbox on macOS and Windows**, login browser included. It ran
+  without it before. Linux keeps it off with a warning until 2.0. `AGENTBROWSER_CHROMIUM_SANDBOX`
+  sets it either way; there is no automatic fallback, and session diagnostics report it.
 - The startup warning that a `baseline: none` policy "may not be able to browse at all" was false
   and is gone.
 - A policy whose conditions are always false (for example, a misspelled attribute behind `has`) refuses

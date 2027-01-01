@@ -134,6 +134,7 @@ import {
 } from '@agentbrowser/core';
 import {
   type BrowserEngine,
+  EngineError,
   type EngineEvent,
   type EnginePage,
   type EngineRequestRecord,
@@ -5200,7 +5201,10 @@ export class AgentBrowserService {
       }
     }
 
-    const create = () => session.engineSession.newPage();
+    const create = () =>
+      session.engineSession.newPage().catch((error: unknown) => {
+        throw error instanceof EngineError ? this.mapError(error, 'createPage') : error;
+      });
     const rawPage = await (this.controlledContexts.has(session)
       ? this.authority.dispatchInScope(sessionId, create)
       : create());

@@ -207,7 +207,7 @@ function sessionFacts(view: import('@agentbrowser/sdk-typescript').SessionRespon
     ...(facts
       ? [
           `  browser: ${facts.browserFamily} ${facts.browserVersion ?? 'unknown'} (${facts.attachment})`,
-          `  launch:  ${facts.launchMode}; executable=${facts.executableSelection}; resources=${facts.resourceModel}`,
+          `  launch:  ${facts.launchMode}; executable=${facts.executableSelection}; resources=${facts.resourceModel}${facts.chromiumSandbox ? `; sandbox=${facts.chromiumSandbox}` : ''}`,
           `  context: ${facts.context.isolation}; viewport=${facts.context.viewport.mode === 'fixed' ? `${facts.context.viewport.width}x${facts.context.viewport.height}` : facts.context.viewport.mode}; init-script=${facts.context.initScript}`,
         ]
       : []),

@@ -29,6 +29,7 @@ export const SessionDiagnosticsSchema = Type.Object(
       'not_applicable',
       'unknown',
     ]),
+    chromiumSandbox: Type.Optional(choice(['on', 'off'])),
     launchMode: choice(['headless', 'headed', 'unknown']),
     resourceModel: choice([
       'dedicated_local_browser',
@@ -160,6 +161,7 @@ export function captureSessionDiagnostics(value: unknown): SessionDiagnostics | 
       browserFamily: value.browserFamily,
       ...(value.browserVersion !== undefined ? { browserVersion: value.browserVersion } : {}),
       executableSelection: value.executableSelection,
+      ...(value.chromiumSandbox !== undefined ? { chromiumSandbox: value.chromiumSandbox } : {}),
       launchMode: value.launchMode,
       resourceModel: value.resourceModel,
       ...(value.endpointClass !== undefined ? { endpointClass: value.endpointClass } : {}),
