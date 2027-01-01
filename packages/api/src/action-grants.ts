@@ -3,7 +3,7 @@
  * approval token, which the agent that wants the action can hand back by itself.
  */
 import type { AccessSubject, GrantService, GrantSummary } from '@agentbrowser/grants';
-import { askOperator, type Refusal } from './ask-operator.js';
+import { askOperator, type Question, type Refusal } from './ask-operator.js';
 
 export interface ActionToDescribe {
   readonly action: string;
@@ -134,13 +134,17 @@ export function actionGrant(grants: GrantService, pending: PendingAction) {
     action: 'act',
     resource: { kind: 'action', fingerprint },
   };
-  const ask = (): never =>
-    askOperator(grants, subject, {
-      summary,
-      what: 'this action',
-      again: 'send the same action again',
-      refuse,
-    });
+  return onceGrant(grants, subject, {
+    summary,
+    what: 'this action',
+    again: 'send the same action again',
+    refuse,
+  });
+}
+
+/** One answer for one use: `check` before anything is prepared, `use` when it happens. */
+export function onceGrant(grants: GrantService, subject: AccessSubject, question: Question) {
+  const ask = (): never => askOperator(grants, subject, question);
   return {
     check(): void {
       if (!grants.find(subject)) ask();

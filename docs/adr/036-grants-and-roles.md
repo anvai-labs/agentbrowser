@@ -105,6 +105,10 @@ operator's sign-in asks through a grant request. A review needs a controller, an
 Unlike the review, it can approve text from a stored secret, and it hides registered secrets instead of refusing.
 A grant for an action or a site ends when the session's sign-in is replaced (ADR-033).
 
+Second adapter: the cookie handoff. Its grant is for one use and names the domains, and which of them had
+cookies. It cannot carry a lease; the operator gives that separately.
+One copy does not end the answers about other domains.
+
 ## Consequences
 
 - An operator can allow one destination or action for one task without editing policy.

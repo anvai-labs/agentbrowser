@@ -11,6 +11,10 @@ built by `.github/workflows/release.yml` (binaries + server tarballs on GitHub R
 
 - **Actions after a cookie handoff can be approved.** With `AGENTBROWSER_GRANTS_FILE` set, they ask the operator
   like other actions. Before, a session without a controller had nobody who could approve them.
+- **With `AGENTBROWSER_GRANTS_FILE` set, a cookie handoff asks like every other approval.** The refusal has a
+  `requestId` instead of a token; after the answer, send the same call again. `approvalToken` is not used then.
+- **A cookie handoff checks again, just before it copies, that no page has opened.** Domains must be written in
+  ASCII (`xn--` for international names), because other characters could disguise what the operator is asked.
 - **Closing a session no longer hangs** when its page is just leaving for another site. Closing only such a page
   now fails after five seconds instead of never answering; close the session then.
 - **`localhost` loads once loopback is allowed.** It resolves to `::1` and `127.0.0.1`, and `::1`

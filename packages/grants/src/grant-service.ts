@@ -335,11 +335,12 @@ export class GrantService {
   /**
    * What a person allowed was for the account that the session had then. Ends those approvals and
    * open questions, and returns how many. Addresses do not depend on the account, and denials stay.
+   * `keep` names an action whose answers still hold.
    */
-  signInChanged(sessionId: string): number {
+  signInChanged(sessionId: string, keep?: string): number {
     this.dropExpired();
-    const mine = ({ sessionId: id, resource }: AccessSubject) =>
-      id === sessionId && resource.kind !== 'destination';
+    const mine = ({ sessionId: id, resource, action }: AccessSubject) =>
+      id === sessionId && resource.kind !== 'destination' && action !== keep;
     const open = [...this.requests.values()].filter((r) => mine(r) && r.status === 'pending');
     for (const request of open) this.dropRequest(request);
     const given = [...this.grants.values()].filter(mine);

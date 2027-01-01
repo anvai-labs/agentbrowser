@@ -1471,7 +1471,10 @@ export function buildCli(deps: CliDependencies): Cli {
         )
         .argument('<sessionId>')
         .requiredOption('--domain <domain...>', 'exact host(s) to hand over')
-        .option('--approval-token <token>', 'retry with the operator-decided approval token')
+        .option(
+          '--approval-token <token>',
+          'retry with the operator-decided approval token (after a request id, just run the same command again)'
+        )
         .action(
           action(
             async (

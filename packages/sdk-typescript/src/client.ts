@@ -1015,7 +1015,8 @@ export class SessionsClient {
    * given domains into this session. Without a decided approval token the
    * server refuses with APPROVAL_REQUIRED whose details carry
    * { tokenId, kind: 'cookie.handoff', sessionId, domains, counts } — relay
-   * those to the operator, then retry with the token. Counts are numbers
+   * those to the operator, then retry with the token. With a requestId instead
+   * of a tokenId, retry the same call once they approve. Counts are numbers
    * only; values and cookie names never cross this boundary.
    */
   /** ADR-027: use a separately configured operator credential; tenant API keys refuse. */
