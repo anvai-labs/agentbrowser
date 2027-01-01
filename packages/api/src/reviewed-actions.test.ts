@@ -572,6 +572,9 @@ describe('the lease over HTTP (TD-BROWSER-16 phase 5)', () => {
         'POST /v1/journal/operations/:operationId/close',
         'POST /v1/journal/operations/:operationId/settle',
         'POST /v1/journal/operations/:operationId/reconcile',
+        // ADR-036: operator decisions. The action they allow is still sent through act.
+        'POST /v1/grant-requests/:id/decision',
+        'DELETE /v1/grants/:id',
         'POST /v1/sessions',
         'POST /v1/sessions/:sessionId/pages',
         'POST /v1/sessions/:sessionId/pages/:pageId/observe',

@@ -129,6 +129,12 @@ describe('route contract metadata', () => {
       // T10 M2: tenant-scoped engagement ledger export, not session-scoped.
       ['GET /v1/engagements/:engagementId', 'lifecycle'],
       ['GET /v1/journal/operations/:operationId', 'lifecycle'],
+      // ADR-036: questions for the operator and their approvals, not session-scoped.
+      ['GET /v1/grant-requests', 'lifecycle'],
+      ['GET /v1/grant-requests/:id', 'lifecycle'],
+      ['POST /v1/grant-requests/:id/decision', 'lifecycle'],
+      ['GET /v1/grants', 'lifecycle'],
+      ['DELETE /v1/grants/:id', 'lifecycle'],
       // TD-16 phase 4: the login browser's operator routes — server-level,
       // human-operator-only, not session-scoped.
       // T10 B2/B4 are human-operator lifecycle writes, outside delegated envelopes.

@@ -673,6 +673,412 @@
         }
       }
     },
+    "/v1/grant-requests": {
+      "get": {
+        "operationId": "listGrantRequests",
+        "summary": "Questions for the operator",
+        "description": "The tenant's open and recently answered requests, for an API key or an operator key. Available where the operator set AGENTBROWSER_GRANTS_FILE (ADR-036).",
+        "tags": [
+          "grants"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Questions for the operator",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GrantRequestList"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Authentication required.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The credential does not allow this.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found for this tenant, or human approvals are not set up.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/grant-requests/{id}": {
+      "get": {
+        "operationId": "getGrantRequest",
+        "summary": "One question, and its answer",
+        "description": "The id is a name and gives no authority. With waitMs, the answer is held until the operator decides or the time is up. Available where the operator set AGENTBROWSER_GRANTS_FILE (ADR-036).",
+        "tags": [
+          "grants"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "waitMs",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 30000
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "One question, and its answer",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GrantRequest"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid waitMs.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Authentication required.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The credential does not allow this.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found for this tenant, or human approvals are not set up.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/grant-requests/{id}/decision": {
+      "post": {
+        "operationId": "decideGrantRequest",
+        "summary": "Approve or deny a request",
+        "description": "Operator key only. An approval is for one time unless it says otherwise, and an approved action is always for one time. Available where the operator set AGENTBROWSER_GRANTS_FILE (ADR-036).",
+        "tags": [
+          "grants"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GrantDecision"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Approve or deny a request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "request"
+                  ],
+                  "properties": {
+                    "request": {
+                      "$ref": "#/components/schemas/GrantRequest"
+                    },
+                    "grant": {
+                      "$ref": "#/components/schemas/Grant"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid decision.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Authentication required.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The credential does not allow this.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found for this tenant, or human approvals are not set up.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Already decided.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many grants.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "The decision could not be saved, and has no effect.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/grants": {
+      "get": {
+        "operationId": "listGrants",
+        "summary": "Approvals still in force",
+        "description": "Operator key only. Available where the operator set AGENTBROWSER_GRANTS_FILE (ADR-036).",
+        "tags": [
+          "grants"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Approvals still in force",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GrantList"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Authentication required.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The credential does not allow this.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found for this tenant, or human approvals are not set up.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/grants/{id}": {
+      "delete": {
+        "operationId": "revokeGrant",
+        "summary": "End an approval now",
+        "description": "Operator key only. Available where the operator set AGENTBROWSER_GRANTS_FILE (ADR-036).",
+        "tags": [
+          "grants"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "End an approval now",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Grant"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Authentication required.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The credential does not allow this.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found for this tenant, or human approvals are not set up.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "The approval has ended, but a restart could bring it back.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/sessions/{sessionId}/application": {
       "get": {
         "operationId": "discoverApplication",
@@ -8789,6 +9195,558 @@
                 "type": "string"
               }
             ]
+          }
+        }
+      },
+      "GrantRequest": {
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "id",
+          "status",
+          "sessionId",
+          "action",
+          "resource",
+          "summary",
+          "createdAt",
+          "expiresAt"
+        ],
+        "properties": {
+          "id": {
+            "minLength": 1,
+            "maxLength": 1024,
+            "type": "string"
+          },
+          "status": {
+            "anyOf": [
+              {
+                "const": "pending",
+                "type": "string"
+              },
+              {
+                "const": "approved",
+                "type": "string"
+              },
+              {
+                "const": "denied",
+                "type": "string"
+              }
+            ]
+          },
+          "sessionId": {
+            "minLength": 1,
+            "maxLength": 1024,
+            "type": "string"
+          },
+          "action": {
+            "description": "What is asked for: 'act' is one page action.",
+            "type": "string"
+          },
+          "resource": {
+            "anyOf": [
+              {
+                "additionalProperties": false,
+                "type": "object",
+                "required": [
+                  "kind",
+                  "host",
+                  "port"
+                ],
+                "properties": {
+                  "kind": {
+                    "const": "destination",
+                    "type": "string"
+                  },
+                  "host": {
+                    "minLength": 1,
+                    "maxLength": 1024,
+                    "type": "string"
+                  },
+                  "port": {
+                    "type": "integer"
+                  }
+                }
+              },
+              {
+                "additionalProperties": false,
+                "type": "object",
+                "required": [
+                  "kind",
+                  "fingerprint"
+                ],
+                "properties": {
+                  "kind": {
+                    "const": "action",
+                    "type": "string"
+                  },
+                  "fingerprint": {
+                    "minLength": 1,
+                    "maxLength": 1024,
+                    "type": "string"
+                  }
+                }
+              }
+            ]
+          },
+          "summary": {
+            "additionalProperties": false,
+            "type": "object",
+            "required": [
+              "facts"
+            ],
+            "properties": {
+              "facts": {
+                "description": "Established by AgentBrowser.",
+                "type": "string"
+              },
+              "pageText": {
+                "description": "Written by the page. Untrusted: it may lie.",
+                "type": "string"
+              }
+            }
+          },
+          "createdAt": {
+            "description": "Milliseconds since 1970.",
+            "type": "number"
+          },
+          "expiresAt": {
+            "description": "Milliseconds since 1970.",
+            "type": "number"
+          }
+        }
+      },
+      "GrantRequestList": {
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "requests"
+        ],
+        "properties": {
+          "requests": {
+            "type": "array",
+            "items": {
+              "additionalProperties": false,
+              "type": "object",
+              "required": [
+                "id",
+                "status",
+                "sessionId",
+                "action",
+                "resource",
+                "summary",
+                "createdAt",
+                "expiresAt"
+              ],
+              "properties": {
+                "id": {
+                  "minLength": 1,
+                  "maxLength": 1024,
+                  "type": "string"
+                },
+                "status": {
+                  "anyOf": [
+                    {
+                      "const": "pending",
+                      "type": "string"
+                    },
+                    {
+                      "const": "approved",
+                      "type": "string"
+                    },
+                    {
+                      "const": "denied",
+                      "type": "string"
+                    }
+                  ]
+                },
+                "sessionId": {
+                  "minLength": 1,
+                  "maxLength": 1024,
+                  "type": "string"
+                },
+                "action": {
+                  "description": "What is asked for: 'act' is one page action.",
+                  "type": "string"
+                },
+                "resource": {
+                  "anyOf": [
+                    {
+                      "additionalProperties": false,
+                      "type": "object",
+                      "required": [
+                        "kind",
+                        "host",
+                        "port"
+                      ],
+                      "properties": {
+                        "kind": {
+                          "const": "destination",
+                          "type": "string"
+                        },
+                        "host": {
+                          "minLength": 1,
+                          "maxLength": 1024,
+                          "type": "string"
+                        },
+                        "port": {
+                          "type": "integer"
+                        }
+                      }
+                    },
+                    {
+                      "additionalProperties": false,
+                      "type": "object",
+                      "required": [
+                        "kind",
+                        "fingerprint"
+                      ],
+                      "properties": {
+                        "kind": {
+                          "const": "action",
+                          "type": "string"
+                        },
+                        "fingerprint": {
+                          "minLength": 1,
+                          "maxLength": 1024,
+                          "type": "string"
+                        }
+                      }
+                    }
+                  ]
+                },
+                "summary": {
+                  "additionalProperties": false,
+                  "type": "object",
+                  "required": [
+                    "facts"
+                  ],
+                  "properties": {
+                    "facts": {
+                      "description": "Established by AgentBrowser.",
+                      "type": "string"
+                    },
+                    "pageText": {
+                      "description": "Written by the page. Untrusted: it may lie.",
+                      "type": "string"
+                    }
+                  }
+                },
+                "createdAt": {
+                  "description": "Milliseconds since 1970.",
+                  "type": "number"
+                },
+                "expiresAt": {
+                  "description": "Milliseconds since 1970.",
+                  "type": "number"
+                }
+              }
+            }
+          }
+        }
+      },
+      "GrantDecision": {
+        "anyOf": [
+          {
+            "additionalProperties": false,
+            "type": "object",
+            "required": [
+              "decision"
+            ],
+            "properties": {
+              "decision": {
+                "const": "deny",
+                "type": "string"
+              }
+            }
+          },
+          {
+            "additionalProperties": false,
+            "type": "object",
+            "required": [
+              "decision"
+            ],
+            "properties": {
+              "decision": {
+                "const": "approve",
+                "type": "string"
+              },
+              "reach": {
+                "anyOf": [
+                  {
+                    "const": "once",
+                    "type": "string"
+                  },
+                  {
+                    "const": "session",
+                    "type": "string"
+                  },
+                  {
+                    "const": "always",
+                    "type": "string"
+                  }
+                ]
+              },
+              "expiresInMs": {
+                "minimum": 1,
+                "type": "integer"
+              }
+            }
+          }
+        ]
+      },
+      "Grant": {
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "id",
+          "reach",
+          "sessionId",
+          "action",
+          "resource",
+          "summary",
+          "decidedBy",
+          "createdAt"
+        ],
+        "properties": {
+          "id": {
+            "minLength": 1,
+            "maxLength": 1024,
+            "type": "string"
+          },
+          "reach": {
+            "anyOf": [
+              {
+                "const": "once",
+                "type": "string"
+              },
+              {
+                "const": "session",
+                "type": "string"
+              },
+              {
+                "const": "always",
+                "type": "string"
+              }
+            ]
+          },
+          "sessionId": {
+            "minLength": 1,
+            "maxLength": 1024,
+            "type": "string"
+          },
+          "action": {
+            "description": "What is asked for: 'act' is one page action.",
+            "type": "string"
+          },
+          "resource": {
+            "anyOf": [
+              {
+                "additionalProperties": false,
+                "type": "object",
+                "required": [
+                  "kind",
+                  "host",
+                  "port"
+                ],
+                "properties": {
+                  "kind": {
+                    "const": "destination",
+                    "type": "string"
+                  },
+                  "host": {
+                    "minLength": 1,
+                    "maxLength": 1024,
+                    "type": "string"
+                  },
+                  "port": {
+                    "type": "integer"
+                  }
+                }
+              },
+              {
+                "additionalProperties": false,
+                "type": "object",
+                "required": [
+                  "kind",
+                  "fingerprint"
+                ],
+                "properties": {
+                  "kind": {
+                    "const": "action",
+                    "type": "string"
+                  },
+                  "fingerprint": {
+                    "minLength": 1,
+                    "maxLength": 1024,
+                    "type": "string"
+                  }
+                }
+              }
+            ]
+          },
+          "summary": {
+            "additionalProperties": false,
+            "type": "object",
+            "required": [
+              "facts"
+            ],
+            "properties": {
+              "facts": {
+                "description": "Established by AgentBrowser.",
+                "type": "string"
+              },
+              "pageText": {
+                "description": "Written by the page. Untrusted: it may lie.",
+                "type": "string"
+              }
+            }
+          },
+          "decidedBy": {
+            "minLength": 1,
+            "maxLength": 1024,
+            "type": "string"
+          },
+          "createdAt": {
+            "description": "Milliseconds since 1970.",
+            "type": "number"
+          },
+          "expiresAt": {
+            "description": "Milliseconds since 1970.",
+            "type": "number"
+          }
+        }
+      },
+      "GrantList": {
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "grants"
+        ],
+        "properties": {
+          "grants": {
+            "type": "array",
+            "items": {
+              "additionalProperties": false,
+              "type": "object",
+              "required": [
+                "id",
+                "reach",
+                "sessionId",
+                "action",
+                "resource",
+                "summary",
+                "decidedBy",
+                "createdAt"
+              ],
+              "properties": {
+                "id": {
+                  "minLength": 1,
+                  "maxLength": 1024,
+                  "type": "string"
+                },
+                "reach": {
+                  "anyOf": [
+                    {
+                      "const": "once",
+                      "type": "string"
+                    },
+                    {
+                      "const": "session",
+                      "type": "string"
+                    },
+                    {
+                      "const": "always",
+                      "type": "string"
+                    }
+                  ]
+                },
+                "sessionId": {
+                  "minLength": 1,
+                  "maxLength": 1024,
+                  "type": "string"
+                },
+                "action": {
+                  "description": "What is asked for: 'act' is one page action.",
+                  "type": "string"
+                },
+                "resource": {
+                  "anyOf": [
+                    {
+                      "additionalProperties": false,
+                      "type": "object",
+                      "required": [
+                        "kind",
+                        "host",
+                        "port"
+                      ],
+                      "properties": {
+                        "kind": {
+                          "const": "destination",
+                          "type": "string"
+                        },
+                        "host": {
+                          "minLength": 1,
+                          "maxLength": 1024,
+                          "type": "string"
+                        },
+                        "port": {
+                          "type": "integer"
+                        }
+                      }
+                    },
+                    {
+                      "additionalProperties": false,
+                      "type": "object",
+                      "required": [
+                        "kind",
+                        "fingerprint"
+                      ],
+                      "properties": {
+                        "kind": {
+                          "const": "action",
+                          "type": "string"
+                        },
+                        "fingerprint": {
+                          "minLength": 1,
+                          "maxLength": 1024,
+                          "type": "string"
+                        }
+                      }
+                    }
+                  ]
+                },
+                "summary": {
+                  "additionalProperties": false,
+                  "type": "object",
+                  "required": [
+                    "facts"
+                  ],
+                  "properties": {
+                    "facts": {
+                      "description": "Established by AgentBrowser.",
+                      "type": "string"
+                    },
+                    "pageText": {
+                      "description": "Written by the page. Untrusted: it may lie.",
+                      "type": "string"
+                    }
+                  }
+                },
+                "decidedBy": {
+                  "minLength": 1,
+                  "maxLength": 1024,
+                  "type": "string"
+                },
+                "createdAt": {
+                  "description": "Milliseconds since 1970.",
+                  "type": "number"
+                },
+                "expiresAt": {
+                  "description": "Milliseconds since 1970.",
+                  "type": "number"
+                }
+              }
+            }
           }
         }
       },

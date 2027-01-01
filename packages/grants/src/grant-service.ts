@@ -15,7 +15,16 @@ export interface AccessSubject {
 
 export type GrantReach = 'once' | 'session' | 'always';
 
+/** What a human reads before deciding. Never part of what is compared. */
+export interface GrantSummary {
+  /** Established by the service. */
+  readonly facts: string;
+  /** Written by the page, so it may lie. */
+  readonly pageText?: string;
+}
+
 export interface GrantRequest extends AccessSubject {
+  readonly summary: GrantSummary;
   readonly id: string;
   readonly status: 'pending' | 'approved' | 'denied';
   readonly createdAt: number;
@@ -23,6 +32,7 @@ export interface GrantRequest extends AccessSubject {
 }
 
 export interface Grant extends AccessSubject {
+  readonly summary: GrantSummary;
   readonly id: string;
   readonly reach: GrantReach;
   readonly decidedBy: string;
@@ -42,6 +52,7 @@ export type GrantRecord =
       readonly type: 'denied';
       readonly requestId: string;
       readonly subject: AccessSubject;
+      readonly summary: GrantSummary;
       readonly decidedBy: string;
       readonly at: number;
     }
@@ -130,6 +141,12 @@ function copyResource(input: GrantResource): GrantResource {
   return { kind, host, port };
 }
 
+export function copySummary({ facts, pageText }: GrantSummary): GrantSummary {
+  if (!isText(facts) || (pageText !== undefined && !isText(pageText)))
+    throw new GrantError('INVALID', 'A short summary is required');
+  return Object.freeze({ facts, ...(pageText !== undefined ? { pageText } : {}) });
+}
+
 /** A checked copy, so that neither the caller nor a damaged file can change or widen it. */
 export function copySubject(input: AccessSubject): AccessSubject {
   const { tenant, sessionId, action, chain } = input;
@@ -174,8 +191,9 @@ export class GrantService {
   }
 
   /** Ask a human. Asking again for the same thing returns the same request, denied ones included. */
-  request(input: AccessSubject): GrantRequest {
+  request(input: AccessSubject, text: GrantSummary): GrantRequest {
     const subject = copySubject(input);
+    const summary = copySummary(text);
     this.dropExpired();
     const key = requestKey(subject);
     const existing = this.requests.get(this.openRequests.get(key) ?? '');
@@ -195,6 +213,7 @@ export class GrantService {
     const now = this.options.now();
     const request: GrantRequest = Object.freeze({
       ...subject,
+      summary,
       id: this.options.newId(),
       status: 'pending',
       createdAt: now,
@@ -230,7 +249,9 @@ export class GrantService {
     if (!isText(decidedBy)) throw new GrantError('INVALID', 'A decision records who made it');
     if (decision.outcome === 'deny') {
       const at = this.options.now();
-      this.record({ type: 'denied', requestId: id, subject: copySubject(request), decidedBy, at });
+      const { summary } = request;
+      const subject = copySubject(request);
+      this.record({ type: 'denied', requestId: id, subject, summary, decidedBy, at });
       this.settle(request, 'denied');
       return undefined;
     }
@@ -246,6 +267,13 @@ export class GrantService {
 
   /** A grant that covers this access, used up if it was for one time. */
   take(input: AccessSubject): Grant | undefined {
+    const grant = this.find(input);
+    if (grant?.reach === 'once') this.grants.delete(grant.id);
+    return grant;
+  }
+
+  /** The grant that `take` would use, without using it. */
+  find(input: AccessSubject): Grant | undefined {
     const subject = copySubject(input);
     this.dropExpired();
     const key = accessKey(subject);
@@ -257,9 +285,7 @@ export class GrantService {
         (grant.resource.kind === 'destination' || grant.chain === subject.chain)
     );
     // Keep a one-time grant while a lasting one covers the access.
-    const grant = matches.find(({ reach }) => reach !== 'once') ?? matches[0];
-    if (grant?.reach === 'once') this.grants.delete(grant.id);
-    return grant;
+    return matches.find(({ reach }) => reach !== 'once') ?? matches[0];
   }
 
   listGrants(tenant: string): Grant[] {
@@ -314,9 +340,10 @@ export class GrantService {
     const { reach, expiresInMs } = decision;
     if (!['once', 'session', 'always'].includes(reach))
       throw new GrantError('INVALID', 'Unknown reach');
-    if (reach === 'always' && request.resource.kind === 'action')
-      throw new GrantError('INVALID', 'One exact action cannot be allowed always');
-    const lifetime = expiresInMs ?? (reach === 'always' ? undefined : this.options.maxGrantTtlMs);
+    if (reach !== 'once' && request.resource.kind === 'action')
+      throw new GrantError('INVALID', 'One exact action can only be allowed once');
+    const usual = { once: this.options.requestTtlMs, session: this.options.maxGrantTtlMs };
+    const lifetime = expiresInMs ?? (reach === 'always' ? undefined : usual[reach]);
     if (
       lifetime !== undefined &&
       (!Number.isSafeInteger(lifetime) || lifetime < 1 || lifetime > this.options.maxGrantTtlMs)
@@ -324,7 +351,7 @@ export class GrantService {
       throw new GrantError('INVALID', 'The lifetime is out of range');
     if (this.grants.size >= this.options.maxGrants)
       throw new GrantError('QUOTA_EXCEEDED', 'There are too many grants');
-    const { tenant, sessionId, action, resource, chain } = request;
+    const { tenant, sessionId, action, resource, chain, summary } = request;
     const now = this.options.now();
     return Object.freeze({
       tenant,
@@ -332,6 +359,7 @@ export class GrantService {
       action,
       resource,
       chain,
+      summary,
       id: this.options.newId(),
       reach,
       decidedBy,

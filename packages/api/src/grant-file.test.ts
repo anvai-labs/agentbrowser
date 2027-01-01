@@ -20,6 +20,8 @@ import { type AccessSubject, GRANT_RECORDS_HEADER, GrantService } from '@agentbr
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { type GrantFile, openGrantFile } from './grant-file.js';
 
+const says = { facts: 'click on https://shop.example' };
+
 const site: AccessSubject = {
   tenant: 'one',
   sessionId: 's1',
@@ -32,13 +34,22 @@ let path = '';
 let opened: GrantFile[] = [];
 let ids = 0;
 
+const stop = () => {
+  for (const file of opened.splice(0)) file.close();
+};
 async function start(): Promise<GrantService> {
+  stop();
   const file = await openGrantFile(path);
   opened.push(file);
   return new GrantService({ now: () => 1000, newId: () => `id-${++ids}`, ...file });
 }
 const approve = (service: GrantService) =>
-  service.decide('one', service.request(site).id, { outcome: 'approve', reach: 'always' }, 'vera');
+  service.decide(
+    'one',
+    service.request(site, says).id,
+    { outcome: 'approve', reach: 'always' },
+    'vera'
+  );
 
 beforeEach(() => {
   folder = mkdtempSync(join(tmpdir(), 'grant-file-'));
@@ -46,7 +57,7 @@ beforeEach(() => {
   opened = [];
 });
 afterEach(() => {
-  for (const file of opened) file.close();
+  stop();
   rmSync(folder, { recursive: true, force: true });
 });
 
@@ -70,6 +81,7 @@ describe('openGrantFile', () => {
 
   it('stops on a damaged file and leaves it as it was', async () => {
     approve(await start());
+    stop();
     appendFileSync(path, '{"type":"revo');
     const damaged = readFileSync(path, 'utf8');
     await expect(openGrantFile(path)).rejects.toThrow(/Cannot use the grant file/);
@@ -89,12 +101,17 @@ describe('openGrantFile', () => {
 
   it('records nothing more once another program has written to the file', async () => {
     const service = await start();
-    approve(await start());
-    const before = readFileSync(path, 'utf8');
-    expect(() => approve(service)).toThrow(/could not be saved/);
-    expect(() => approve(service)).toThrow(/could not be saved/);
+    appendFileSync(path, 'x');
+    for (let attempt = 0; attempt < 2; attempt++)
+      expect(() => approve(service)).toThrow(/could not be saved/);
     expect(service.listGrants('one')).toEqual([]);
-    expect(readFileSync(path, 'utf8')).toBe(before);
+    expect(readFileSync(path, 'utf8')).toBe(`${GRANT_RECORDS_HEADER}x`);
+  });
+
+  it('serves one server at a time', async () => {
+    await start();
+    await expect(openGrantFile(path)).rejects.toThrow(/Another AgentBrowser server/);
+    await start();
   });
 
   it.skipIf(process.platform === 'win32')(
@@ -153,12 +170,14 @@ describe('openGrantFile', () => {
   describe.skipIf(process.platform === 'win32')('a file that others could use', () => {
     it('is refused when they can read it', async () => {
       await start();
+      stop();
       chmodSync(path, 0o640);
       await expect(openGrantFile(path)).rejects.toThrow(/private/);
     });
 
     it('is refused when it has a second name or is a link', async () => {
       await start();
+      stop();
       const other = join(folder, 'other');
       symlinkSync(path, other);
       await expect(openGrantFile(other)).rejects.toThrow();

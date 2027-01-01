@@ -15,6 +15,7 @@ import {
   scopeIdentityHints,
   summarizeDeniedHosts,
 } from '@agentbrowser/core';
+import type { GrantService } from '@agentbrowser/grants';
 import {
   attachmentIdentityKind,
   boundFetchResult,
@@ -37,6 +38,7 @@ import {
   validateScopeAssetAmendment,
   validateSessionRequest,
 } from '@agentbrowser/protocol';
+import { actionGrant, describeAction } from './action-grants.js';
 import { applyBountyDefaults, bountyPacing } from './bounty-defaults.js';
 import { createDownloadFolder, type DownloadFolder } from './download-folder.js';
 import { ENGAGEMENT_ID, EngagementLedger, engagementPath } from './engagement-ledger.js';
@@ -660,6 +662,8 @@ export interface ServiceDependencies {
   /** Operator-owned checks every downloaded file must pass, in order. */
   downloadInspectors?: readonly DownloadInspector[];
   approvalGate?: ApprovalGate;
+  /** ADR-036: a human decides actions that need approval; without it the caller's token does. */
+  grants?: GrantService;
   /** Secret registry; values are redacted from every service output. */
   secretManager?: SecretManager;
   /** Operator startup opt-in: disable the loopback block for local-machine
@@ -933,6 +937,7 @@ export class AgentBrowserService {
   private readonly policyVersion: string | undefined;
   private readonly tenantsConfigured: boolean;
   private readonly approvalGate: ApprovalGate;
+  private readonly grants: GrantService | undefined;
   private readonly secretManager: SecretManager;
   private readonly artifacts: ArtifactStore;
   private readonly downloader: ServiceDependencies['downloader'];
@@ -1193,6 +1198,7 @@ export class AgentBrowserService {
         cleanupIntervalMs: 3_600_000,
         ...(deps.logger !== undefined ? { logger: deps.logger } : {}),
       });
+    this.grants = deps.grants;
     // An empty registry redacts nothing; a populated one is enforced at every
     // output boundary (observations, error messages, error details).
     this.secretManager = deps.secretManager ?? new SecretManager();
@@ -1309,6 +1315,7 @@ export class AgentBrowserService {
     this.sessionHostAllowlists.delete(sessionId);
     this.actionLeases.delete(sessionId);
     this.approvalGate.releaseSession(sessionId);
+    this.grants?.closeSession(sessionId);
     this.sessionHandoffFacts.delete(sessionId);
     this.handoffLocks.delete(sessionId);
     // TD-BROWSER-16 phase 2's release valve: handoff-registered values stop
@@ -8549,6 +8556,49 @@ export class AgentBrowserService {
           if (!(await this.approvalGate.consumeReviewedApproval(tokenId, reviewedRequest, context)))
             await required();
           this.authority.assert(sessionId);
+          if (span)
+            this.tracer?.addEvent(span, 'approval.granted', {
+              effect: risk,
+              ref,
+              review: 'operator',
+            });
+        },
+      };
+    }
+
+    if (this.grants) {
+      const { facts, pageText } = describeAction({
+        action: request.action,
+        effect: risk,
+        url: currentUrl,
+        parameters: { ...decoded.value },
+        element,
+      });
+      const grant = actionGrant(this.grants, {
+        tenant: this.coordinator.inspect(sessionId)?.context.metadata.tenantId ?? '',
+        sessionId,
+        chain: this.policyVersion ?? 'legacy',
+        fingerprint: this.approvalGate.fingerprint(approvalRequest),
+        summary: {
+          facts: this.secretManager.redact(facts),
+          ...(pageText !== undefined ? { pageText: this.secretManager.redact(pageText) } : {}),
+        },
+        refuse: (code, message, details) => {
+          if (span) this.tracer?.addEvent(span, 'approval.required', { effect: risk, ref });
+          return new ServiceError(code, message, false, {
+            ...details,
+            effect: risk,
+            ref,
+            review: 'operator',
+          });
+        },
+      });
+      // Before any marker is written: an action nobody approved leaves no trace of a start.
+      grant.check();
+      return {
+        revalidate: async () => grant.check(),
+        commit: async () => {
+          grant.use();
           if (span)
             this.tracer?.addEvent(span, 'approval.granted', {
               effect: risk,

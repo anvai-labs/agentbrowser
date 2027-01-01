@@ -34,6 +34,12 @@ import {
   EvidencePassRequestSchema,
   ExecutionRequirementSchema,
   ExtractMaxBytesSchema,
+  GrantDecisionSchema,
+  GrantListSchema,
+  GrantRequestListSchema,
+  GrantRequestViewSchema,
+  GrantViewSchema,
+  MAX_GRANT_WAIT_MS,
   NavigationStatusSchema,
   NonActApprovalDecisionSchema,
   NonActApprovalViewSchema,
@@ -188,6 +194,99 @@ const cookieArraySchema = (description?: string) => ({
     },
   },
 });
+const grantIdParam = { name: 'id', in: 'path', required: true, schema: { type: 'string' } };
+const grantOperation = (
+  operationId: string,
+  summary: string,
+  description: string,
+  result: object,
+  rest: object = {},
+  refusals: object = {}
+) => ({
+  operationId,
+  summary,
+  description: `${description} Available where the operator set AGENTBROWSER_GRANTS_FILE (ADR-036).`,
+  tags: ['grants'],
+  security: [{ bearerAuth: [] }],
+  ...rest,
+  responses: {
+    '200': { description: summary, content: json(result) },
+    '401': errorResponse('Authentication required.'),
+    '403': errorResponse('The credential does not allow this.'),
+    '404': errorResponse('Not found for this tenant, or human approvals are not set up.'),
+    ...refusals,
+  },
+});
+const grantPaths = {
+  '/v1/grant-requests': {
+    get: grantOperation(
+      'listGrantRequests',
+      'Questions for the operator',
+      "The tenant's open and recently answered requests, for an API key or an operator key.",
+      ref('GrantRequestList')
+    ),
+  },
+  '/v1/grant-requests/{id}': {
+    get: grantOperation(
+      'getGrantRequest',
+      'One question, and its answer',
+      'The id is a name and gives no authority. With waitMs, the answer is held until the operator decides or the time is up.',
+      ref('GrantRequest'),
+      {
+        parameters: [
+          grantIdParam,
+          {
+            name: 'waitMs',
+            in: 'query',
+            required: false,
+            schema: { type: 'integer', minimum: 0, maximum: MAX_GRANT_WAIT_MS },
+          },
+        ],
+      },
+      { '400': errorResponse('Invalid waitMs.') }
+    ),
+  },
+  '/v1/grant-requests/{id}/decision': {
+    post: grantOperation(
+      'decideGrantRequest',
+      'Approve or deny a request',
+      'Operator key only. An approval is for one time unless it says otherwise, and an approved action is always for one time.',
+      {
+        type: 'object',
+        required: ['request'],
+        properties: { request: ref('GrantRequest'), grant: ref('Grant') },
+      },
+      {
+        parameters: [grantIdParam],
+        requestBody: { required: true, content: json(ref('GrantDecision')) },
+      },
+      {
+        '400': errorResponse('Invalid decision.'),
+        '409': errorResponse('Already decided.'),
+        '429': errorResponse('Too many grants.'),
+        '500': errorResponse('The decision could not be saved, and has no effect.'),
+      }
+    ),
+  },
+  '/v1/grants': {
+    get: grantOperation(
+      'listGrants',
+      'Approvals still in force',
+      'Operator key only.',
+      ref('GrantList')
+    ),
+  },
+  '/v1/grants/{id}': {
+    delete: grantOperation(
+      'revokeGrant',
+      'End an approval now',
+      'Operator key only.',
+      ref('Grant'),
+      { parameters: [grantIdParam] },
+      { '500': errorResponse('The approval has ended, but a restart could bring it back.') }
+    ),
+  },
+};
 const approvalPaths = {
   '/v1/sessions/{sessionId}/approvals/{tokenId}': {
     get: {
@@ -489,6 +588,7 @@ export function buildOpenApiDocument(options: { serverUrl?: string } = {}): obje
     paths: {
       ...controlPaths,
       ...approvalPaths,
+      ...grantPaths,
       ...applicationPaths,
       '/v1/sessions/{sessionId}/lease': {
         post: {
@@ -2343,6 +2443,11 @@ export function buildOpenApiDocument(options: { serverUrl?: string } = {}): obje
         OperatorApprovalDecision: OperatorApprovalDecisionSchema,
         OperatorApprovalView: OperatorApprovalViewSchema,
         NonActApprovalView: NonActApprovalViewSchema,
+        GrantRequest: GrantRequestViewSchema,
+        GrantRequestList: GrantRequestListSchema,
+        GrantDecision: GrantDecisionSchema,
+        Grant: GrantViewSchema,
+        GrantList: GrantListSchema,
         NonActApprovalDecision: NonActApprovalDecisionSchema,
         OperationRecord: OperationRecordSchema,
         OperationReplay: OperationReplaySchema,

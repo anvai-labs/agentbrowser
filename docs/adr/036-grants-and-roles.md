@@ -1,6 +1,6 @@
 # ADR-036: Grants, Roles and a Pending Queue for Human Approval
 
-**Status:** Accepted (2027-01-01); the decision rule and its records exist in `packages/grants`, and nothing uses them yet
+**Status:** Accepted (2027-01-01); in progress: page actions can be decided by an operator key where `AGENTBROWSER_GRANTS_FILE` is set
 **Related:** [ADR-007](007-approval-tokens-side-effects.md) (approval tokens),
 [ADR-024](024-server-policy-engine-cedar.md) (policy decisions),
 [ADR-025](025-operator-cookie-handoff.md) (operator credential, leases),
@@ -58,7 +58,7 @@ the expiry, the policy it was decided under, and who decided. Its reach is *once
 - **A one-time action grant** is consumed atomically when the action is dispatched.
 - **A one-time destination grant** is reserved atomically by one agent navigation. It covers that
   navigation's connections to that host and port, which may be several at once, and then ends.
-- **Action grants** are bound to the session, the action's fingerprint and the identity of the session's
+- **Action grants** are always for one time. They are bound to the session, the action's fingerprint and the identity of the session's
   policy chain. If the chain grows, they are void (ADR-026 section 5).
 - **Destination grants** are checked again on every use against the current chain.
 - ***Always*** belongs to one tenant, and applies only while policy still says *ask*.
@@ -81,8 +81,8 @@ than being skipped. This file is the one record of who authorized what.
 
 Limits: lines removed whole, or one valid value changed to another, are not noticed. File permissions
 are checked, access control lists are not. Each server needs its own file, because a revocation in one
-server does not reach another that is already running; the change that first opens this file at startup
-must refuse a second server. An expiry follows the system clock.
+server does not reach another that is already running. A lock refuses a second server on the same
+computer, but cannot see one on another computer or in another container. An expiry follows the system clock.
 
 ### 6. Surfaces
 
@@ -94,7 +94,8 @@ wait for a request, never decide one.
 
 Plain and reviewed approvals, leases, handoff approvals, budget top-ups and asset amendments move onto
 the grant service one at a time, each keeping its present behavior and tests. In 1.x, delegated reviews
-also keep the credential that decides them and their epoch binding. 2.0 changes both, amending ADR-007,
+also keep the credential that decides them and their epoch binding, except that reviewed actions need an
+operator key where human approval is switched on: otherwise the agent's own key could review them. 2.0 changes both, amending ADR-007,
 and removes replayable caller tokens.
 
 ## Consequences

@@ -609,6 +609,11 @@ export class ApprovalGate {
     return `tok_${randomUUID()}`;
   }
 
+  /** Names exactly this action for this process, without a token for it. */
+  fingerprint(request: ApprovalRequest): string {
+    return this.snapshotBinding(request).actionFingerprint;
+  }
+
   /**
    * Generate action fingerprint for validation
    */
