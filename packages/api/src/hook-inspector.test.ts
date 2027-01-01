@@ -1,4 +1,4 @@
-import { spawn } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { EventEmitter } from 'node:events';
 import { existsSync } from 'node:fs';
 import { chmod, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
@@ -174,17 +174,26 @@ it.skipIf(process.platform === 'win32')('does not start with an unsafe program',
   expect(await problem()).toBeUndefined();
 });
 
-it.skipIf(process.platform === 'win32')('checks downloads through the server', async () => {
-  const path = join(await directory(), 'check');
-  await writeFile(path, '#!/bin/sh\necho House.Rule\nexit 10\n');
-  await chmod(path, 0o700);
-  vi.stubEnv('AGENTBROWSER_DOWNLOAD_HOOK', path);
-  const refused = await (await downloadServer(cleanups)).download();
-  expect(refused.json().error).toMatchObject({
-    code: 'DOWNLOAD_BLOCKED',
-    details: { rule: 'download.infected', finding: 'House.Rule', inspector: 'hook' },
-  });
-});
+/** A new script, started once: macOS examines each new program first, which can outlast our limit. */
+async function script(path: string, source: string) {
+  await writeFile(path, source, { mode: 0o700 });
+  spawnSync(path, { input: '' });
+}
+
+it.skipIf(process.platform === 'win32')(
+  'checks downloads through the server',
+  async () => {
+    const path = join(await directory(), 'check');
+    await script(path, '#!/bin/sh\necho House.Rule\nexit 10\n');
+    vi.stubEnv('AGENTBROWSER_DOWNLOAD_HOOK', path);
+    const refused = await (await downloadServer(cleanups)).download();
+    expect(refused.json().error).toMatchObject({
+      code: 'DOWNLOAD_BLOCKED',
+      details: { rule: 'download.infected', finding: 'House.Rule', inspector: 'hook' },
+    });
+  },
+  120_000
+);
 
 it('survives a machine without free file handles', async () => {
   // What spawn returns then: no pipes, and the error one tick later.
@@ -196,24 +205,28 @@ it('survives a machine without free file handles', async () => {
   expect(await scan('')).toMatchObject(unavailable);
 });
 
-it.skipIf(process.platform === 'win32')('documents a script that works', async () => {
-  const docs = await readFile(new URL('../../../docs/operations.md', import.meta.url), 'utf8');
-  const script = /```sh\n(#!\/bin\/sh\nset -eu\nscanner=[\s\S]*?)```/.exec(docs)?.[1] ?? '';
-  const folder = await directory();
-  const scanner = join(folder, 'scanner');
-  const path = join(folder, 'hook');
-  await writeFile(path, script.replace('/usr/local/bin/my-scanner', scanner), { mode: 0o700 });
-  const subject = { bytes: Buffer.from('bad'), sha256: '', contentType: 'a/b', sessionId: 's' };
-  const verdict = () =>
-    hookInspector({ path, args: [] }).inspect(subject, new AbortController().signal);
-  await expect(verdict()).rejects.toThrow('no verdict');
-  await writeFile(scanner, '#!/bin/sh\nexit 2\n', { mode: 0o700 });
-  expect(await verdict()).toMatchObject({ verdict: 'unscannable' });
-  await writeFile(scanner, '#!/bin/sh\n! grep -q bad "$1"\n', { mode: 0o700 });
-  expect(await verdict()).toMatchObject({ verdict: 'infected' });
-  subject.bytes = Buffer.from('good');
-  expect(await verdict()).toEqual({ verdict: 'clean' });
-});
+it.skipIf(process.platform === 'win32')(
+  'documents a script that works',
+  async () => {
+    const docs = await readFile(new URL('../../../docs/operations.md', import.meta.url), 'utf8');
+    const documented = /```sh\n(#!\/bin\/sh\nset -eu\nscanner=[\s\S]*?)```/.exec(docs)?.[1] ?? '';
+    const folder = await directory();
+    const scanner = join(folder, 'scanner');
+    const path = join(folder, 'hook');
+    await script(path, documented.replace('/usr/local/bin/my-scanner', scanner));
+    const subject = { bytes: Buffer.from('bad'), sha256: '', contentType: 'a/b', sessionId: 's' };
+    const verdict = () =>
+      hookInspector({ path, args: [] }).inspect(subject, new AbortController().signal);
+    await expect(verdict()).rejects.toThrow('no verdict');
+    await script(scanner, '#!/bin/sh\nexit 2\n');
+    expect(await verdict()).toMatchObject({ verdict: 'unscannable' });
+    await script(scanner, '#!/bin/sh\n! grep -q bad "$1"\n');
+    expect(await verdict()).toMatchObject({ verdict: 'infected' });
+    subject.bytes = Buffer.from('good');
+    expect(await verdict()).toEqual({ verdict: 'clean' });
+  },
+  120_000
+);
 
 it.skipIf(process.platform === 'win32')(
   'leaves nothing behind, neither locked folders nor programs still running',

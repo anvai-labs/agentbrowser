@@ -377,7 +377,7 @@ describe('OpenAPI endpoint', () => {
       server.registeredRoutes
         // The operator panel is a human HTML page, deliberately not part of
         // the machine contract. OPTIONS is the CORS preflight catch-all.
-        .filter((route) => route.url !== '/operator' && route.method !== 'OPTIONS')
+        .filter((route) => !route.url.startsWith('/operator') && route.method !== 'OPTIONS')
         .map((route) => `${route.method} ${toOpenApiTemplate(route.url)}`)
     );
     const documented = new Set(
