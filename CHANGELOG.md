@@ -52,7 +52,7 @@ built by `.github/workflows/release.yml` (binaries + server tarballs on GitHub R
   downloaded. Both return the name, size and scan result, never the bytes.
 - **A download's type comes from its content.** `contentType` is read from the file's first bytes
   where they tell, instead of from its name or the website. `warnings` says when the name does not
-  match the content, or when the file is a program.
+  match the content, or when the file is a known kind of program.
 - **Your own program can check downloads.** `AGENTBROWSER_DOWNLOAD_HOOK` names a program that gets every
   downloaded file on standard input and accepts or refuses it by exit code. It runs without a shell and
   never sees the service's keys.

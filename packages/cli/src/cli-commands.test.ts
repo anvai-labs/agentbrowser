@@ -123,6 +123,7 @@ describe('AgentBrowser CLI remaining command surface', () => {
       }),
       collectDownload: vi.fn().mockResolvedValue({
         artifactId: 'dl_1',
+        warnings: ['This file is a program.'],
         type: 'download',
         contentType: 'application/octet-stream',
         sizeBytes: 64,
@@ -537,7 +538,7 @@ describe('AgentBrowser CLI remaining command surface', () => {
       out = [];
       expect(await run('download', 'collect', 'ses_1', 'pg_1', 'dl_capture_1')).toBe(0);
       expect(sessions.collectDownload).toHaveBeenCalledWith('ses_1', 'pg_1', 'dl_capture_1');
-      expect(out).toEqual(['Download dl_1', '  bytes: 64']);
+      expect(out).toEqual(['Download dl_1', '  bytes: 64', '  warning: This file is a program.']);
     });
 
     it.each(['parent', 'child'])(

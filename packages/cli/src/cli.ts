@@ -4733,10 +4733,12 @@ async function emitDownload(
   artifact: ArtifactRef,
   out: string | undefined
 ): Promise<void> {
+  const warnings = (artifact.warnings ?? []).map((warning) => `  warning: ${warning}`);
   if (!out) {
     ctx.emit(artifactReference(artifact), () => [
       `Download ${artifact.artifactId}`,
       `  bytes: ${artifact.sizeBytes}`,
+      ...warnings,
     ]);
     return;
   }
@@ -4749,6 +4751,7 @@ async function emitDownload(
   };
   ctx.emit(receipt, () => [
     `Saved ${artifact.artifactId} to ${saved.path} (${bytes.length} bytes)`,
+    ...warnings,
   ]);
 }
 

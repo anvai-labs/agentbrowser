@@ -40,7 +40,7 @@ import { applyBountyDefaults, bountyPacing } from './bounty-defaults.js';
 import { ENGAGEMENT_ID, EngagementLedger, engagementPath } from './engagement-ledger.js';
 import { evidenceLifetime } from './evidence-lifetime.js';
 import { evidenceOrigins, evidenceStateDigest, filterEvidenceState } from './evidence-state.js';
-import { type FileType, fileTypeOf } from './file-type.js';
+import { type FileType, fileTypeOf, nameInUrl } from './file-type.js';
 import {
   attachRequestHasOptions,
   type CdpAttachAdmission,
@@ -6895,7 +6895,11 @@ export class AgentBrowserService {
           );
         }
 
-        const type = fileTypeOf({ bytes, filename: request.filename, declared });
+        const type = fileTypeOf({
+          bytes,
+          filename: request.filename ?? nameInUrl(request.url),
+          declared,
+        });
         const scan = await this.inspectDownload(sessionId, slot, {
           bytes,
           contentType: type.contentType,
