@@ -66,5 +66,9 @@ it('lets an MCP agent click a download link, find the file and collect it', asyn
 
   const direct = await call('download', { ...page, url: `${url}/report`, filename: 'r.csv' });
   expect(direct).toMatchObject({ filename: 'r.csv', scan: 'clean', sizeBytes: 8 });
-  expect(inspect).toHaveBeenCalledTimes(2);
+  expect(direct).toMatchObject({ contentType: 'text/csv' });
+  expect(direct).not.toHaveProperty('warnings');
+  const posing = await call('download', { ...page, url: `${url}/report`, filename: 'r.pdf' });
+  expect(posing).toMatchObject({ warnings: [expect.stringContaining('does not match')] });
+  expect(inspect).toHaveBeenCalledTimes(3);
 });

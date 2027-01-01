@@ -104,6 +104,7 @@ export class ArtifactStore {
       controlEpoch?: number;
       coordinates?: ViewportCapture;
       scan?: 'none' | 'clean';
+      warnings?: string[];
     } = {}
   ): ArtifactMetadata {
     if (bytes.length > this.maxBytes) {
@@ -139,6 +140,7 @@ export class ArtifactStore {
       ...(labels.sessionId !== undefined ? { sessionId: labels.sessionId } : {}),
       ...(labels.tenantId !== undefined ? { tenantId: labels.tenantId } : {}),
       ...(labels.scan !== undefined ? { scan: labels.scan } : {}),
+      ...(labels.warnings !== undefined ? { warnings: labels.warnings } : {}),
     };
 
     this.entries.set(metadata.artifactId, { metadata, bytes });

@@ -705,6 +705,13 @@ which an export includes).
 
 ## Choosing an engine
 
+### Download types
+
+A download's `contentType` comes from the file's first bytes for common formats (PDF, images, ZIP,
+Office, archives, programs). Plain text is typed by its name. Otherwise it is what the website said,
+or `application/octet-stream`. `warnings` tells the agent when the name does not match the content
+and when the file is a program. A warning does not block the file: use a scanner or a hook for that.
+
 ### Scanning downloads
 
 With `AGENTBROWSER_CLAMD` set, every file downloaded by URL or captured from a page is sent to a
