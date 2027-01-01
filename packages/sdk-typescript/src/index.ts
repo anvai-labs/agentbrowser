@@ -74,6 +74,7 @@ export {
   validateScreenshotRequest,
   validateSessionRequest,
 } from '@agentbrowser/protocol';
+export { readApiKeyFile } from './api-key-file.js';
 export type { ExportedCookie } from './client';
 export * from './client.js';
 export * from './subprocess.js';

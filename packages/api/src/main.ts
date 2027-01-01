@@ -22,6 +22,7 @@ import { operatorCdpFromEnvironment } from './cdp-startup.js';
 import { clamdAddressFromEnvironment, clamdStartupWarning } from './clamd-inspector.js';
 import { extractMaxBytesFromEnvironment } from './extraction-config.js';
 import { downloadHookFromEnvironment } from './hook-inspector.js';
+import { localSetup } from './local-setup.js';
 import {
   legacyAuthorizerFromEnvironment,
   networkPolicyFromEnvironment,
@@ -31,6 +32,13 @@ import { operatorKeysFileWarning } from './operator-keys.js';
 import { serverPolicyOption } from './policy-option.js';
 import { apiKeysFromEnv, startServer } from './server.js';
 import { parseLogLevel } from './server-args.js';
+
+// First: everything below reads what this sets up from the environment.
+const local = await localSetup(process.env);
+if (local)
+  console.log(
+    `[agentbrowser] Local profile. Agent key: ${local.agentKeyFile}. Operator key, for you only: ${local.operatorKeyFile}`
+  );
 
 // TD-BROWSER-15 phase 4: a policy file replaces the environment-derived
 // operator decisions entirely; AGENTBROWSER_POLICY_SHADOW evaluates the

@@ -1,5 +1,5 @@
 import { closeSync, constants, fstatSync, openSync, readSync } from 'node:fs';
-import { UsageError } from '@agentbrowser/sdk-typescript';
+import { UsageError } from '@agentbrowser/protocol';
 
 /** Credentials are independent of resource IDs. Never return file/driver errors. */
 export function readApiKeyFile(path: string): string {

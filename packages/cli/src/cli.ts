@@ -103,6 +103,7 @@ import {
   parsePlanSteps,
   parseScreenshotRequest,
   REF_PATTERN,
+  readApiKeyFile,
   refusalFacts,
   ScreenshotRequestSchema,
   TestCaseEvaluationInputSchema,
@@ -114,7 +115,6 @@ import {
   validateWireAction,
 } from '@agentbrowser/sdk-typescript';
 import { Command, type Option } from 'commander';
-import { readApiKeyFile } from './api-key-file.js';
 import { isCredentialSafeSeedError, readCookieFile, writeCookieFile } from './cookie-file.js';
 import {
   createJsonArgumentReader,
