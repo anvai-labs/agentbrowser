@@ -334,3 +334,29 @@ it('rejects delayed ordinary-review disclosure when its captured page object is 
     expect(dispatch).not.toHaveBeenCalled();
   });
 });
+
+it('says when a session approval setting reaches less than its name suggests', async () => {
+  const create = async (
+    approval: { transactions?: 'allow' | 'deny'; externalMessages?: 'required' },
+    effect?: 'transaction' | 'external-message'
+  ) => {
+    const service = new AgentBrowserService({
+      engine: new FakeEngine(),
+      ...(effect ? { approvalPolicy: { rules: [{ name: 'Pay', effect }] } } : {}),
+    });
+    try {
+      return (await service.createSession({ tenantId: 'owner', approval })).warnings ?? [];
+    } finally {
+      await service.shutdown();
+    }
+  };
+  const limited = expect.stringContaining('approval.transactions covers only coordinate actions');
+  const idle = expect.stringContaining('approval.externalMessages does nothing');
+  expect(await create({ transactions: 'deny', externalMessages: 'required' })).toEqual([
+    limited,
+    idle,
+  ]);
+  expect(await create({ transactions: 'deny' }, 'transaction')).toEqual([]);
+  expect(await create({ externalMessages: 'required' }, 'external-message')).toEqual([]);
+  expect(await create({ transactions: 'allow' })).toEqual([]);
+});

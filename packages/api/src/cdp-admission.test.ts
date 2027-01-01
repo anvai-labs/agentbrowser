@@ -109,7 +109,7 @@ it.each([
   { viewport: { width: 800, height: 600 } },
   { cookies: [] },
   { policy: { allowDownloads: true } },
-  { policy: { allowedHosts: ['example.com'] } },
+  { policy: { allowServiceWorkers: true } },
   // T10 M1: the attach lane is not scope-enforced, so a scope is refused, not ignored.
   { policy: { scope: { allowedHosts: ['example.com'] } } },
   { cdpEndpoint: 'http://192.168.1.89:9222' },
@@ -131,6 +131,62 @@ it.each([
       expect(response.json()).toMatchObject({ error: { details: { rule: 'floor.cdp.options' } } });
     }
     expect(create).not.toHaveBeenCalled();
+  } finally {
+    await app.close();
+  }
+});
+
+it('applies approval rules and host lists to an attached session, and says where lists end', async () => {
+  const engine = new FakeEngine();
+  const capabilities = await engine.capabilities();
+  vi.spyOn(engine, 'capabilities').mockResolvedValue({ ...capabilities, supportsCdpAttach: true });
+  const create = vi.spyOn(engine, 'createSession');
+  const app = await buildServer({
+    engine,
+    apiKeys: new Map([[key('a'), 'one']]),
+    operatorCdp: { allowUnenforcedEgress: true },
+    // The operator's rule names the effect, as with a real browser; the session tightens it.
+    approvalPolicy: { rules: [{ name: 'Pay', effect: 'transaction', decision: 'allow' }] },
+  } as ServerOptions);
+  const headers = { authorization: 'Bearer a' };
+  const post = (url: string, payload: object) =>
+    app.inject({ method: 'POST', url: `/v1/sessions${url}`, headers, payload });
+  try {
+    const plain = await post('', { tenantId: 'one', cdpAttach: true });
+    expect(JSON.stringify(plain.json().warnings ?? [])).not.toContain('host lists');
+    await app.inject({ method: 'DELETE', url: `/v1/sessions/${plain.json().sessionId}`, headers });
+
+    const created = await post('', {
+      tenantId: 'one',
+      cdpAttach: true,
+      policy: {
+        allowedHosts: ['example.com'],
+        approval: { transactions: 'required', externalMessages: 'deny' },
+      },
+    });
+    expect(created.statusCode).toBe(201);
+    const { sessionId, warnings } = created.json();
+    expect(warnings).toContainEqual(expect.stringContaining('externalMessages does nothing'));
+    expect(warnings.join()).not.toContain('approval.transactions');
+    expect(warnings).toContainEqual(expect.stringContaining('host lists of this attached session'));
+    const { requestPolicy } = create.mock.calls.at(-1)?.[0] ?? {};
+    const check = async (hostname: string) =>
+      requestPolicy?.checkRequest({ hostname, url: `https://${hostname}/` });
+    await expect(check('example.com')).resolves.toBeUndefined();
+    await expect(check('other.example')).rejects.toMatchObject({ code: 'POLICY_DENIED' });
+
+    const page = await post(`/${sessionId}/pages`, {});
+    const path = `/${sessionId}/pages/${page.json().pageId}`;
+    await post(`${path}/navigate`, { url: 'https://example.com/' });
+    engine
+      .getFakePage(engine.getSessionIds().at(-1) ?? '', page.json().pageId)
+      ?.setElements([{ role: 'button', name: 'Pay' }]);
+    const seen = (await post(`${path}/observe`, {})).json();
+    const act = await post(`${path}/act`, {
+      action: 'click',
+      target: { ref: seen.elements[0].ref },
+    });
+    expect(act.json().error).toMatchObject({ code: 'APPROVAL_REQUIRED' });
   } finally {
     await app.close();
   }

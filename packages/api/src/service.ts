@@ -44,6 +44,7 @@ import { evidenceLifetime } from './evidence-lifetime.js';
 import { evidenceOrigins, evidenceStateDigest, filterEvidenceState } from './evidence-state.js';
 import { type FileType, fileTypeOf, nameInUrl } from './file-type.js';
 import {
+  ATTACHED_HOST_LISTS_WARNING,
   attachRequestHasOptions,
   type CdpAttachAdmission,
   FLOOR_ATTACH_OPTIONS,
@@ -1011,6 +1012,7 @@ export class AgentBrowserService {
       pathRuleSuffixes: string[];
       allowServiceWorkers: boolean;
       cdpAttach: boolean;
+      hostLists: boolean;
       controlMode?: 'delegated';
     }
   >();
@@ -3137,6 +3139,7 @@ export class AgentBrowserService {
             .filter((suffix) => suffix !== undefined),
           allowServiceWorkers: request.allowServiceWorkers === true,
           cdpAttach: request.cdpAttach === true,
+          hostLists: request.allowedHosts !== undefined || request.blockedHosts !== undefined,
           ...(request.controlMode !== undefined ? { controlMode: request.controlMode } : {}),
         });
 
@@ -3386,6 +3389,24 @@ export class AgentBrowserService {
     return this.coordinator.inspectTerminal(sessionId);
   }
 
+  /** Says when a session's own approval settings reach less than their names suggest. */
+  private approvalSettingWarnings(sessionId: string): string[] {
+    const { transactions, externalMessages } = this.sessionApprovalPolicies.get(sessionId) ?? {};
+    const tightens = (mode: string | undefined) => mode === 'required' || mode === 'deny';
+    return [
+      ...(tightens(transactions) && !this.actionRiskPolicy.marks('transaction')
+        ? [
+            'approval.transactions covers only coordinate actions and fetches that change data here: the operator has no approval rule that marks other actions as transactions.',
+          ]
+        : []),
+      ...(tightens(externalMessages) && !this.actionRiskPolicy.marks('external-message')
+        ? [
+            'approval.externalMessages does nothing here: the operator has no approval rule that marks an action as a message.',
+          ]
+        : []),
+    ];
+  }
+
   private sessionView(
     context: SessionContext,
     lease: import('@agentbrowser/protocol').SessionLease | undefined,
@@ -3400,9 +3421,10 @@ export class AgentBrowserService {
     // service's own admission record (request.cdpAttach) — engine diagnostics
     // alone never mint it — and a remote-CDP or unknown attachment refuses to
     // claim a host (that browser may live on another machine).
+    const facts = this.sessionHandoffFacts.get(context.id);
     const attachmentKind = attachmentIdentityKind(
       context.diagnostics?.attachment,
-      this.sessionHandoffFacts.get(context.id)?.cdpAttach === true
+      facts?.cdpAttach === true
     );
     const attachment =
       attachmentKind !== undefined && this.attachmentHints !== undefined
@@ -3414,7 +3436,9 @@ export class AgentBrowserService {
         : undefined;
     const warnings = [
       ...(context.engineSession.warnings ?? []),
+      ...(facts?.cdpAttach && facts.hostLists ? [ATTACHED_HOST_LISTS_WARNING] : []),
       ...(seedWarnings?.owner === context ? seedWarnings.warnings : []),
+      ...this.approvalSettingWarnings(context.id),
       ...(scope ? scopeIdentityHints(scope) : []),
       ...(() => {
         const hint = scope
