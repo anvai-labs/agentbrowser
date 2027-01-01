@@ -198,6 +198,8 @@ export interface NavigationResult {
   reason?: import('@agentbrowser/protocol').NavigationFailureReason;
   /** T10 M2: the engagement-scope sub-code when a scope blocked the navigation. */
   scope?: import('@agentbrowser/protocol').ScopeDenialCode;
+  /** The policy rule that blocked the navigation, or a redirect during it. */
+  rule?: string;
 }
 
 /**

@@ -1178,6 +1178,9 @@ export const NavigationStatusSchema = Type.Object({
   reason: Type.Optional(NavigationFailureReasonSchema),
   // T10 M2: which engagement-scope rule blocked the navigation, when one did.
   scope: Type.Optional(Type.Union(SCOPE_DENIAL_CODES.map((code) => Type.Literal(code)))),
+  // The policy rule that blocked it, and what would help where that is known.
+  rule: Type.Optional(Type.String()),
+  remedy: Type.Optional(Type.String()),
 });
 
 /**

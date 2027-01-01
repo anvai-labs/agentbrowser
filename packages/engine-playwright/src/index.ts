@@ -61,6 +61,7 @@ import {
   MAX_FORM_CONTROLS_PER_ROOT,
   type NavigationFailureReason,
   type NearTextTarget,
+  refusalRule,
   type ScopeDenialCode,
   type SessionDiagnostics,
   validateUploadIntegrity,
@@ -1578,7 +1579,12 @@ export interface RequestEventSink {
   record?: (record: import('@agentbrowser/engine').EngineRequestRecord) => void;
   readonly navigationFailures: WeakMap<
     import('playwright').Request,
-    { kind: 'blocked' | 'failed'; reason: NavigationFailureReason; scope?: ScopeDenialCode }
+    {
+      kind: 'blocked' | 'failed';
+      reason: NavigationFailureReason;
+      scope?: ScopeDenialCode;
+      rule?: string;
+    }
   >;
   emit:
     | ((event: {
@@ -2428,11 +2434,13 @@ export class PlaywrightChromiumEngine implements BrowserEngine {
       verdict: 'allow' | 'deny';
       reason?: NavigationFailureReason;
       scope?: ScopeDenialCode;
+      rule?: string;
     }> => {
       let verdict: 'allow' | 'deny';
       let reason: NavigationFailureReason | undefined;
       // T10 M2: an engagement-scope denial says which rule fired.
       let scope: ScopeDenialCode | undefined;
+      let refusal: { rule?: string } = {};
       try {
         await checkDestination(egress, {
           hostname,
@@ -2448,6 +2456,7 @@ export class PlaywrightChromiumEngine implements BrowserEngine {
         const err = error as { code?: string; details?: { reason?: unknown; scope?: unknown } };
         const code = err.details?.scope;
         if (isScopeDenialCode(code)) scope = code;
+        refusal = refusalRule(err.details);
         reason = isNavigationFailureReason(err.details?.reason)
           ? err.details.reason
           : ['POLICY_DENIED', 'RESPONSE_TOO_LARGE', 'MAX_REDIRECTS', 'REDIRECT_LOOP'].includes(
@@ -2460,6 +2469,7 @@ export class PlaywrightChromiumEngine implements BrowserEngine {
         verdict,
         ...(reason !== undefined ? { reason } : {}),
         ...(scope !== undefined ? { scope } : {}),
+        ...refusal,
       };
     };
 
@@ -2876,11 +2886,16 @@ export class PlaywrightChromiumEngine implements BrowserEngine {
         return route.continue(headers !== undefined && !redirectGuard ? { headers } : undefined);
       };
 
-      const deny = async (reason: NavigationFailureReason, scope?: ScopeDenialCode) => {
+      const deny = async (
+        reason: NavigationFailureReason,
+        scope?: ScopeDenialCode,
+        rule?: string
+      ) => {
         sink.navigationFailures.set(request, {
           kind: 'blocked',
           reason,
           ...(scope !== undefined ? { scope } : {}),
+          ...(rule !== undefined ? { rule } : {}),
         });
         await fulfill(BLOCKED_RESPONSE);
       };
@@ -2950,7 +2965,7 @@ export class PlaywrightChromiumEngine implements BrowserEngine {
           } else if (probeTraffic) {
             fetchLane.noteDenied(method, url, initial.reason ?? 'egress_policy', initial.scope);
           }
-          await deny(initial.reason ?? 'engine_error', initial.scope);
+          await deny(initial.reason ?? 'engine_error', initial.scope, initial.rule);
           return;
         }
 
@@ -3160,7 +3175,7 @@ export class PlaywrightChromiumEngine implements BrowserEngine {
                   ...(hop.scope !== undefined ? { scope: hop.scope } : {}),
                 });
               }
-              await deny(hop.reason ?? 'engine_error', hop.scope);
+              await deny(hop.reason ?? 'engine_error', hop.scope, hop.rule);
               return;
             }
             // Route.fetch inherits the ORIGINAL request body when postData is
@@ -4462,6 +4477,7 @@ class PlaywrightPage implements EnginePage {
         redirectChain: [],
         reason: failure.reason,
         ...(failure.scope !== undefined ? { scope: failure.scope } : {}),
+        ...(failure.rule !== undefined ? { rule: failure.rule } : {}),
       };
     }
 

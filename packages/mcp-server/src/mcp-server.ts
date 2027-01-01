@@ -1975,7 +1975,10 @@ export function buildMcpServer(deps: McpDependencies): McpServer {
                   ? {
                       code,
                       message: formatErrorForUser(err),
-                      retryable: (err as { retryable?: unknown }).retryable === true,
+                      // A stale ref needs a new observation first, not the same call again.
+                      retryable:
+                        code !== 'STALE_TARGET' &&
+                        (err as { retryable?: unknown }).retryable === true,
                       ...(typeof operationId === 'string' ? { operationId } : {}),
                       // Same place as navigate's refusal: error.details.scope.
                       ...(Object.keys(details).length > 0 ? { details } : {}),

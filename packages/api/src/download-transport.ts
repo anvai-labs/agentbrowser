@@ -15,6 +15,7 @@ import {
   DOWNLOAD_TRANSFER_FAILURE_REASON,
   type DownloadTransferStage,
   isScopeDenialCode,
+  refusalRule,
 } from '@agentbrowser/protocol';
 import {
   ConnectionAuthority,
@@ -59,6 +60,7 @@ function safeError(cause: unknown, stage: Stage): EngineError {
       stage,
       reason: DOWNLOAD_TRANSFER_FAILURE_REASON,
       ...(isScopeDenialCode(scope) ? { scope } : {}),
+      ...refusalRule(candidate?.details),
     }
   );
 }

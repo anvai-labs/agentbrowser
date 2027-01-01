@@ -8,6 +8,7 @@ it('names the rule and what would help', () => {
     remedy: expect.stringContaining('request.loopback'),
   });
   expect(refusalFacts({ rule: 'floor.metadata' }).remedy).toContain('never');
+  expect(refusalFacts({ rule: 'resolvedPrivate' }).remedy).toContain('without one, AGENTBROWSER_');
   expect(refusalFacts({ rule: 'operator.no-banks' })).toEqual({ rule: 'operator.no-banks' });
 });
 
