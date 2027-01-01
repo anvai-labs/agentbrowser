@@ -738,6 +738,15 @@ export async function buildServer(options: ServerOptions = {}): Promise<FastifyI
       'AGENTBROWSER_GRANTS_FILE requires AGENTBROWSER_OPERATOR_KEYS_FILE: without an operator key nobody could approve anything'
     );
   }
+  const profile = process.env.AGENTBROWSER_PROFILE?.trim();
+  if (profile && (profile !== 'local' || !grantsPath)) {
+    await journalSet?.close();
+    throw new Error(
+      profile === 'local'
+        ? 'AGENTBROWSER_PROFILE=local requires AGENTBROWSER_GRANTS_FILE: it asks the operator, who answers there'
+        : "AGENTBROWSER_PROFILE must be 'local' or unset"
+    );
+  }
   let grantFile: GrantFile | undefined;
   let service: AgentBrowserService;
   let grants: GrantService | undefined;
@@ -749,6 +758,7 @@ export async function buildServer(options: ServerOptions = {}): Promise<FastifyI
     }
     service = new AgentBrowserService({
       ...(grants !== undefined ? { grants } : {}),
+      askDestinations: profile === 'local',
       ...(serviceJournal !== undefined ? { operationJournal: serviceJournal.journal } : {}),
       ...(historyJournals.length > 0 ? { historyJournals } : {}),
       ...(refusedHistory.length > 0 ? { refusedHistoryNamespaces: refusedHistory } : {}),

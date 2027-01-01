@@ -202,6 +202,28 @@ text is refused until the agent names an observed element. A denial holds for 15
 - **Keep the operator key away from the agent.** An agent that can run commands under your own account can
   read any file that you can read, both keys included.
 
+#### Letting agents ask for local addresses
+
+Sessions cannot reach this machine or the local network unless a rule allows it. With
+`AGENTBROWSER_PROFILE=local`, an agent that opens such an address, by navigating or with a new page, asks you
+instead. You answer in the same places as above.
+
+- **What you open** is one host and port, such as `localhost:3000`, for that session, and for at most 24 hours.
+  `approvals allow REQUEST_ID --always` opens it in every session of that tenant, including those open now and
+  those after a restart.
+- **Every page in the session can use it,** not only the page that asked. Do not open a database or an
+  administration page in a session that also visits sites you do not trust.
+- **Your approval never beats a refusal.** Any `forbid` that matches, the session's host lists, and
+  AgentBrowser's own ports still refuse, and you are normally not asked. The starter policy and a file from
+  `policy export` forbid these addresses, so with them you are never asked: remove or narrow those rules first.
+- **Not every session asks.** One with an engagement scope, or in bounty mode, keeps to its rules.
+- **In an attached Chrome,** only what the agent opens is checked, before and after you allow an address.
+- **A web page cannot ask.** What a page requests by itself, redirects included, is refused as before.
+- **Only addresses that say where they lead** can be asked for: `localhost`, names under it, and IP addresses.
+  A name such as `nas.home` could lead elsewhere later, so it needs its IP address or a policy rule.
+- **Taking it back** refuses every new request at once.
+- **WebSockets stay blocked,** so a development server's live reload does not work yet.
+
 #### Durable application writes (T5 C4b)
 
 With the `AGENTBROWSER_JOURNAL_*` variables configured (see [Configuration](#configuration)),
@@ -470,6 +492,7 @@ and `ClientOptions.apiKey`; the SDK does not read these environment variables.
 | `AGENTBROWSER_CHROMIUM_ARGS` | service (Playwright engine) | **Security-relevant** (ADR-024 §4: trusted operator input that changes what the browser may do). Extra Chromium launch flags, space-separated, appended to **headed chromium launches only** — an engine-level escape hatch for Chromium policies the page stack cannot override (e.g. Local Network Access enforcement against a LAN-hosted console). Apart from the sandbox setting, the headless pool keeps stock launch defaults by design, firefox/webkit launches never receive the flags, and CDP attachment (operator attach or `cdpEndpoint`) cannot apply launch flags at all — the service logs a warning at engine construction if the variable is set in those cases. |
 | `AGENTBROWSER_LOGIN_BROWSER` | service entrypoint | **Trusted operator configuration** (ADR-025): `1` enables the operator login browser and adds the WebRTC IP-handling flag to the shared headless pool's launches. Requires `AGENTBROWSER_OPERATOR_KEYS_FILE` (startup refuses otherwise); hosted deployments refuse the open route. See [use your login safely](use-your-login-safely.md). |
 | `AGENTBROWSER_OPERATOR_KEYS_FILE` | service | **Trusted operator configuration** (ADR-025): a file of `key:tenant` lines authenticating the human operator on operator routes only (login browser, non-act approvals, leases). Exactly one tenant, no overlap with API keys, and API keys must be configured — violations abort startup. The key is never an environment variable value; only its file path is. Keep the file readable by you alone (`chmod 600`); the service warns at startup when it is not. |
+| `AGENTBROWSER_PROFILE` | service | Optional, **trusted operator configuration**: `local` lets agents ask you to open loopback and private addresses that no rule covers. See [letting agents ask for local addresses](#letting-agents-ask-for-local-addresses). Requires `AGENTBROWSER_GRANTS_FILE`. |
 | `AGENTBROWSER_GRANTS_FILE` | service | Optional, **trusted operator configuration** (ADR-036): the absolute path of a file that records human decisions. Setting it means that an action needing approval is decided with an operator key, not by the agent. See [approving actions yourself](#approving-actions-yourself). Requires `AGENTBROWSER_OPERATOR_KEYS_FILE`. The service creates the file readable by you alone, and refuses to start if it is damaged, shared with other users, or in use by another server. Its folder must exist and be on a local disk. Needs Node.js 22.13 or later. |
 | `AGENTBROWSER_JOURNAL_DIR` | service | **Trusted operator configuration** (T5 C4b): an existing, private (`0700`), local directory for the durable operation journal's SQLite store. Set together with the other required variables below (`_ANCHOR_DIR`, `_KEY_FILE`, `_RESTORE_GENERATION`, `_ACCEPT_UNTIL`) or not at all; a partial set aborts startup. Without them, durable application execution is not offered and nothing changes. |
 | `AGENTBROWSER_JOURNAL_ANCHOR_DIR` | service | **Trusted operator configuration**: a separate existing, private, local directory for the journal's commit anchor. A layout the store refuses aborts startup; follow the [operator reconciliation procedure](spec/design/t5-operator-reconciliation.md), never edit the files. |

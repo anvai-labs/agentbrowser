@@ -2,12 +2,8 @@
  * Page actions that a human decides (ADR-036). Where this is configured it replaces the
  * approval token, which the agent that wants the action can hand back by itself.
  */
-import {
-  type AccessSubject,
-  GrantError,
-  type GrantService,
-  type GrantSummary,
-} from '@agentbrowser/grants';
+import type { AccessSubject, GrantService, GrantSummary } from '@agentbrowser/grants';
+import { askOperator, type Refusal } from './ask-operator.js';
 
 export interface ActionToDescribe {
   readonly action: string;
@@ -116,19 +112,13 @@ export function describeAction(input: ActionToDescribe): GrantSummary {
   return { facts: facts.filter(Boolean).join(': '), ...(pageText ? { pageText } : {}) };
 }
 
-export type ActionRefusal = (
-  code: 'APPROVAL_REQUIRED' | 'POLICY_DENIED' | 'QUOTA_EXCEEDED',
-  message: string,
-  details: Record<string, unknown>
-) => Error;
-
 export interface PendingAction {
   readonly tenant: string;
   readonly sessionId: string;
   readonly chain: string;
   readonly fingerprint: string;
   readonly summary: GrantSummary;
-  readonly refuse: ActionRefusal;
+  readonly refuse: Refusal;
 }
 
 /** Passes only while a human's one-time approval of exactly this action is available. */
@@ -141,26 +131,13 @@ export function actionGrant(grants: GrantService, pending: PendingAction) {
     action: 'act',
     resource: { kind: 'action', fingerprint },
   };
-  const ask = (): never => {
-    const { id, status } = openRequest();
-    if (status === 'denied')
-      throw refuse('POLICY_DENIED', 'The operator denied this action.', { requestId: id });
-    throw refuse(
-      'APPROVAL_REQUIRED',
-      // In the text too: a plan reports only the message of the step that stopped it.
-      `The operator must approve this action (request ${id}). Once they have, send the same action again. A controlled session needs a new operation id for that.`,
-      { requestId: id }
-    );
-  };
-  const openRequest = () => {
-    try {
-      return grants.request(subject, summary);
-    } catch (error) {
-      if (error instanceof GrantError && error.code === 'QUOTA_EXCEEDED')
-        throw refuse('QUOTA_EXCEEDED', error.message, {});
-      throw error;
-    }
-  };
+  const ask = (): never =>
+    askOperator(grants, subject, {
+      summary,
+      what: 'this action',
+      again: 'send the same action again',
+      refuse,
+    });
   return {
     check(): void {
       if (!grants.find(subject)) ask();

@@ -198,7 +198,8 @@ export class CedarAuthorizer implements Authorizer {
         ...contextFor(request),
         ip: { __extn: { fn: 'ip', arg: address } },
       });
-      if (!answer.allowed) return answer;
+      // A forbid on any source is the answer, whatever the other sources say.
+      if (!answer.allowed && answer !== DENY_DEFAULT) return answer;
       covered = covered && answer.allowed;
       decision = answer;
     }

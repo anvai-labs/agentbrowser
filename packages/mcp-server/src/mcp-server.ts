@@ -559,7 +559,7 @@ export function buildTools(
       name: 'approval_status',
       requiredCapabilities: ['session.control', 'page.observe'],
       description:
-        'Wait for the human operator to decide an action that was refused with APPROVAL_REQUIRED and a requestId. Tell the operator first: only they can decide, with their own key. Once the status is approved, send the same action again. After denied, do not. After ended, the approval was already used, taken back or expired: check whether the action ran before asking again.',
+        'Wait for the human operator to decide an action or address that was refused with APPROVAL_REQUIRED and a requestId. Tell the operator first: only they can decide, with their own key. Once the status is approved, send the same request again. After denied, do not. After ended, the approval was already used, taken back or expired: check whether the action ran before asking again.',
       inputSchema: {
         type: 'object',
         properties: {
@@ -901,7 +901,7 @@ export function buildTools(
       requiredCapabilities: ['page.navigate'],
       outputSchema: NavigationStatusSchema,
       description:
-        'Navigate a page to an http(s) URL and wait for it to load. Failures set isError with a bounded reason; transport errors do not prove a bot wall. ' +
+        'Navigate a page to an http(s) URL and wait for it to load. APPROVAL_REQUIRED means that the operator must first open this local address: see approval_status. Failures set isError with a bounded reason; transport errors do not prove a bot wall. ' +
         'Private-network targets need operator-configured server policy (AGENTBROWSER_ALLOWED_CIDRS), not client settings; page WebSockets/SSE are closed under egress policy — read final state by reloading the page or polling instead of waiting for push.',
       inputSchema: {
         type: 'object',

@@ -281,15 +281,13 @@ export class GrantService {
     const subject = copySubject(input);
     this.dropExpired();
     const key = accessKey(subject);
-    const matches = [...this.grants.values()].filter(
+    return [...this.grants.values()].find(
       (grant) =>
         accessKey(grant) === key &&
         (grant.reach === 'always' || grant.sessionId === subject.sessionId) &&
         // An action was approved under one policy. A destination is decided again on each use.
         (grant.resource.kind === 'destination' || grant.chain === subject.chain)
     );
-    // Keep a one-time grant while a lasting one covers the access.
-    return matches.find(({ reach }) => reach !== 'once') ?? matches[0];
   }
 
   listGrants(tenant: string): Grant[] {
@@ -346,6 +344,8 @@ export class GrantService {
       throw new GrantError('INVALID', 'Unknown reach');
     if (reach !== 'once' && request.resource.kind === 'action')
       throw new GrantError('INVALID', 'One exact action can only be allowed once');
+    if (reach === 'once' && request.resource.kind === 'destination')
+      throw new GrantError('INVALID', 'An address can be allowed for the session or always');
     const usual = { once: this.options.requestTtlMs, session: this.options.maxGrantTtlMs };
     const lifetime = expiresInMs ?? (reach === 'always' ? undefined : usual[reach]);
     if (

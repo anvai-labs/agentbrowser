@@ -73,7 +73,7 @@ describe('grants across a restart', () => {
     const before = world.start();
     approve(before, site(1), 'always');
     approve(before, site(2), 'session');
-    approve(before, site(3), 'once');
+    approve(before, site(3), 'session', 50);
     before.decide('one', before.request(site(4), says).id, { outcome: 'deny' }, 'vera');
     const after = world.start();
     expect(after.listGrants('one')).toHaveLength(1);
