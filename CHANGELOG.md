@@ -75,6 +75,8 @@ built by `.github/workflows/release.yml` (binaries + server tarballs on GitHub R
   chosen directories; while it is unset the service warns at startup.
 - Egress rules can use `context.host` and `context.port`, so a policy can open one local port.
   `policy check` accepts a port and the `act` attributes on every surface.
+- **Refusals say what would help.** Agents on MCP now see the rule that blocked an address and who can
+  allow it, or that nothing can, instead of only `egress_policy`. The CLI prints the same advice.
 
 ### Changed
 

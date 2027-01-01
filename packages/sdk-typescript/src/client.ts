@@ -191,6 +191,7 @@ export {
   parseExtractMaxBytesText,
   parseRef,
   REF_PATTERN,
+  refusalFacts,
   UsageError,
 } from '@agentbrowser/protocol';
 

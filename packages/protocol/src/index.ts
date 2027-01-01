@@ -27,6 +27,7 @@ export * from './outcome.js';
 export * from './page-fetch.js';
 export * from './plan.js';
 export * from './policy-document.js';
+export * from './refusal.js';
 // Re-export all schemas and types
 export * from './schemas.js';
 export * from './scope-trace.js';

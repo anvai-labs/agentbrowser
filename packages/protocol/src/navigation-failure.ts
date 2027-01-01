@@ -1,6 +1,7 @@
 import { type Static, Type } from '@sinclair/typebox';
 import { type ApiErrorDetail, ErrorCode } from './errors.js';
 import { CONTROL_OPERATION_ID } from './operation-id.js';
+import { type RefusalFacts, refusalFacts } from './refusal.js';
 
 export const NavigationFailureReasonSchema = Type.Union([
   Type.Literal('dns_nxdomain'),
@@ -55,6 +56,7 @@ export function navigationFailureDetailFromParts(input: {
   scopeDenials?: Record<string, number>;
   code?: ErrorCode;
   operationId?: string;
+  refusal?: RefusalFacts;
 }): ApiErrorDetail {
   return {
     code: input.code ?? ErrorCode.INTERNAL,
@@ -64,6 +66,7 @@ export function navigationFailureDetailFromParts(input: {
       reason: input.reason,
       ...(input.scopeDenials ? { scopeDenials: input.scopeDenials } : {}),
       ...(input.scope !== undefined ? { scope: input.scope } : {}),
+      ...input.refusal,
       ...(input.operationId !== undefined && CONTROL_OPERATION_ID.test(input.operationId)
         ? { operationId: input.operationId }
         : {}),
@@ -102,5 +105,7 @@ export function navigationFailureDetail(error: unknown): ApiErrorDetail | undefi
     ...(code !== undefined ? { code } : {}),
     ...(scope !== undefined ? { scope } : {}),
     ...(typeof operationId === 'string' ? { operationId } : {}),
+    // Only a policy refusal has one; elsewhere it would mislead.
+    ...(reason === 'egress_policy' ? { refusal: refusalFacts(candidate.details) } : {}),
   });
 }

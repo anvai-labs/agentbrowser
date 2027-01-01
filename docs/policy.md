@@ -342,6 +342,16 @@ generate alongside the legacy decisions: **legacy decides**, divergences are log
 with both rule ids, and a failure in the shadow never affects the decisions. Use it to preview a
 migration. `/health` reports the authorizer's health as a boolean only.
 
+## What a refused agent is told
+
+Policy refusals carry `details.rule`, the rule that decided, over REST, MCP and the CLI's `--json` output.
+MCP and the CLI add a fixed sentence, `details.remedy` in JSON, for blocked addresses and for a
+request that no rule permits: who can allow it, and with which setting, or that nothing can. MCP
+errors also say whether the same call is worth repeating (`retryable`). An `@internal` rule shows
+only as `operator.policy`.
+
+A page that redirects to a blocked address is still reported only as `egress_policy`, without a rule.
+
 ## The floor
 
 The safety floor is not policy and cannot be granted away by any document:
