@@ -26,6 +26,7 @@
     "@agentbrowser/engine-playwright": "workspace:^",
     "@agentbrowser/engine-safari": "workspace:*",
     "@agentbrowser/extraction": "workspace:^",
+    "@agentbrowser/grants": "workspace:*",
     "@agentbrowser/policy": "workspace:^",
     "@agentbrowser/policy-engine": "workspace:^",
     "@agentbrowser/protocol": "workspace:*",
