@@ -10,13 +10,14 @@ structured output contracts. An absent annotation is not a promise of read-only 
 Descriptions and annotations are hints, never authorization. Catalog presence does
 not prove a live backend, engine capability or current session grant.
 
-Catalog SHA-256 (complete descriptions and schemas): `80dc34b4ba2d0976b34e684e1c5d62c1bec0530e90e0b496d9950259088d132a`
+Catalog SHA-256 (complete descriptions and schemas): `35d3b09ddc851efcadab441af304814f73edd2bfd0f5fc264a7c2f14b0e73d49`
 
-## unbound/qa (27 tools; 124544 result bytes)
+## unbound/qa (28 tools; 127030 result bytes)
 
 | Tool | Required arguments | Output contract | Purpose |
 | --- | --- | --- | --- |
 | `act` | sessionId, pageId, action | urn:agentbrowser:act-outcome:v1 | Act on an element by ref from observe or an explicit coordinate — never CSS/XPath. |
+| `approval_status` | requestId | urn:agentbrowser:grant-request:v1 | Wait for the human operator to decide an action that was refused with APPROVAL_REQUIRED and a requestId. |
 | `artifact` | sessionId, artifactId | urn:agentbrowser:artifact-read:v1 | Retrieve an existing session artifact by ID without recapturing the page. |
 | `autofill` | sessionId, pageId, fields | urn:agentbrowser:autofill-report:v1 | Fill and verify structured fields in one serial server operation. |
 | `close` | sessionId | urn:agentbrowser:session-closed:v1 | Deprecated alias of session_close; use session_close. |
@@ -69,11 +70,12 @@ Catalog SHA-256 (complete descriptions and schemas): `80dc34b4ba2d0976b34e684e1c
 | `session_status` | none | urn:agentbrowser:session-inspection:v1 | Inspect one session's metadata, sampled service-lease deadlines and available pages without refreshing idle lifetime. |
 | `snapshot` | pageId | urn:agentbrowser:page-snapshot:v1 | Read a self-contained page snapshot with current refs. |
 
-## unbound/operations (27 tools; 124544 result bytes)
+## unbound/operations (28 tools; 127030 result bytes)
 
 | Tool | Required arguments | Output contract | Purpose |
 | --- | --- | --- | --- |
 | `act` | sessionId, pageId, action | urn:agentbrowser:act-outcome:v1 | Act on an element by ref from observe or an explicit coordinate — never CSS/XPath. |
+| `approval_status` | requestId | urn:agentbrowser:grant-request:v1 | Wait for the human operator to decide an action that was refused with APPROVAL_REQUIRED and a requestId. |
 | `artifact` | sessionId, artifactId | urn:agentbrowser:artifact-read:v1 | Retrieve an existing session artifact by ID without recapturing the page. |
 | `autofill` | sessionId, pageId, fields | urn:agentbrowser:autofill-report:v1 | Fill and verify structured fields in one serial server operation. |
 | `close` | sessionId | urn:agentbrowser:session-closed:v1 | Deprecated alias of session_close; use session_close. |
@@ -126,11 +128,12 @@ Catalog SHA-256 (complete descriptions and schemas): `80dc34b4ba2d0976b34e684e1c
 | `session_status` | none | urn:agentbrowser:session-inspection:v1 | Inspect one session's metadata, sampled service-lease deadlines and available pages without refreshing idle lifetime. |
 | `snapshot` | pageId | urn:agentbrowser:page-snapshot:v1 | Read a self-contained page snapshot with current refs. |
 
-## unbound/audit (28 tools; 119756 result bytes)
+## unbound/audit (29 tools; 122242 result bytes)
 
 | Tool | Required arguments | Output contract | Purpose |
 | --- | --- | --- | --- |
 | `act` | sessionId, pageId, action | urn:agentbrowser:act-outcome:v1 | Act on an element by ref from observe or an explicit coordinate — never CSS/XPath. |
+| `approval_status` | requestId | urn:agentbrowser:grant-request:v1 | Wait for the human operator to decide an action that was refused with APPROVAL_REQUIRED and a requestId. |
 | `artifact` | sessionId, artifactId | urn:agentbrowser:artifact-read:v1 | Retrieve an existing session artifact by ID without recapturing the page. |
 | `close` | sessionId | urn:agentbrowser:session-closed:v1 | Deprecated alias of session_close; use session_close. |
 | `cookie_handoff` | sessionId, domains | urn:agentbrowser:cookie-handoff:v1 | Hand the operator's login cookies for exact domains into this session (TD-BROWSER-16, ADR-025 s3). |
@@ -185,11 +188,12 @@ Catalog SHA-256 (complete descriptions and schemas): `80dc34b4ba2d0976b34e684e1c
 | `session_status` | none | urn:agentbrowser:session-inspection:v1 | Inspect one session's metadata, sampled service-lease deadlines and available pages without refreshing idle lifetime. |
 | `snapshot` | pageId | urn:agentbrowser:page-snapshot:v1 | Read a self-contained page snapshot with current refs. |
 
-## unbound/appsec (29 tools; 127813 result bytes)
+## unbound/appsec (30 tools; 130299 result bytes)
 
 | Tool | Required arguments | Output contract | Purpose |
 | --- | --- | --- | --- |
 | `act` | sessionId, pageId, action | urn:agentbrowser:act-outcome:v1 | Act on an element by ref from observe or an explicit coordinate — never CSS/XPath. |
+| `approval_status` | requestId | urn:agentbrowser:grant-request:v1 | Wait for the human operator to decide an action that was refused with APPROVAL_REQUIRED and a requestId. |
 | `artifact` | sessionId, artifactId | urn:agentbrowser:artifact-read:v1 | Retrieve an existing session artifact by ID without recapturing the page. |
 | `autofill` | sessionId, pageId, fields | urn:agentbrowser:autofill-report:v1 | Fill and verify structured fields in one serial server operation. |
 | `close` | sessionId | urn:agentbrowser:session-closed:v1 | Deprecated alias of session_close; use session_close. |
@@ -246,11 +250,12 @@ Catalog SHA-256 (complete descriptions and schemas): `80dc34b4ba2d0976b34e684e1c
 | `session_status` | none | urn:agentbrowser:session-inspection:v1 | Inspect one session's metadata, sampled service-lease deadlines and available pages without refreshing idle lifetime. |
 | `snapshot` | pageId | urn:agentbrowser:page-snapshot:v1 | Read a self-contained page snapshot with current refs. |
 
-## unbound/bounty (29 tools; 127813 result bytes)
+## unbound/bounty (30 tools; 130299 result bytes)
 
 | Tool | Required arguments | Output contract | Purpose |
 | --- | --- | --- | --- |
 | `act` | sessionId, pageId, action | urn:agentbrowser:act-outcome:v1 | Act on an element by ref from observe or an explicit coordinate — never CSS/XPath. |
+| `approval_status` | requestId | urn:agentbrowser:grant-request:v1 | Wait for the human operator to decide an action that was refused with APPROVAL_REQUIRED and a requestId. |
 | `artifact` | sessionId, artifactId | urn:agentbrowser:artifact-read:v1 | Retrieve an existing session artifact by ID without recapturing the page. |
 | `autofill` | sessionId, pageId, fields | urn:agentbrowser:autofill-report:v1 | Fill and verify structured fields in one serial server operation. |
 | `close` | sessionId | urn:agentbrowser:session-closed:v1 | Deprecated alias of session_close; use session_close. |
@@ -307,11 +312,12 @@ Catalog SHA-256 (complete descriptions and schemas): `80dc34b4ba2d0976b34e684e1c
 | `session_status` | none | urn:agentbrowser:session-inspection:v1 | Inspect one session's metadata, sampled service-lease deadlines and available pages without refreshing idle lifetime. |
 | `snapshot` | pageId | urn:agentbrowser:page-snapshot:v1 | Read a self-contained page snapshot with current refs. |
 
-## unbound/forms (27 tools; 124544 result bytes)
+## unbound/forms (28 tools; 127030 result bytes)
 
 | Tool | Required arguments | Output contract | Purpose |
 | --- | --- | --- | --- |
 | `act` | sessionId, pageId, action | urn:agentbrowser:act-outcome:v1 | Act on an element by ref from observe or an explicit coordinate — never CSS/XPath. |
+| `approval_status` | requestId | urn:agentbrowser:grant-request:v1 | Wait for the human operator to decide an action that was refused with APPROVAL_REQUIRED and a requestId. |
 | `artifact` | sessionId, artifactId | urn:agentbrowser:artifact-read:v1 | Retrieve an existing session artifact by ID without recapturing the page. |
 | `autofill` | sessionId, pageId, fields | urn:agentbrowser:autofill-report:v1 | Fill and verify structured fields in one serial server operation. |
 | `close` | sessionId | urn:agentbrowser:session-closed:v1 | Deprecated alias of session_close; use session_close. |

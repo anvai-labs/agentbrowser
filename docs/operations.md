@@ -169,17 +169,27 @@ wanted the action can send the token back. That is a confirmation step, not huma
 `AGENTBROWSER_GRANTS_FILE` set, only an operator key can approve:
 
 1. The agent's action answers `APPROVAL_REQUIRED` with a `requestId`. The id gives no authority.
-2. You see the question at `GET /v1/grant-requests` and answer it at
-   `POST /v1/grant-requests/{id}/decision` with `{ "decision": "approve" }` or `{ "decision": "deny" }`.
-3. The agent waits with `GET /v1/grant-requests/{id}?waitMs=30000`, then sends the same action again. In a
-   controlled session it uses a new operation id, and a delegated credential cannot wait: it retries.
+2. You see the question and answer it from the command line:
+
+   ```bash
+   agentbrowser --operator-key-file ~/operator.key approvals list
+   agentbrowser --operator-key-file ~/operator.key approvals allow REQUEST_ID   # or: deny
+   ```
+3. The agent waits with the MCP tool `approval_status`, `client.grants.request(id, { waitMs })` or
+   `agentbrowser approvals wait REQUEST_ID`, then sends the same action again. In a controlled session it
+   uses a new operation id, and a delegated credential cannot wait: it retries.
+   `ended` means that the approval was already used, taken back or expired.
+
+The same over REST: `GET /v1/grant-requests`, `POST /v1/grant-requests/{id}/decision` with
+`{ "decision": "approve" }` or `{ "decision": "deny" }`, and `GET /v1/grant-requests/{id}?waitMs=30000`.
 
 An approval covers one action, once, for 15 minutes. It ends earlier if the address, the element's role,
 name or value, or the page revision AgentBrowser observed changes. **Other changes are not noticed:** a page
 can alter an amount after you approve the button that sends it, and a key press goes to whatever has the
 focus by then. Deny when a page you do not trust could do that. An action that finds its element by nearby
-text is refused until the agent names an observed element. A denial holds for 15 minutes in that session. `GET /v1/grants`
-lists approvals not yet used, and `DELETE /v1/grants/{id}` ends one.
+text is refused until the agent names an observed element. A denial holds for 15 minutes in that session.
+`approvals granted` (`GET /v1/grants`) lists approvals not yet used, and `approvals revoke GRANT_ID`
+(`DELETE /v1/grants/{id}`) takes one back.
 
 - **What you are shown.** `summary.facts` comes from AgentBrowser. `summary.pageText` was written by the
   page and may be false. The address is that of the whole page, even when the element is in an embedded frame.

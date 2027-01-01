@@ -9218,6 +9218,7 @@
             "type": "string"
           },
           "status": {
+            "description": "ended: it was approved, and the approval was used, taken back or expired.",
             "anyOf": [
               {
                 "const": "pending",
@@ -9229,6 +9230,10 @@
               },
               {
                 "const": "denied",
+                "type": "string"
+              },
+              {
+                "const": "ended",
                 "type": "string"
               }
             ]
@@ -9344,6 +9349,7 @@
                   "type": "string"
                 },
                 "status": {
+                  "description": "ended: it was approved, and the approval was used, taken back or expired.",
                   "anyOf": [
                     {
                       "const": "pending",
@@ -9355,6 +9361,10 @@
                     },
                     {
                       "const": "denied",
+                      "type": "string"
+                    },
+                    {
+                      "const": "ended",
                       "type": "string"
                     }
                   ]
