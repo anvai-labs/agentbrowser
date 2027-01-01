@@ -5842,6 +5842,11 @@
                   },
                   "filename": {
                     "type": "string"
+                  },
+                  "saveTo": {
+                    "type": "string",
+                    "minLength": 1,
+                    "description": "An existing folder on the service's machine, inside AGENTBROWSER_DOWNLOAD_ROOTS, to save a copy in. An existing file is never replaced; savedPath in the answer is where the copy is."
                   }
                 }
               }
@@ -5870,7 +5875,7 @@
             }
           },
           "403": {
-            "description": "Downloads are disabled for this session, or the target was denied by policy.",
+            "description": "Downloads are disabled for this session, or the target or the folder was denied by policy.",
             "content": {
               "application/json": {
                 "schema": {
@@ -5969,6 +5974,23 @@
             }
           }
         ],
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "saveTo": {
+                    "type": "string",
+                    "minLength": 1,
+                    "description": "An existing folder on the service's machine, inside AGENTBROWSER_DOWNLOAD_ROOTS, to save a copy in. An existing file is never replaced; savedPath in the answer is where the copy is."
+                  }
+                }
+              }
+            }
+          }
+        },
         "responses": {
           "200": {
             "description": "The stored artifact metadata.",
@@ -5991,7 +6013,7 @@
             }
           },
           "403": {
-            "description": "Downloads are disabled for this session, or the target was denied by policy.",
+            "description": "Downloads are disabled for this session, or the target or the folder was denied by policy.",
             "content": {
               "application/json": {
                 "schema": {
@@ -15544,6 +15566,9 @@
                       "type": "string"
                     }
                   ]
+                },
+                "savedPath": {
+                  "type": "string"
                 }
               }
             }
@@ -16057,6 +16082,9 @@
                 "type": "string"
               }
             ]
+          },
+          "savedPath": {
+            "type": "string"
           }
         }
       },

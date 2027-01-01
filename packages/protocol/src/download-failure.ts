@@ -25,7 +25,7 @@ const stages = new Set<string>(DOWNLOAD_TRANSFER_STAGES);
 /** The bounded reason a transport-stage failure carries; owned here for the same reason. */
 export const DOWNLOAD_TRANSFER_FAILURE_REASON = 'transferFailed' as const;
 
-/** Why an inspected file was refused. Fixed text: nothing from the file or the scanner is in it. */
+/** Why a download was refused. Fixed text: nothing from the file or the scanner is in it. */
 export const DOWNLOAD_REFUSALS = Object.freeze({
   'download.infected': 'The scanner found a threat in this file, so it was discarded.',
   'download.unscannable': 'The scanner could not fully check this file, so it was discarded.',
@@ -33,6 +33,8 @@ export const DOWNLOAD_REFUSALS = Object.freeze({
     'The download scanner did not answer in time, so the file was discarded. Ask the operator to check it, then start the download again.',
   'download.scanner-busy':
     'Too many downloads are being checked. Wait for one to finish, then try again.',
+  'operator.download-roots':
+    'Files can only be saved into existing folders inside AGENTBROWSER_DOWNLOAD_ROOTS, which the operator sets. Nothing was downloaded. Leave out saveTo to keep the file as an artifact.',
 } as const);
 export type DownloadRefusalRule = keyof typeof DOWNLOAD_REFUSALS;
 const isRefusalRule = (rule: unknown): rule is DownloadRefusalRule =>

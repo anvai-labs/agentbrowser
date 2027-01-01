@@ -4209,6 +4209,7 @@ export function buildCli(deps: CliDependencies): Cli {
         .argument('<url>')
         .option('--filename <name>', 'suggested filename for the download')
         .option('--out <file>', 'save the collected artifact bytes to a file')
+        .option('--save-to <folder>', "save into a folder on the service's machine that it allows")
         .action(
           action(
             async (
@@ -4216,12 +4217,13 @@ export function buildCli(deps: CliDependencies): Cli {
               sessionId: string,
               pageId: string,
               url: string,
-              options: { filename?: string; out?: string }
+              options: { filename?: string; out?: string; saveTo?: string }
             ) => {
               try {
                 const artifact = await ctx.client.sessions.download(sessionId, pageId, {
                   url,
                   ...(options.filename !== undefined ? { filename: options.filename } : {}),
+                  ...(options.saveTo !== undefined ? { saveTo: options.saveTo } : {}),
                 });
                 await emitDownload(ctx, sessionId, artifact, options.out);
               } catch (error) {
@@ -4242,6 +4244,7 @@ export function buildCli(deps: CliDependencies): Cli {
           'download ID (preferred) or unique filename; ambiguous filenames fail'
         )
         .option('--out <file>', 'save the collected artifact bytes to a file')
+        .option('--save-to <folder>', "save into a folder on the service's machine that it allows")
         .action(
           action(
             async (
@@ -4249,15 +4252,17 @@ export function buildCli(deps: CliDependencies): Cli {
               sessionId: string,
               pageId: string,
               downloadIdOrFilename: string,
-              options: { out?: string }
+              options: { out?: string; saveTo?: string }
             ) => {
-              // Commander may parse this shared option on the parent download command.
+              // Commander may parse these shared options on the parent download command.
               const output = options.out ?? download.opts().out;
+              const saveTo = options.saveTo ?? download.opts().saveTo;
               try {
                 const artifact = await ctx.client.sessions.collectDownload(
                   sessionId,
                   pageId,
-                  downloadIdOrFilename
+                  downloadIdOrFilename,
+                  ...(saveTo !== undefined ? [{ saveTo }] : [])
                 );
                 await emitDownload(ctx, sessionId, artifact, output);
               } catch (error) {
@@ -4733,12 +4738,15 @@ async function emitDownload(
   artifact: ArtifactRef,
   out: string | undefined
 ): Promise<void> {
-  const warnings = (artifact.warnings ?? []).map((warning) => `  warning: ${warning}`);
+  const notes = [
+    ...(artifact.savedPath !== undefined ? [`  saved by the service: ${artifact.savedPath}`] : []),
+    ...(artifact.warnings ?? []).map((warning) => `  warning: ${warning}`),
+  ];
   if (!out) {
     ctx.emit(artifactReference(artifact), () => [
       `Download ${artifact.artifactId}`,
       `  bytes: ${artifact.sizeBytes}`,
-      ...warnings,
+      ...notes,
     ]);
     return;
   }
@@ -4751,7 +4759,7 @@ async function emitDownload(
   };
   ctx.emit(receipt, () => [
     `Saved ${artifact.artifactId} to ${saved.path} (${bytes.length} bytes)`,
-    ...warnings,
+    ...notes,
   ]);
 }
 

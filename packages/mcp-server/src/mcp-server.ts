@@ -155,6 +155,19 @@ export interface McpServer {
  */
 const requestScope = new AsyncLocalStorage<AbortSignal>();
 
+const SAVE_TO = {
+  type: 'string',
+  minLength: 1,
+  description:
+    "Also save the file into this existing folder on the service's machine. The operator must allow the folder. Never replaces a file; savedPath is the result.",
+};
+
+function saveToOf({ saveTo }: Record<string, unknown>): { saveTo?: string } {
+  if (saveTo === undefined) return {};
+  if (typeof saveTo !== 'string' || !saveTo) throw new UsageError('saveTo must be a folder');
+  return { saveTo };
+}
+
 /** Test-only introspection: the number of tracked in-flight tools/call requests. */
 export const INFLIGHT_COUNT: unique symbol = Symbol('agentbrowser.mcp.inflightCount');
 
@@ -1388,6 +1401,7 @@ export function buildTools(
           pageId: { type: 'string', minLength: 1 },
           url: { type: 'string', minLength: 1 },
           filename: { type: 'string', minLength: 1, description: 'Name to record for the file.' },
+          saveTo: SAVE_TO,
         },
         required: ['sessionId', 'pageId', 'url'],
         additionalProperties: false,
@@ -1405,6 +1419,7 @@ export function buildTools(
           await client.sessions.download(sessionId, pageId, {
             url: args.url,
             ...(args.filename !== undefined ? { filename: args.filename } : {}),
+            ...saveToOf(args),
           })
         );
       },
@@ -1426,6 +1441,7 @@ export function buildTools(
             minLength: 1,
             description: 'Download ID, or a filename that only one captured file has.',
           },
+          saveTo: SAVE_TO,
         },
         required: ['sessionId', 'pageId', 'downloadId'],
         additionalProperties: false,
@@ -1439,7 +1455,7 @@ export function buildTools(
           throw new UsageError('Client does not support downloads');
         return downloadResult(
           sessionId,
-          await client.sessions.collectDownload(sessionId, pageId, args.downloadId)
+          await client.sessions.collectDownload(sessionId, pageId, args.downloadId, saveToOf(args))
         );
       },
       annotations: { readOnlyHint: false, idempotentHint: false },

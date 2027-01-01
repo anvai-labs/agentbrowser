@@ -3,13 +3,12 @@ import { tmpdir } from 'node:os';
 import { delimiter, join } from 'node:path';
 import { FakeEngine } from '@agentbrowser/testkit';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { protectedPathsFromEnvironment, rootsFromEnvironment } from './path-guard.js';
 import { buildServer } from './server.js';
-import {
-  createUploadGuard,
-  protectedPathsFromEnvironment,
-  type UploadGuard,
-  uploadRootsFromEnvironment,
-} from './upload-guard.js';
+import { createUploadGuard, type UploadGuard } from './upload-guard.js';
+
+const uploadRootsFromEnvironment = (env: NodeJS.ProcessEnv) =>
+  rootsFromEnvironment(env, 'AGENTBROWSER_UPLOAD_ROOTS');
 
 /** The rule that refuses these paths; undefined when they may be attached. */
 const ruleFor = async (guard: UploadGuard, ...paths: string[]) => {

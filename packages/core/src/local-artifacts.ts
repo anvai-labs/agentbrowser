@@ -57,6 +57,7 @@ async function privateDirectory(directory: string): Promise<void> {
 export function artifactReference(artifact: ArtifactRef): ArtifactRef {
   return {
     ...(artifact.warnings ? { warnings: artifact.warnings } : {}),
+    ...(artifact.savedPath !== undefined ? { savedPath: artifact.savedPath } : {}),
     ...(artifact.coordinates ? { coordinates: parseViewportCapture(artifact.coordinates) } : {}),
     artifactId: artifact.artifactId,
     type: artifact.type,

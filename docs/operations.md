@@ -415,6 +415,7 @@ and `ClientOptions.apiKey`; the SDK does not read these environment variables.
 | `AGENTBROWSER_CLAMD` | service entrypoint | The ClamAV daemon that must clear every downloaded file: an absolute socket path (not on Windows), or `tcp://127.0.0.1:3310`. Unset: files are not scanned, with a startup warning. An invalid value aborts startup. See [scanning downloads](#scanning-downloads). |
 | `AGENTBROWSER_CLAMD_ALLOW_REMOTE` | service entrypoint | `1`: accept a `tcp://` address on another machine. Downloaded files then cross the network unencrypted. |
 | `AGENTBROWSER_DOWNLOAD_HOOK` | service entrypoint | Your own program that must clear every downloaded file: an absolute path, or a JSON array with its arguments, e.g. `["/usr/local/bin/check-file","--strict"]`. Startup is refused when it is missing or, except on Windows, not executable or writable by every user. Only this file is checked, not its folder or its arguments. See [your own check](#your-own-check). |
+| `AGENTBROWSER_DOWNLOAD_ROOTS` | service entrypoint | Absolute directories that downloads may be saved into, separated as in `PATH` (`:`; `;` on Windows), e.g. `/Users/me/Downloads/agent`. Unset: downloads are kept only as artifacts. A relative or empty entry aborts startup. See [saving downloads](#saving-downloads-to-a-folder). |
 | `AGENTBROWSER_UPLOAD_ROOTS` | service entrypoint | Absolute directories that `upload` and `uploadAt` may read from, separated as in `PATH` (`:`; `;` on Windows), e.g. `/Users/me/outbox`. Symbolic links are resolved first. Unset: any file the service user can read, with a startup warning. A relative or empty entry aborts startup. AgentBrowser's own key, policy, journal, engagement and login-profile files, and `/proc`, `/sys` and `/dev`, are refused either way. **The service cannot know a file that only your launcher reads (such as the Homebrew `env` file holding API keys), the profile of an attached Chrome, saved artifacts, or a hard link into one of its directories: set roots to keep them out of reach.** |
 | `AGENTBROWSER_CORS_ORIGINS` | service entrypoint | Comma-separated exact browser origins (`scheme://host[:port]`) allowed to call the API and to receive CORS headers, e.g. `https://console.example`. Unset/blank: none — cross-origin browser requests are refused with `403 FORBIDDEN` and no CORS headers are sent; the same-origin [operator panel](#browser-request-guard) still works. Malformed origins or empty list entries abort startup. `*` disables the origin check (loud warning). Merged with `ServerOptions.corsOrigin`. |
 | `AGENTBROWSER_ALLOWED_HOSTS` | service entrypoint | Comma-separated hostnames (no port) accepted in the `Host` header in addition to loopback names, e.g. `agentbrowser.internal`. Without API keys only loopback names are accepted on **any** bind (DNS-rebinding defense), so Compose/LAN clients that use a container or host name must be listed here; setting the list also enables the Host check on keyed wide binds. See [browser request guard](#browser-request-guard). |
@@ -713,6 +714,28 @@ Otherwise it is what the website said, or `application/octet-stream`. `warnings`
 the name of a common format does not match the content, and when the content or the name is that of a
 known kind of program. It cannot name every kind: a Windows installer called `.doc`, for example,
 looks like an old Office file. A warning does not block the file: use a scanner or a hook for that.
+
+### Saving downloads to a folder
+
+Downloads are kept as artifacts, which expire. To let agents keep files, set
+`AGENTBROWSER_DOWNLOAD_ROOTS` to folders of your choice. An agent then passes `saveTo` (CLI:
+`--save-to`) with an existing folder inside one of them, and the answer's `savedPath` names the file.
+
+- Without the setting, or for any other folder, the download is refused as
+  `operator.download-roots` before anything is fetched. Symbolic links are resolved first.
+- A file is saved only after every scanner and hook passed it. The artifact is stored too.
+- Nothing is replaced: a second `report.pdf` becomes `report (1).pdf`.
+- Path separators, control and invisible characters, leading dots and names that Windows treats
+  specially are changed. Long names are shortened.
+- The file is readable by the service user only and not executable. On macOS and Windows it is marked
+  as downloaded, so the system can warn before it is opened. Linux has no such mark.
+- The file gets its name only once it is complete. This needs hard links, so a folder on a disk
+  without them, such as exFAT, does not work.
+- If saving fails, the download still succeeds as an artifact, with a warning and no `savedPath`.
+
+Every client that may download can save there, and files are not removed or limited in total. Choose
+folders made for this, never one whose files are run or loaded automatically, and do not let
+untrusted users change them.
 
 ### Scanning downloads
 

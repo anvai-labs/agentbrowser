@@ -541,6 +541,23 @@ describe('AgentBrowser CLI remaining command surface', () => {
       expect(out).toEqual(['Download dl_1', '  bytes: 64', '  warning: This file is a program.']);
     });
 
+    it('asks the service to save into a folder and says where the file is', async () => {
+      const saveTo = '/inbox';
+      const saved = {
+        artifactId: 'dl_1',
+        type: 'download',
+        sizeBytes: 64,
+        savedPath: '/inbox/f.zip',
+      };
+      sessions.download.mockResolvedValueOnce(saved);
+      const url = 'https://example.com/f.zip';
+      expect(await run('download', 'ses_1', 'pg_1', url, '--save-to', saveTo)).toBe(0);
+      expect(sessions.download).toHaveBeenCalledWith('ses_1', 'pg_1', { url, saveTo });
+      expect(out).toContain('  saved by the service: /inbox/f.zip');
+      await run('download', 'collect', 'ses_1', 'pg_1', 'dl_2', '--save-to', saveTo);
+      expect(sessions.collectDownload).toHaveBeenCalledWith('ses_1', 'pg_1', 'dl_2', { saveTo });
+    });
+
     it.each(['parent', 'child'])(
       'collect saves artifact bytes with %s-position --out',
       async (position) => {
