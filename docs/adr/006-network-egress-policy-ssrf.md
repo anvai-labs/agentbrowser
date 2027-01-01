@@ -2,7 +2,7 @@
 
 **Status:** Accepted
 **Context:** 2025-01-23
-**Superseded by:** N/A
+**Superseded by:** N/A ([ADR-035](035-session-egress-gateway.md) adds the gateway sketched below; not implemented yet)
 
 ## Context
 

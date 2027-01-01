@@ -481,7 +481,7 @@ keyed deployments are per tenant.
   - `@internal` exists for confidentiality.
 - **ADR-024 status → Accepted** when phase 5 ships.
 
-### Phase 8 (Proposed, awaiting ADR-026): reload without restart
+### Phase 8 (accepted in ADR-026, not started): reload without restart
 
 Not scheduled; implement only after [ADR-026](../adr/026-policy-reload-without-restart.md) is
 accepted.
