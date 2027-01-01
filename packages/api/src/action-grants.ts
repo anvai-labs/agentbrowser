@@ -19,11 +19,11 @@ export interface ActionToDescribe {
   readonly isSecret: (value: string) => boolean;
 }
 
-const clip = (text: string, length: number): string =>
+export const clip = (text: string, length: number): string =>
   text.length > length ? `${text.slice(0, length)}...` : text;
 
 /** Line breaks, control characters, direction marks and blanks could make page text look like ours. */
-const plain = (text: string): string =>
+export const plain = (text: string): string =>
   text.replace(/[\p{Cc}\p{Cf}\p{Z}\u115f\u1160\u2800\u3164\uffa0]+/gu, ' ').trim();
 
 /** Query strings and fragments often hold secrets, so they are mentioned, not shown. */

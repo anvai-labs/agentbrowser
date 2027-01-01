@@ -1,6 +1,6 @@
 # ADR-036: Grants, Roles and a Pending Queue for Human Approval
 
-**Status:** Accepted (2027-01-01); in progress: page actions can be decided by an operator key where `AGENTBROWSER_GRANTS_FILE` is set, and local addresses with `AGENTBROWSER_PROFILE=local`
+**Status:** Accepted (2027-01-01); in progress: page actions can be decided by an operator key where `AGENTBROWSER_GRANTS_FILE` is set, and with `AGENTBROWSER_PROFILE=local` also local addresses, uploads, downloads, cookie export, service workers and changes while signed in
 **Related:** [ADR-007](007-approval-tokens-side-effects.md) (approval tokens),
 [ADR-024](024-server-policy-engine-cedar.md) (policy decisions),
 [ADR-025](025-operator-cookie-handoff.md) (operator credential, leases),
@@ -59,6 +59,7 @@ the expiry, the policy it was decided under, and who decided. Its reach is *once
 - **A destination grant** is for the session or *always*, never for one time: a page opens many connections
   over its life. It can be asked for only by an address, or by a name that always means this machine. Any
   other name could lead elsewhere after the approval.
+- **A site grant** is for one kind of use on one origin, for the session.
 - **Action grants** are always for one time. They are bound to the session, the action's fingerprint and the identity of the session's
   policy chain. If the chain grows, they are void (ADR-026 section 5).
 - **Destination grants** are checked again on every use against the current chain.

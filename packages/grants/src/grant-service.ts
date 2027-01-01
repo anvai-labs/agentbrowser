@@ -1,6 +1,8 @@
 /** What is asked for: a place to connect to, or one exact action. */
 export type GrantResource =
   | { readonly kind: 'destination'; readonly host: string; readonly port: number }
+  /** One kind of use on one site, for the session. */
+  | { readonly kind: 'site'; readonly site: string }
   | { readonly kind: 'action'; readonly fingerprint: string };
 
 /** One access, as the service sees it. Every field is established by the service, never by a page. */
@@ -111,8 +113,18 @@ const MAX_TEXT = 1024;
 const isText = (value: unknown): value is string =>
   typeof value === 'string' && value !== '' && value.length <= MAX_TEXT;
 
-const resourceKey = (resource: GrantResource): readonly unknown[] =>
-  resource.kind === 'destination' ? [resource.host, resource.port] : [resource.fingerprint];
+function resourceKey(resource: GrantResource): readonly unknown[] {
+  if (resource.kind === 'destination') return [resource.host, resource.port];
+  return [resource.kind === 'site' ? resource.site : resource.fingerprint];
+}
+
+/** One exact action runs once; an address or a site is used for as long as the work goes on. */
+export const reachesOf = ({ kind }: GrantResource): readonly [GrantReach, ...GrantReach[]] =>
+  ({
+    action: ['once'] as const,
+    site: ['session'] as const,
+    destination: ['session', 'always'] as const,
+  })[kind];
 
 /** Who and what, without the session and policy: those are compared field by field. */
 const accessKey = (subject: AccessSubject): string =>
@@ -131,6 +143,11 @@ function copyResource(input: GrantResource): GrantResource {
     const { kind, fingerprint } = input;
     if (!isText(fingerprint)) throw new GrantError('INVALID', 'A fingerprint is required');
     return { kind, fingerprint };
+  }
+  if (input.kind === 'site') {
+    const { kind, site } = input;
+    if (!isText(site)) throw new GrantError('INVALID', 'A site is required');
+    return { kind, site };
   }
   if (input.kind !== 'destination') throw new GrantError('INVALID', 'Unknown resource');
   const { kind, host, port } = input;
@@ -355,12 +372,9 @@ export class GrantService {
     decidedBy: string
   ): Grant {
     const { reach, expiresInMs } = decision;
-    if (!['once', 'session', 'always'].includes(reach))
-      throw new GrantError('INVALID', 'Unknown reach');
-    if (reach !== 'once' && request.resource.kind === 'action')
-      throw new GrantError('INVALID', 'One exact action can only be allowed once');
-    if (reach === 'once' && request.resource.kind === 'destination')
-      throw new GrantError('INVALID', 'An address can be allowed for the session or always');
+    const reaches = reachesOf(request.resource);
+    if (!reaches.some((possible) => possible === reach))
+      throw new GrantError('INVALID', `This can only be allowed for: ${reaches.join(' or ')}`);
     const usual = { once: this.options.requestTtlMs, session: this.options.maxGrantTtlMs };
     const lifetime = expiresInMs ?? (reach === 'always' ? undefined : usual[reach]);
     if (

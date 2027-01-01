@@ -9,12 +9,16 @@ const Reach = Type.Union([Type.Literal('once'), Type.Literal('session'), Type.Li
 
 const asked = {
   sessionId: Text,
-  action: Type.String({ description: "What is asked for: 'act' is one page action." }),
+  action: Type.String({
+    description:
+      "What is asked for: 'act' is one page action, 'connect' opens an address, and the others name one kind of use on a site.",
+  }),
   resource: Type.Union([
     Type.Object(
       { kind: Type.Literal('destination'), host: Text, port: Type.Integer() },
       { additionalProperties: false }
     ),
+    Type.Object({ kind: Type.Literal('site'), site: Text }, { additionalProperties: false }),
     Type.Object(
       { kind: Type.Literal('action'), fingerprint: Text },
       { additionalProperties: false }

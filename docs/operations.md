@@ -244,13 +244,41 @@ instead. You answer in the same places as above.
 - **Your approval never beats a refusal.** Any `forbid` that matches, the session's host lists, and
   AgentBrowser's own ports still refuse, and you are normally not asked. The starter policy and a file from
   `policy export` forbid these addresses, so with them you are never asked: remove or narrow those rules first.
-- **Not every session asks.** One with an engagement scope, or in bounty mode, keeps to its rules.
+- **Not every session asks for an address.** One with an engagement scope, or in bounty mode, keeps to its rules.
 - **In an attached Chrome,** only what the agent opens is checked, before and after you allow an address.
 - **A web page cannot ask.** What a page requests by itself, redirects included, is refused as before.
 - **Only addresses that say where they lead** can be asked for: `localhost`, names under it, and IP addresses.
   A name such as `nas.home` could lead elsewhere later, so it needs its IP address or a policy rule.
 - **Taking it back** refuses every new request at once.
 - **WebSockets stay blocked,** so a development server's live reload does not work yet.
+
+#### What else the `local` profile asks about
+
+| The agent wants to | You are asked |
+| --- | --- |
+| Attach files to a page (`upload`) | Once per site and session. It covers every file that `AGENTBROWSER_UPLOAD_ROOTS` allows. |
+| Download files | Once per site and session, for the site that the file comes from. A redirect to another site asks again. |
+| Keep a downloaded program | For each one, by its content. The agent then downloads it again. A name that the agent chooses does not hide one. |
+| Read the session's cookies | Once per session |
+| Use service workers | For each new session |
+| Click, type or change things where the session may be signed in | Once per site and session |
+| Do something that is marked as high risk | For each action |
+
+- **"May be signed in"** is never read from the page. It means that the session was given cookies, uses an
+  attached Chrome, can be taken over by a person, or that the agent typed something that may be a password. From
+  then on it covers every site in the session, because one sign-in often opens others.
+- **Typing counts as a possible password** in password fields, with stored secrets, and wherever AgentBrowser
+  cannot tell which field gets the text: keys without a target, pasting, and fields found by nearby text. A code typed in
+  an ordinary field does not count.
+- **A site** is the address in the page's address bar. Frames from other sites inside that page are not named.
+- **Your policy file answers first.** Where it has a rule for `downloads`, `cookie.export` or `serviceWorkers`,
+  you are not asked. The default that `policy export` writes does not count as a rule. An approval rule that matches an action also replaces the question about changes.
+- **Sessions with an engagement scope or in bounty mode ask about these too.** Only local addresses are never asked
+  about there.
+- **One thing at a time:** while an action runs on a page, the next action or navigation there waits for it.
+  If the page itself goes to another site meanwhile, AgentBrowser stops typing. The page may already have got a
+  key that was on its way.
+- A direct download from `localhost` uses only the first address that the name has on this machine, often `::1`.
 
 #### Durable application writes (T5 C4b)
 

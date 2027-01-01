@@ -9244,7 +9244,7 @@
             "type": "string"
           },
           "action": {
-            "description": "What is asked for: 'act' is one page action.",
+            "description": "What is asked for: 'act' is one page action, 'connect' opens an address, and the others name one kind of use on a site.",
             "type": "string"
           },
           "resource": {
@@ -9269,6 +9269,25 @@
                   },
                   "port": {
                     "type": "integer"
+                  }
+                }
+              },
+              {
+                "additionalProperties": false,
+                "type": "object",
+                "required": [
+                  "kind",
+                  "site"
+                ],
+                "properties": {
+                  "kind": {
+                    "const": "site",
+                    "type": "string"
+                  },
+                  "site": {
+                    "minLength": 1,
+                    "maxLength": 1024,
+                    "type": "string"
                   }
                 }
               },
@@ -9375,7 +9394,7 @@
                   "type": "string"
                 },
                 "action": {
-                  "description": "What is asked for: 'act' is one page action.",
+                  "description": "What is asked for: 'act' is one page action, 'connect' opens an address, and the others name one kind of use on a site.",
                   "type": "string"
                 },
                 "resource": {
@@ -9400,6 +9419,25 @@
                         },
                         "port": {
                           "type": "integer"
+                        }
+                      }
+                    },
+                    {
+                      "additionalProperties": false,
+                      "type": "object",
+                      "required": [
+                        "kind",
+                        "site"
+                      ],
+                      "properties": {
+                        "kind": {
+                          "const": "site",
+                          "type": "string"
+                        },
+                        "site": {
+                          "minLength": 1,
+                          "maxLength": 1024,
+                          "type": "string"
                         }
                       }
                     },
@@ -9545,7 +9583,7 @@
             "type": "string"
           },
           "action": {
-            "description": "What is asked for: 'act' is one page action.",
+            "description": "What is asked for: 'act' is one page action, 'connect' opens an address, and the others name one kind of use on a site.",
             "type": "string"
           },
           "resource": {
@@ -9570,6 +9608,25 @@
                   },
                   "port": {
                     "type": "integer"
+                  }
+                }
+              },
+              {
+                "additionalProperties": false,
+                "type": "object",
+                "required": [
+                  "kind",
+                  "site"
+                ],
+                "properties": {
+                  "kind": {
+                    "const": "site",
+                    "type": "string"
+                  },
+                  "site": {
+                    "minLength": 1,
+                    "maxLength": 1024,
+                    "type": "string"
                   }
                 }
               },
@@ -9676,7 +9733,7 @@
                   "type": "string"
                 },
                 "action": {
-                  "description": "What is asked for: 'act' is one page action.",
+                  "description": "What is asked for: 'act' is one page action, 'connect' opens an address, and the others name one kind of use on a site.",
                   "type": "string"
                 },
                 "resource": {
@@ -9701,6 +9758,25 @@
                         },
                         "port": {
                           "type": "integer"
+                        }
+                      }
+                    },
+                    {
+                      "additionalProperties": false,
+                      "type": "object",
+                      "required": [
+                        "kind",
+                        "site"
+                      ],
+                      "properties": {
+                        "kind": {
+                          "const": "site",
+                          "type": "string"
+                        },
+                        "site": {
+                          "minLength": 1,
+                          "maxLength": 1024,
+                          "type": "string"
                         }
                       }
                     },
