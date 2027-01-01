@@ -15,6 +15,8 @@ const LOW_RISK_ACTIONS = new Set<string>(['observe', 'navigate', 'scroll', 'pres
 export interface ApprovalGateOptions {
   tokenTtlMs?: number;
   maxTokens?: number;
+  /** One session's share of `maxTokens`, so a looping agent only blocks itself. */
+  maxTokensPerSession?: number;
   cleanupIntervalMs?: number;
   /**
    * Structured log for the background cleanup path (hygiene G2): absent
@@ -157,6 +159,7 @@ export class ApprovalGate {
     this.options = {
       tokenTtlMs: options.tokenTtlMs ?? 300000, // 5 minutes default
       maxTokens: options.maxTokens ?? 1000,
+      maxTokensPerSession: options.maxTokensPerSession ?? 100,
       cleanupIntervalMs: options.cleanupIntervalMs ?? 60000, // 1 minute default
     };
     this.logger = options.logger;
@@ -168,6 +171,13 @@ export class ApprovalGate {
 
     if (!Number.isSafeInteger(this.options.maxTokens) || this.options.maxTokens <= 0) {
       throw new Error('maxTokens must be positive');
+    }
+
+    if (
+      !Number.isSafeInteger(this.options.maxTokensPerSession) ||
+      this.options.maxTokensPerSession <= 0
+    ) {
+      throw new Error('maxTokensPerSession must be positive');
     }
 
     // Start cleanup timer
@@ -229,6 +239,8 @@ export class ApprovalGate {
       });
     }
 
+    this.assertSessionShare(binding.sessionId);
+
     const tokenId = this.generateTokenId();
     const now = Date.now();
     const lifecycle = {
@@ -260,6 +272,21 @@ export class ApprovalGate {
     this.sessionIndex.set(binding.sessionId, sessionTokenIds);
 
     return record;
+  }
+
+  private assertSessionShare(sessionId: string): void {
+    const tokenIds = this.sessionIndex.get(sessionId);
+    const { maxTokensPerSession } = this.options;
+    if (tokenIds === undefined || tokenIds.size < maxTokensPerSession) return;
+    const now = Date.now();
+    for (const tokenId of [...tokenIds]) this.removeIfFinished(tokenId, now);
+    if (tokenIds.size >= maxTokensPerSession)
+      throw new ApprovalError(
+        'QUOTA_EXCEEDED',
+        'This session has too many undecided approvals. Use or decide one, or wait for one to expire.',
+        true,
+        { maxTokensPerSession }
+      );
   }
 
   async generateReviewedApproval(
@@ -501,6 +528,12 @@ export class ApprovalGate {
     return invalidated;
   }
 
+  /** Forget a closed session's approvals, so they stop counting against the others. */
+  releaseSession(sessionId: string): void {
+    for (const tokenId of this.sessionIndex.get(sessionId) ?? []) this.tokens.delete(tokenId);
+    this.sessionIndex.delete(sessionId);
+  }
+
   /**
    * Get current token count
    */
@@ -542,28 +575,27 @@ export class ApprovalGate {
   private async runCleanup(): Promise<void> {
     const now = Date.now();
 
-    // Remove expired tokens in a single pass, keeping the session index
-    // consistent with the primary map.
-    for (const [tokenId, record] of this.tokens.entries()) {
-      const token = record.token;
-      if (
-        now >= token.expiresAt ||
-        token.status === 'used' ||
-        token.status === 'expired' ||
-        token.status === 'denied'
-      ) {
-        this.tokens.delete(tokenId);
-        const sessionId =
-          record.kind === 'confirmation' ? record.token.sessionId : record.sessionId;
-        const sessionTokenIds = this.sessionIndex.get(sessionId);
-        if (sessionTokenIds) {
-          sessionTokenIds.delete(tokenId);
-          if (sessionTokenIds.size === 0) {
-            this.sessionIndex.delete(sessionId);
-          }
-        }
-      }
-    }
+    for (const tokenId of [...this.tokens.keys()]) this.removeIfFinished(tokenId, now);
+  }
+
+  /** The one place a single token is dropped, so the session index cannot drift. */
+  private removeIfFinished(tokenId: string, now: number): void {
+    const record = this.tokens.get(tokenId);
+    if (record === undefined) return;
+    const { token } = record;
+    // An approved handoff is stored as 'used' but still waits for the agent to collect it.
+    const awaitsCollection =
+      record.kind === 'confirmation' && record.token.decidedOutcome === 'approve';
+    const finished =
+      token.status === 'expired' ||
+      token.status === 'denied' ||
+      (token.status === 'used' && !awaitsCollection);
+    if (now < token.expiresAt && !finished) return;
+    this.tokens.delete(tokenId);
+    const sessionId = record.kind === 'confirmation' ? record.token.sessionId : record.sessionId;
+    const sessionTokenIds = this.sessionIndex.get(sessionId);
+    sessionTokenIds?.delete(tokenId);
+    if (sessionTokenIds?.size === 0) this.sessionIndex.delete(sessionId);
   }
 
   /**
@@ -676,6 +708,13 @@ export class ApprovalGate {
       (!Number.isSafeInteger(options.maxTokens) || options.maxTokens <= 0)
     ) {
       throw new Error('maxTokens must be positive');
+    }
+
+    if (
+      options.maxTokensPerSession !== undefined &&
+      (!Number.isSafeInteger(options.maxTokensPerSession) || options.maxTokensPerSession <= 0)
+    ) {
+      throw new Error('maxTokensPerSession must be positive');
     }
 
     Object.assign(this.options, options);

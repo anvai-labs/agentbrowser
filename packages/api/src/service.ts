@@ -112,6 +112,7 @@ import {
   ActionExecutor,
   ActionRiskPolicy,
   type ActionRiskPolicyOptions,
+  ApprovalError,
   ApprovalGate,
   type ApprovalToken,
   ArtifactStore,
@@ -242,6 +243,13 @@ export class ServiceError extends Error {
     super(message);
     this.name = 'ServiceError';
   }
+}
+
+/** A full approval gate is a limit the caller can act on, not an internal fault. */
+export function approvalQuotaError(error: unknown): ServiceError | undefined {
+  return error instanceof ApprovalError && error.code === 'QUOTA_EXCEEDED'
+    ? new ServiceError('QUOTA_EXCEEDED', error.message, error.retryable, error.details)
+    : undefined;
 }
 
 export interface ServiceSessionRequest {
@@ -1267,6 +1275,7 @@ export class AgentBrowserService {
     this.sessionCredentialSources.delete(sessionId);
     this.sessionHostAllowlists.delete(sessionId);
     this.actionLeases.delete(sessionId);
+    this.approvalGate.releaseSession(sessionId);
     this.sessionHandoffFacts.delete(sessionId);
     this.handoffLocks.delete(sessionId);
     // TD-BROWSER-16 phase 2's release valve: handoff-registered values stop
@@ -8551,6 +8560,8 @@ export class AgentBrowserService {
     if (error instanceof ServiceError) {
       return this.redactedError(error, sessionId, captured);
     }
+    const quota = approvalQuotaError(error);
+    if (quota !== undefined) return this.redactedError(quota, sessionId, captured);
     const failure = normalizeEngineError(error, operation);
     return this.redactedError(
       new ServiceError(failure.code, failure.message, failure.retryable, failure.details),

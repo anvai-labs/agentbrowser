@@ -24,6 +24,10 @@ built by `.github/workflows/release.yml` (binaries + server tarballs on GitHub R
   sites it could open.
 - **A policy refusal raised during navigation answers 403 with its rule** instead of a 500 engine
   error.
+- **One looping agent can no longer block everyone else's approvals.** A session can hold 100
+  undecided approvals (of 1,000 shared by all), and they are dropped when it closes. Over the limit
+  it gets a 429 `QUOTA_EXCEEDED` that says so, instead of a 500.
+- **An approved cookie handoff is no longer lost to routine cleanup** before the agent collects it.
 - **Malformed Unicode can no longer disable the policy engine.** An unpaired surrogate in a policy
   question made every later decision deny until restart.
 
