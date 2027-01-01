@@ -106,8 +106,18 @@ Unlike the review, it can approve text from a stored secret, and it hides regist
 A grant for an action or a site ends when the session's sign-in is replaced (ADR-033).
 
 Second adapter: the cookie handoff. Its grant is for one use and names the domains, and which of them had
-cookies. It cannot carry a lease; the operator gives that separately.
+cookies. It carries no lease.
 One copy does not end the answers about other domains.
+
+Third adapter: action leases. In a session with the operator's sign-in, an action with an unknown effect asks for
+its site. The answer covers 100 actions in 30 minutes, within the bounds of ADR-025 section 5. The service sets
+these limits and the question states them, so neither the agent nor a hurried click can widen them. It covers only
+clicks, text entry, ticks and choices in the very control that the policy rules were applied to. The engine checks
+that at each click and key (`exactTarget`): browsers click a point and type into whatever has the focus, so a rule
+for one button could otherwise be passed through the form around it or the picture in it. Only plain controls
+qualify, with no other control, frame or closed part in or around them, and an option must be chosen by its text.
+Where the engine refuses before the page got anything, the action is asked for alone. A page can still hide a
+handler on plain text, which rules cannot name either. `POST /v1/sessions/:id/lease` stays in 1.x.
 
 ## Consequences
 
