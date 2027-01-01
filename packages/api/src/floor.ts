@@ -145,7 +145,7 @@ export const SCOPE_SERVICE_WORKERS = [
 
 /** An attached session's host lists check what the agent asks to open, and nothing else. */
 export const ATTACHED_HOST_LISTS_WARNING =
-  'The host lists of this attached session apply only to addresses it is asked to open. Redirects, clicks, forms and page scripts can still reach other hosts.';
+  'The host lists of this attached session apply only to addresses it is asked to open or reload. Redirects, clicks, forms, page scripts and going back or forward can still reach other hosts.';
 
 /** True when an attach request asks for any option the floor refuses. */
 export function attachRequestHasOptions(

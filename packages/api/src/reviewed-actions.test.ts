@@ -276,6 +276,27 @@ describe('marked sessions: the lease (ADR-025 s5)', () => {
     expect(refusal.details).toMatchObject({ effect: 'unknown' });
   });
 
+  it('grants no lease on an attached session, whose host list cannot hold the page', async () => {
+    const engine = new FakeEngine();
+    const capabilities = await engine.capabilities();
+    engine.capabilities = async () => ({ ...capabilities, supportsCdpAttach: true });
+    const service = new AgentBrowserService({ engine, cdpAttachAdmission: 'allowed' });
+    services.push(service);
+    const { sessionId } = await service.createSession({
+      tenantId: 'owner',
+      cdpAttach: true,
+      credentialSource: 'operator',
+      allowedHosts: ['example.com'],
+    });
+    await expect(
+      service.grantActionLease(sessionId, {
+        hosts: ['example.com'],
+        expiresInMs: 60_000,
+        maxActions: 1,
+      })
+    ).rejects.toMatchObject({ code: 'INVALID_REQUEST' });
+  });
+
   it('grant validation: usable hosts within the session allowlist, and the bounds', async () => {
     const f = await markedFixture({ allowedHosts: ['example.com'] });
     await expect(

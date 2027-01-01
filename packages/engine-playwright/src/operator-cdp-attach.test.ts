@@ -253,6 +253,31 @@ describe('operator CDP ownership', () => {
     expect(checkRequest).toHaveBeenCalledTimes(1);
   });
 
+  it('checks the current address before an explicit reload', async () => {
+    const ctx = context();
+    const reload = vi.fn().mockResolvedValue(null);
+    const owned = { ...page(), reload };
+    ctx.newPage.mockResolvedValue(owned);
+    driver.connectOverCDP.mockResolvedValue(browser(ctx));
+    const checkRequest = vi.fn(async ({ hostname }: { hostname: string }) => {
+      if (hostname === '192.0.2.2') throw new Error('blocked');
+    });
+    const session = await configured().createSession({
+      cdpAttach: true,
+      requestPolicy: { checkRequest },
+    });
+    const created = await session.newPage();
+    // Where a redirect left the page, not where the agent asked to go.
+    owned.url.mockReturnValue('http://192.0.2.2/landed');
+    await expect(created.act({ type: 'reload' })).rejects.toThrow();
+    expect(reload).not.toHaveBeenCalled();
+    for (const url of ['http://192.0.2.1/', 'about:blank']) {
+      owned.url.mockReturnValue(url);
+      await created.act({ type: 'reload' });
+    }
+    expect(reload).toHaveBeenCalledTimes(2);
+  });
+
   describe('resolved addresses of an explicit navigation', () => {
     async function attached(requestPolicy: RequestPolicy) {
       const ctx = context();

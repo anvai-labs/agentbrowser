@@ -152,7 +152,11 @@ it('applies approval rules and host lists to an attached session, and says where
   const post = (url: string, payload: object) =>
     app.inject({ method: 'POST', url: `/v1/sessions${url}`, headers, payload });
   try {
-    const plain = await post('', { tenantId: 'one', cdpAttach: true });
+    const plain = await post('', {
+      tenantId: 'one',
+      cdpAttach: true,
+      policy: { allowedHosts: [] },
+    });
     expect(JSON.stringify(plain.json().warnings ?? [])).not.toContain('host lists');
     await app.inject({ method: 'DELETE', url: `/v1/sessions/${plain.json().sessionId}`, headers });
 
@@ -168,6 +172,7 @@ it('applies approval rules and host lists to an attached session, and says where
     const { sessionId, warnings } = created.json();
     expect(warnings).toContainEqual(expect.stringContaining('externalMessages does nothing'));
     expect(warnings.join()).not.toContain('approval.transactions');
+    expect(warnings.join()).not.toContain('fetches');
     expect(warnings).toContainEqual(expect.stringContaining('host lists of this attached session'));
     const { requestPolicy } = create.mock.calls.at(-1)?.[0] ?? {};
     const check = async (hostname: string) =>

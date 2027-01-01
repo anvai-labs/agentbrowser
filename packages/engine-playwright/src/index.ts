@@ -4437,6 +4437,15 @@ class PlaywrightPage implements EnginePage {
     }
   }
 
+  /** An attached session has no routed requests: only what the agent asks to load is checked. */
+  private async checkAttachedDestination(url: URL): Promise<void> {
+    if (this.navigationPreflight === undefined) return;
+    await checkDestination(this.navigationPreflight, {
+      hostname: url.hostname,
+      url: url.toString(),
+    });
+  }
+
   private async performNavigation(request: NavigationRequest): Promise<NavigationResult> {
     // Every dispatched navigation invalidates refs, including a rejected goto.
     this.bumpRevision();
@@ -4454,10 +4463,7 @@ class PlaywrightPage implements EnginePage {
           reason: 'egress_policy',
         });
       }
-      await checkDestination(this.navigationPreflight, {
-        hostname: parsed.hostname,
-        url: parsed.toString(),
-      });
+      await this.checkAttachedDestination(parsed);
     }
     const waitUntil = request.waitUntil || 'load';
     const response = await this.page.goto(request.url, {
@@ -7374,6 +7380,10 @@ class PlaywrightPage implements EnginePage {
         break;
       }
       case 'reload': {
+        // A redirect or click may have brought an attached page to a refused host.
+        const current = new URL(this.page.url());
+        if (current.protocol === 'http:' || current.protocol === 'https:')
+          await this.checkAttachedDestination(current);
         await this.page.reload();
         this.bumpRevision();
         break;

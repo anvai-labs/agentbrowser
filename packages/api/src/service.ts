@@ -3127,7 +3127,9 @@ export class AgentBrowserService {
         if (request.credentialSource === 'operator')
           this.sessionCredentialSources.set(session.sessionId, 'operator');
         const allowlist = [...(request.allowedHosts ?? []), ...(request.scope?.allowedHosts ?? [])];
-        if (allowlist.length > 0) this.sessionHostAllowlists.set(session.sessionId, allowlist);
+        // An attached session cannot enforce its list, so the list cannot bound a lease either.
+        if (allowlist.length > 0 && request.cdpAttach !== true)
+          this.sessionHostAllowlists.set(session.sessionId, allowlist);
         // TD-BROWSER-16 phase 6: the handoff's floor inputs, recorded at
         // create — the exact allowlist entries, the scope's path-rule
         // suffixes, and the service-worker/attachment/control facts.
@@ -3139,7 +3141,7 @@ export class AgentBrowserService {
             .filter((suffix) => suffix !== undefined),
           allowServiceWorkers: request.allowServiceWorkers === true,
           cdpAttach: request.cdpAttach === true,
-          hostLists: request.allowedHosts !== undefined || request.blockedHosts !== undefined,
+          hostLists: Boolean(request.allowedHosts?.length || request.blockedHosts?.length),
           ...(request.controlMode !== undefined ? { controlMode: request.controlMode } : {}),
         });
 
@@ -3396,7 +3398,7 @@ export class AgentBrowserService {
     return [
       ...(tightens(transactions) && !this.actionRiskPolicy.marks('transaction')
         ? [
-            'approval.transactions covers only coordinate actions and fetches that change data here: the operator has no approval rule that marks other actions as transactions.',
+            `approval.transactions covers only coordinate actions${this.sessionHandoffFacts.get(sessionId)?.cdpAttach ? '' : ' and fetches that change data'} here: the operator has no approval rule that marks other actions as transactions.`,
           ]
         : []),
       ...(tightens(externalMessages) && !this.actionRiskPolicy.marks('external-message')
