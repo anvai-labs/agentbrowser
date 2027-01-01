@@ -59,6 +59,7 @@ import {
   SCOPE_SERVICE_WORKERS,
   withFloor,
 } from './floor.js';
+import { handoffGrant } from './handoff-grant.js';
 import { type OwnerPublication, ownerPublication } from './owner-publication.js';
 import { PRODUCT_VERSION } from './product-version.js';
 import { SessionAuthority } from './session-authority.js';
@@ -7980,11 +7981,15 @@ export class AgentBrowserService {
    * Called by the handoff operation (phase 6); server-internal only — no
    * route exposes it, and an agent cannot mark a session.
    */
-  markOperatorCredentialSource(sessionId: string): void {
+  markOperatorCredentialSource(sessionId: string, keep?: string): void {
+    this.assertSessionOpen(sessionId);
+    this.grants?.signInChanged(sessionId, keep);
+    this.sessionCredentialSources.set(sessionId, 'operator');
+  }
+
+  private assertSessionOpen(sessionId: string): void {
     if (this.coordinator.inspect(sessionId) === undefined)
       throw new ServiceError('SESSION_NOT_FOUND', 'Session not found');
-    this.grants?.signInChanged(sessionId);
-    this.sessionCredentialSources.set(sessionId, 'operator');
   }
 
   /**
@@ -8245,17 +8250,20 @@ export class AgentBrowserService {
       // and the floor refuses the handoff the day it turns false.
       if (!this.webSocketPolicyDefaultDeny)
         throw floor('websocket', 'the deployment must deny WebSocket upgrades for a handoff');
-      for (const page of this.pages.values()) {
-        if (page.sessionId !== sessionId) continue;
-        const url = page.enginePage.getUrl
-          ? await page.enginePage.getUrl()
-          : (await page.enginePage.observe({})).url;
-        if (url !== '' && url !== 'about:blank')
-          throw floor(
-            'navigation',
-            'the session must hold no committed navigation other than about:blank'
-          );
-      }
+      const assertNothingOpened = async () => {
+        for (const page of this.pages.values()) {
+          if (page.sessionId !== sessionId) continue;
+          const url = page.enginePage.getUrl
+            ? await page.enginePage.getUrl()
+            : (await page.enginePage.observe({})).url;
+          if (url !== '' && url !== 'about:blank')
+            throw floor(
+              'navigation',
+              'the session must hold no committed navigation other than about:blank'
+            );
+        }
+      };
+      await assertNothingOpened();
       // TD phase 3: canonicalize operator input first — case and a trailing
       // dot must not fork identities or defeat the per-domain evidence.
       const domains = [
@@ -8263,7 +8271,12 @@ export class AgentBrowserService {
       ].sort();
       for (const domain of domains) {
         const usable = usableHost(domain);
-        if (!usable.ok) throw floor('domains', `domain '${domain}' is not a usable host`);
+        // ASCII only: other characters can change how the operator's question reads.
+        if (!usable.ok || !/^[!-~]+$/.test(domain))
+          throw floor(
+            'domains',
+            `domain '${domain}' is not a usable host; write an international name in its xn-- form`
+          );
       }
       const existing = await this.coordinator.cookies(sessionId);
       for (const cookie of existing) {
@@ -8315,7 +8328,7 @@ export class AgentBrowserService {
           ReturnType<NonNullable<ServiceDependencies['loginBrowser']>['read']>
         >['cookies']
       ) => cookies.filter((cookie) => AgentBrowserService.cookieAppliesTo(cookie.domain, domains));
-      const mint = async (
+      const countsOf = (
         read: Awaited<ReturnType<NonNullable<ServiceDependencies['loginBrowser']>['read']>>
       ) => {
         // Per-domain counts are the operator's evidence AND the freshness
@@ -8332,6 +8345,9 @@ export class AgentBrowserService {
           ).length;
           if (perDomain > 0) counts[domain] = perDomain;
         }
+        return counts;
+      };
+      const mint = async (counts: Record<string, number>) => {
         const token = await this.approvalGate.generateApprovalToken({
           sessionId,
           kind: 'cookie.handoff',
@@ -8340,11 +8356,11 @@ export class AgentBrowserService {
           counts,
           policyVersion: this.policyVersion ?? 'legacy',
         });
-        return { tokenId: token.tokenId, counts };
+        return token.tokenId;
       };
 
       let decided: ApprovalToken | undefined;
-      if (request.approvalToken !== undefined) {
+      if (!this.grants && request.approvalToken !== undefined) {
         const token = await this.approvalGate.getToken(request.approvalToken);
         if (
           token !== undefined &&
@@ -8364,10 +8380,32 @@ export class AgentBrowserService {
 
       const loginRead = await login.read();
       const loginCookies = filterToDomains(loginRead.cookies);
-      if (decided === undefined) {
-        if (loginCookies.length === 0)
-          throw floor('empty', 'the login browser holds no cookies for the requested domains');
-        const { tokenId, counts } = await mint(loginRead);
+      if (decided === undefined && loginCookies.length === 0)
+        throw floor('empty', 'the login browser holds no cookies for the requested domains');
+      const grant =
+        this.grants &&
+        handoffGrant(this.grants, {
+          tenant: tenantId ?? '',
+          sessionId,
+          chain: this.policyVersion ?? 'legacy',
+          domains,
+          counts: countsOf(loginRead),
+          refuse: (code, message, details) =>
+            new ServiceError(code, message, false, {
+              ...details,
+              kind: 'cookie.handoff',
+              domains: [...domains],
+              counts: countsOf(loginRead),
+              review: 'operator',
+            }),
+          tooMany: () =>
+            new ServiceError('INVALID_REQUEST', 'Ask for fewer domains in one cookie handoff'),
+        });
+      this.assertSessionOpen(sessionId);
+      grant?.check();
+      if (decided === undefined && !grant) {
+        const counts = countsOf(loginRead);
+        const tokenId = await mint(counts);
         throw new ServiceError(
           'APPROVAL_REQUIRED',
           'The cookie handoff needs an explicit operator decision.',
@@ -8379,9 +8417,10 @@ export class AgentBrowserService {
       // Freshness (ADR-025 s3 step 4): the baseline is the MINT-TIME
       // per-domain count on the operator's token — fail only when a domain
       // that had cookies then has none now; count changes are fine.
-      const reRead = await login.read();
+      // A grant names the domains that had cookies, so it needs no second look.
+      const reRead = grant ? loginRead : await login.read();
       const reCookies = filterToDomains(reRead.cookies);
-      for (const [key, hadCount] of Object.entries(decided.counts ?? {})) {
+      for (const [key, hadCount] of Object.entries(decided?.counts ?? {})) {
         if (!domains.includes(key) || typeof hadCount !== 'number' || hadCount <= 0) continue;
         const still = reCookies.some((cookie) =>
           AgentBrowserService.cookieAppliesTo(cookie.domain, [key])
@@ -8407,7 +8446,7 @@ export class AgentBrowserService {
           'ENGINE_UNSUPPORTED',
           'this engine cannot accept a live cookie handoff (no live-context cookie API)'
         );
-      if (decided.lease !== undefined) this.validateActionLeaseInput(sessionId, decided.lease);
+      if (decided?.lease !== undefined) this.validateActionLeaseInput(sessionId, decided.lease);
       if (reCookies.length > MAX_COOKIE_COUNT)
         throw new ServiceError(
           'INVALID_REQUEST',
@@ -8427,9 +8466,14 @@ export class AgentBrowserService {
         reCookies.map((cookie) => cookie.value)
       );
 
+      await assertNothingOpened();
+      this.assertSessionOpen(sessionId);
+      // Nothing below waits before the mark, so a used approval is never left without one.
+      const allowedBy = grant?.use() ?? decided?.tokenId;
       // --- the mark; then apply-and-write ------------------------------------
-      this.markOperatorCredentialSource(sessionId);
-      if (decided.lease !== undefined) await this.grantActionLease(sessionId, decided.lease);
+      // Each answer about a copy names its own domains, so the others still hold.
+      this.markOperatorCredentialSource(sessionId, 'cookie.handoff');
+      if (decided?.lease !== undefined) await this.grantActionLease(sessionId, decided.lease);
       await engineSession.addCookies(
         reCookies.map((cookie) => ({
           name: cookie.name,
@@ -8454,8 +8498,8 @@ export class AgentBrowserService {
         sessionId,
         domains: [...domains],
         counts,
-        tokenId: decided.tokenId,
-        ...(decided.lease !== undefined
+        tokenId: allowedBy,
+        ...(decided?.lease !== undefined
           ? { lease: { hosts: [...decided.lease.hosts], maxActions: decided.lease.maxActions } }
           : {}),
         rulesMatched: [...new Set(rulesMatched)],

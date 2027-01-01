@@ -1393,7 +1393,7 @@ export function buildOpenApiDocument(options: { serverUrl?: string } = {}): obje
             'cookie.handoff policy decision per domain, then a human-operator approval ' +
             'bound to (kind, session, sorted domains, policy version). The approved retry ' +
             're-reads for freshness, MARKS the session credentialSource:operator, applies ' +
-            'any lease the decision carried, registers the values as session secrets, ' +
+            'any lease the decision carried (a grant carries none), registers the values as session secrets, ' +
             'removes WebRTC peer connections on every frame, and writes the cookies. ' +
             'Cookie/HTML/download export are refused in the marked session afterwards.',
           tags: ['sessions'],
@@ -1440,7 +1440,7 @@ export function buildOpenApiDocument(options: { serverUrl?: string } = {}): obje
               }),
             },
             '403': errorResponse(
-              'A floor refusal (floor.handoff.*), a policy denial, or APPROVAL_REQUIRED with the token to relay to the operator.'
+              'A floor refusal (floor.handoff.*), a policy denial, or APPROVAL_REQUIRED with the token to relay to the operator, or with a requestId when grants are on: then send the same request again after the approval.'
             ),
             '404': NOT_FOUND,
           },

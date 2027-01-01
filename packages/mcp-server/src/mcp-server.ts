@@ -693,7 +693,7 @@ export function buildTools(
     {
       name: 'cookie_handoff',
       requiredCapabilities: ['session.credential'],
-      description: `Hand the operator's login cookies for exact domains into this session (TD-BROWSER-16, ADR-025 s3). The first call returns an approval request: relay its token id and cookie counts to the human operator, who decides with their operator key (the decision may carry a lease), then retry with approvalToken. Domains are exact hosts; the session must be isolated with its whole host allowlist inside them. Never logs or returns cookie values or names.`,
+      description: `Hand the operator's login cookies for exact domains into this session (TD-BROWSER-16, ADR-025 s3). The first call returns an approval request: relay its token id and cookie counts to the human operator, who decides with their operator key (the decision may carry a lease), then retry with approvalToken. If the refusal has a requestId instead of a token, send the same call again once they approve. Domains are exact hosts; the session must be isolated with its whole host allowlist inside them. Never logs or returns cookie values or names.`,
       inputSchema: {
         type: 'object',
         properties: {

@@ -2,6 +2,7 @@ import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { ApprovalGate, SecretManager } from '@agentbrowser/core';
+import { GrantService } from '@agentbrowser/grants';
 import { FakeEngine } from '@agentbrowser/testkit';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { buildServer } from './server.js';
@@ -75,6 +76,7 @@ async function handoffFixture(
     create?: Parameters<AgentBrowserService['createSession']>[0];
     authorizer?: ServiceDependencies['authorizer'];
     login?: ReturnType<typeof fakeLoginBrowser>;
+    grants?: GrantService;
   } = {}
 ): Promise<Fixture> {
   const engine = new FakeEngine();
@@ -87,6 +89,7 @@ async function handoffFixture(
     secretManager: secrets,
     loginBrowser: login.browser,
     ...(options.authorizer ? { authorizer: options.authorizer } : {}),
+    ...(options.grants ? { grants: options.grants } : {}),
   });
   services.push(service);
   const { sessionId } = await service.createSession({
@@ -730,4 +733,150 @@ it('does not honour an operator decision after it expired', async () => {
   } finally {
     clock.mockRestore();
   }
+});
+
+describe('a handoff that the operator decides through a grant (ADR-036)', () => {
+  async function asking(domains = ['example.com']) {
+    let ids = 0;
+    const grants = new GrantService({ now: Date.now, newId: () => `id-${++ids}` });
+    const f = await handoffFixture({ grants });
+    f.login.state.cookies = [cookie(), cookie({ domain: 'example.org' })];
+    const ask = (more: object = {}) => f.service.handoffCookies(f.sessionId, { domains, ...more });
+    const question = async () =>
+      (await refused(ask())).details as { requestId: string; tokenId?: string };
+    const approve = (id: string) =>
+      grants.decide('owner', id, { outcome: 'approve', reach: 'once' }, 'op');
+    const credentialSource = () => f.service.getSession(f.sessionId)?.credentialSource;
+    return { ...f, grants, ask, question, approve, credentialSource };
+  }
+
+  it('copies the sign-in once, after the operator said yes', async () => {
+    const f = await asking(['Example.com.', 'example.org']);
+    const mint = vi.spyOn(f.gate, 'generateApprovalToken');
+    const { requestId, tokenId } = await f.question();
+    expect(tokenId).toBeUndefined();
+    expect((await f.question()).requestId).toBe(requestId);
+    expect(f.grants.getRequest('owner', requestId).summary).toEqual({
+      facts:
+        'copy your own sign-in into this session, for example.com (1 cookies), example.org (1 cookies)',
+    });
+    expect(f.credentialSource()).toBeUndefined();
+    f.approve(requestId);
+    expect(await f.ask()).toMatchObject({ credentialSource: 'operator', counts: { cookies: 2 } });
+    expect(f.grants.listGrants('owner')).toEqual([]);
+    expect(mint).not.toHaveBeenCalled();
+  });
+
+  it('asks again when a sign-in is gone, but not when only the number of cookies changed', async () => {
+    const f = await asking(['example.com', 'example.org']);
+    f.approve((await f.question()).requestId);
+    const both = f.login.state.cookies;
+    f.login.state.cookies = [cookie()];
+    expect((await refused(f.ask())).code).toBe('APPROVAL_REQUIRED');
+    expect(f.credentialSource()).toBeUndefined();
+    f.login.state.cookies = [...both, cookie({ name: 'more' })];
+    expect(await f.ask()).toMatchObject({ counts: { cookies: 3 } });
+  });
+
+  it('takes no approval token, and no answer meant for other domains or after a denial', async () => {
+    const f = await asking();
+    const { requestId } = await f.question();
+    expect((await refused(f.ask({ approvalToken: requestId }))).code).toBe('APPROVAL_REQUIRED');
+    f.approve(requestId);
+    const other = await refused(f.ask({ domains: ['example.org'] }));
+    expect(other.code).toBe('APPROVAL_REQUIRED');
+    const { requestId: second } = other.details as { requestId: string };
+    f.grants.decide('owner', second, { outcome: 'deny' }, 'op');
+    expect((await refused(f.ask({ domains: ['example.org'] }))).code).toBe('POLICY_DENIED');
+    expect(f.credentialSource()).toBeUndefined();
+  });
+
+  it('leaves the session alone until the answer, and stops when it is withdrawn meanwhile', async () => {
+    const f = await asking();
+    const session = f.engine.getFakeSession(f.engine.getSessionIds()[0] ?? '');
+    if (!session) throw new Error('Expected an engine session');
+    const prepare = vi.spyOn(session, 'addInitScript');
+    const write = vi.spyOn(session, 'addCookies');
+    const { requestId } = await f.question();
+    expect(prepare).not.toHaveBeenCalled();
+    const grant = f.approve(requestId);
+    prepare.mockImplementationOnce(async () => {
+      f.grants.revoke('owner', grant?.id ?? '', 'op');
+    });
+    expect((await refused(f.ask())).code).toBe('APPROVAL_REQUIRED');
+    expect(f.credentialSource()).toBeUndefined();
+    expect(write).not.toHaveBeenCalled();
+  });
+
+  it('refuses a domain whose characters could change how the question reads', async () => {
+    for (const domain of ['a\u00a0（0\u00a0cookies）.\u202emoc.example.net', 'ex\u0430mple.com']) {
+      const f = await asking(['example.com', domain]);
+      expect(ruleOf(await refused(f.ask()))).toBe('floor.handoff.domains');
+      expect(f.grants.listRequests('owner')).toEqual([]);
+    }
+  });
+
+  it('keeps the answer for another domain when one copy is made', async () => {
+    const f = await asking();
+    const other = { domains: ['example.org'] };
+    const { requestId } = (await refused(f.ask(other))).details as { requestId: string };
+    f.approve((await f.question()).requestId);
+    f.approve(requestId);
+    await f.ask();
+    expect(await f.ask(other)).toMatchObject({ domains: ['example.org'] });
+  });
+
+  it('asks nothing for a session that closes, and copies nothing once a page has opened', async () => {
+    const f = await asking();
+    const session = f.engine.getFakeSession(f.engine.getSessionIds()[0] ?? '');
+    if (!session) throw new Error('Expected an engine session');
+    const prepare = vi.spyOn(session, 'addInitScript');
+    const write = vi.spyOn(session, 'addCookies');
+    const { pageId } = await f.service.createPage(f.sessionId);
+    const page = f.engine.getFakePage(f.engine.getSessionIds()[0] ?? '', pageId);
+    if (!page) throw new Error('Expected an engine page');
+    f.approve((await f.question()).requestId);
+    prepare.mockImplementationOnce(async () => {
+      await page.navigate({ url: 'https://example.com/' });
+    });
+    expect(ruleOf(await refused(f.ask()))).toBe('floor.handoff.navigation');
+    await page.navigate({ url: 'about:blank' });
+    prepare.mockImplementationOnce(async () => {
+      await f.service.closeSession(f.sessionId);
+    });
+    expect((await refused(f.ask())).code).toBe('SESSION_NOT_FOUND');
+    expect(f.grants.listRequests('owner')).toEqual([]);
+    expect(write).not.toHaveBeenCalled();
+  });
+
+  it('does not accept an approved token of the older kind', async () => {
+    const f = await asking();
+    const { tokenId } = await f.gate.generateApprovalToken({
+      sessionId: f.sessionId,
+      kind: 'cookie.handoff',
+      action: { type: 'cookie.handoff' },
+      domains: ['example.com'],
+      counts: { 'example.com': 1 },
+      policyVersion: 'legacy',
+    });
+    await f.gate.useApprovalTokenWithOutcome(tokenId, 'approve');
+    expect((await refused(f.ask({ approvalToken: tokenId }))).code).toBe('APPROVAL_REQUIRED');
+    expect(f.credentialSource()).toBeUndefined();
+  });
+
+  it('keeps the approval when the copy could not start, and never shows only some domains', async () => {
+    const f = await asking();
+    f.approve((await f.question()).requestId);
+    const session = f.engine.getFakeSession(f.engine.getSessionIds()[0] ?? '');
+    if (!session) throw new Error('Expected an engine session');
+    vi.spyOn(session, 'addInitScript').mockRejectedValueOnce(new Error('not now'));
+    await expect(f.ask()).rejects.toThrow('not now');
+    expect(f.grants.listGrants('owner')).toHaveLength(1);
+    const long = Array.from({ length: 16 }, (_, i) => `${`${i}`.padEnd(60, 'a')}.example.org`);
+    f.login.state.cookies = [
+      cookie({ domain: 'example.org' }),
+      ...long.map((domain) => cookie({ domain })),
+    ];
+    expect((await refused(f.ask({ domains: long }))).code).toBe('INVALID_REQUEST');
+  });
 });

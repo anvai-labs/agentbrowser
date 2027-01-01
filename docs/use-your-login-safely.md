@@ -44,6 +44,11 @@ protection.
 3. **You decide.** The first call returns an approval request (token id, domains, cookie counts —
    never values or names). Decide with `agentbrowser operator approve <session> <token>`, adding a
    lease if you choose: `--lease hosts=example.com minutes=30 actions=100`.
+   With `AGENTBROWSER_GRANTS_FILE` set, you decide it [like any other approval](operations.md#approving-actions-yourself)
+   instead: the request has a request id and no token, and the agent sends the same call again after your answer.
+   This answer cannot carry a lease. To give one, send `POST /v1/sessions/<session>/lease` with your operator key
+   after the transfer. If one domain's login is gone before the transfer, you are asked again; if all are gone,
+   the transfer is refused.
 4. **The transfer.** On your approval the server re-reads the login browser, **marks** the
    session, registers every cookie value as a session secret, removes WebRTC peer connections
    from every frame, and writes the cookies in. The mark precedes the write, so a racing export

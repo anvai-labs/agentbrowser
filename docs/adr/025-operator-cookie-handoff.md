@@ -143,6 +143,8 @@ encrypted with a fixed, publicly known key, which is equivalent to plaintext. So
 
 ### 3. The transfer
 
+With human approvals switched on, a one-time grant replaces the approval token ([ADR-036](036-grants-and-roles.md) section 7).
+
 ```
 POST /v1/sessions/{sessionId}/cookies/handoff
 { "domains": ["github.com"], "approvalToken": "..." }
