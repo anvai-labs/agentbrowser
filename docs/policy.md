@@ -356,6 +356,9 @@ The safety floor is not policy and cannot be granted away by any document:
   `request` yourself. A session **attached** to your own Chrome is checked
   only on the navigations an agent asks for, so a redirect, a click or a page script can still get
   there;
+- uploads never include AgentBrowser's own key, policy, journal, engagement or login-profile files,
+  or `/proc`, `/sys` and `/dev` (`floor.upload`); `AGENTBROWSER_UPLOAD_ROOTS` narrows uploads
+  further (`operator.upload-roots`);
 - the fixed Cephalon refusals — CDP attach admission, delegated-operator and operator-only
   routes — carry their own `floor.*` rule ids (`floor.cdp.*`, `floor.delegated.operator`);
 - a spend-exhausted engagement scope denies under its own scope ids.

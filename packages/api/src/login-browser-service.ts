@@ -21,6 +21,11 @@ function defaultLoginProfileRoot(): string {
   return process.env.XDG_STATE_HOME ?? join(process.env.HOME ?? tmpdir(), '.local', 'state');
 }
 
+/** Where the operator's login profile lives; its cookies must never leave through an upload. */
+export const loginProfileDirectory = (env: NodeJS.ProcessEnv): string =>
+  env.AGENTBROWSER_LOGIN_PROFILE_DIR ??
+  join(env.AGENTBROWSER_HOME ?? defaultLoginProfileRoot(), 'login-profile');
+
 /**
  * How long shutdown waits for the login browser to close. Short on purpose:
  * close() queues behind any in-flight launch, and shutdown must not inherit
@@ -67,10 +72,7 @@ export class LoginBrowserService {
         // the OS private per-user state root (never the server's working
         // directory, which can be synced or backed up), with the install
         // root winning when the launcher provides one.
-        profileDir:
-          options.profileDir ??
-          process.env.AGENTBROWSER_LOGIN_PROFILE_DIR ??
-          join(process.env.AGENTBROWSER_HOME ?? defaultLoginProfileRoot(), 'login-profile'),
+        profileDir: options.profileDir ?? loginProfileDirectory(process.env),
       });
     }
   }

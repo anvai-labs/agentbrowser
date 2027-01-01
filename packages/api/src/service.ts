@@ -228,6 +228,7 @@ import {
   networkPolicyFromEnvironment,
 } from './network-policy-config.js';
 import type { SessionPrincipal } from './session-authority.js';
+import { createUploadGuard, type UploadGuard } from './upload-guard.js';
 
 /** Typed failure carrying a protocol error code. */
 export class ServiceError extends Error {
@@ -620,6 +621,8 @@ export interface ServiceDependencies {
   networkPolicy?: NetworkPolicy;
   /** Ports of this service that no session may reach; may grow once the server listens. */
   ownPorts?: () => ReadonlySet<number>;
+  /** Which local files an agent may attach to a page. */
+  uploadGuard?: UploadGuard;
   approvalGate?: ApprovalGate;
   /** Secret registry; values are redacted from every service output. */
   secretManager?: SecretManager;
@@ -885,6 +888,7 @@ export class AgentBrowserService {
   private readonly executor: ActionExecutor;
   private readonly networkPolicy: NetworkPolicy;
   private readonly ownPorts: () => ReadonlySet<number>;
+  private readonly uploadGuard: UploadGuard;
   private readonly sessionPolicyFactory:
     | ((tenantId: string | undefined) => { networkPolicy: NetworkPolicy; clear: () => void })
     | undefined;
@@ -1130,6 +1134,7 @@ export class AgentBrowserService {
     // cloud metadata endpoints are blocked unless a policy is injected.
     const noPorts: ReadonlySet<number> = new Set();
     this.ownPorts = deps.ownPorts ?? (() => noPorts);
+    this.uploadGuard = deps.uploadGuard ?? createUploadGuard({ protectedPaths: [] });
     this.networkPolicy =
       deps.networkPolicy ??
       (deps.allowLoopback !== undefined ||
@@ -5885,6 +5890,15 @@ export class AgentBrowserService {
       // would misread it.
       if (request.steps !== undefined) {
         return await this.executeActBatch(sessionId, pageId, request);
+      }
+
+      if (request.paths !== undefined) {
+        const admitted = await this.uploadGuard.admit(request.paths);
+        if ('refusal' in admitted)
+          throw new ServiceError('POLICY_DENIED', admitted.refusal.message, false, {
+            rule: admitted.refusal.rule,
+          });
+        request = { ...request, paths: admitted.paths };
       }
 
       const ref = request.target?.ref;

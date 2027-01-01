@@ -69,6 +69,17 @@ every surface derives from the one `DELIVERED_ACTION_TYPES` tuple):
   input via a bound handle before the revision bump — the same
   evidence-over-attempt discipline as the remap work.
 
+### Amendment (after 1.35.1): which files are eligible
+
+Attaching a file hands it to a website, so the claim above that reading paths touches no new trust
+boundary was wrong. Before approval or any read, the service refuses its own files and system
+pseudo-files (`floor.upload`), and files outside `AGENTBROWSER_UPLOAD_ROOTS` when that is set
+(`operator.upload-roots`). Named files, and the directories above a path, are matched by identity
+after resolving symbolic links; a hard link into a protected directory is not recognized. `..` is
+removed first, so the check and the browser driver see one path. The check and the read are separate
+steps: someone who can already change those directories could swap a file between
+them.
+
 ## What this does not claim
 
 - **No picker bypassing.** Nothing suppresses or fakes the OS file dialog;
