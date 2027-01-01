@@ -1,5 +1,8 @@
 import type {
   EngagementScopeStatus,
+  GrantDecisionBody,
+  GrantRequestView,
+  GrantView,
   OperationReplay,
   OperatorApprovalView,
   OutcomeRunReport,
@@ -509,6 +512,61 @@ export class EngagementsClient {
     return this.http.requestJson<string>(`/v1/engagements/${encodeURIComponent(engagementId)}`, {
       text: true,
     });
+  }
+}
+
+/**
+ * ADR-036: questions for the human operator, where the server is set up for them. With an
+ * API key a client can look and wait. Only an operator key can decide, list or revoke.
+ */
+export class GrantsClient {
+  constructor(
+    private readonly http: HttpClient,
+    private readonly timeoutMs: number
+  ) {}
+
+  /** Open and recently answered requests. */
+  async requests(): Promise<GrantRequestView[]> {
+    const { requests } = await this.http.requestJson<{ requests: GrantRequestView[] }>(
+      '/v1/grant-requests'
+    );
+    return requests;
+  }
+
+  /** One request. With `waitMs` (at most 30,000) the answer is held until it is decided. */
+  async request(
+    id: string,
+    options: { waitMs?: number; signal?: AbortSignal } = {}
+  ): Promise<GrantRequestView> {
+    const { waitMs, signal } = options;
+    return this.http.requestJson(
+      `/v1/grant-requests/${encodeURIComponent(id)}${waitMs !== undefined ? `?waitMs=${waitMs}` : ''}`,
+      {
+        timeoutMs: this.timeoutMs + (waitMs ?? 0),
+        ...(signal !== undefined ? { signal } : {}),
+      }
+    );
+  }
+
+  /** Operator key only. An approval is for one time unless it says otherwise. */
+  async decide(
+    id: string,
+    decision: GrantDecisionBody
+  ): Promise<{ request: GrantRequestView; grant?: GrantView }> {
+    return this.http.requestJson(`/v1/grant-requests/${encodeURIComponent(id)}/decision`, {
+      method: 'POST',
+      body: decision,
+    });
+  }
+
+  /** Operator key only: approvals still in force. */
+  async list(): Promise<GrantView[]> {
+    return (await this.http.requestJson<{ grants: GrantView[] }>('/v1/grants')).grants;
+  }
+
+  /** Operator key only: end an approval now. */
+  async revoke(id: string): Promise<GrantView> {
+    return this.http.requestJson(`/v1/grants/${encodeURIComponent(id)}`, { method: 'DELETE' });
   }
 }
 
@@ -1217,6 +1275,8 @@ export class AgentBrowserClient {
   readonly sessions: SessionsClient;
   /** T10 M2: engagement ledgers (export). */
   readonly engagements: EngagementsClient;
+  /** ADR-036: questions for the human operator, and their answers. */
+  readonly grants: GrantsClient;
   private customHeaders: Record<string, string>;
   private readonly http: HttpClient;
 
@@ -1236,6 +1296,7 @@ export class AgentBrowserClient {
     );
     this.sessions = new SessionsClient(this.http);
     this.engagements = new EngagementsClient(this.http);
+    this.grants = new GrantsClient(this.http, this.timeout);
   }
 
   /**

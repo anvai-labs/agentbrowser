@@ -7,6 +7,7 @@ import {
   validateScopeAssetAmendment,
   validateSessionReseedRequest,
 } from '@agentbrowser/protocol';
+import { approvalsCsp, approvalsHtml } from './approvals-page.js';
 import { deploymentModeFromEnvironment } from './cdp-config.js';
 import {
   hostHintFromEnvironment,
@@ -569,14 +570,18 @@ export async function buildServer(options: ServerOptions = {}): Promise<FastifyI
     }
   );
 
-  fastify.get('/operator', async (_request, reply) =>
-    reply
-      .header('Content-Security-Policy', operatorCsp)
-      .header('Cache-Control', 'no-store')
-      .header('Referrer-Policy', 'no-referrer')
-      .type('text/html; charset=utf-8')
-      .send(operatorHtml)
-  );
+  for (const [path, csp, html] of [
+    ['/operator', operatorCsp, operatorHtml],
+    ['/operator/approvals', approvalsCsp, approvalsHtml],
+  ] as const)
+    fastify.get(path, async (_request, reply) =>
+      reply
+        .header('Content-Security-Policy', csp)
+        .header('Cache-Control', 'no-store')
+        .header('Referrer-Policy', 'no-referrer')
+        .type('text/html; charset=utf-8')
+        .send(html)
+    );
 
   // CORS only for operator-allowed origins (AGENTBROWSER_CORS_ORIGINS /
   // options.corsOrigin); none by default — CLI, SDK and MCP clients are not

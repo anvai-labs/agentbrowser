@@ -38,6 +38,8 @@ import { buildEngagementSarif, checkEngagementFindings } from '@agentbrowser/eng
 import {
   DELIVERED_OBSERVATION_INCLUDES,
   DELIVERED_PROJECTION_FIELDS,
+  type GrantRequestView,
+  MAX_GRANT_WAIT_MS,
   MAX_PROBE_BODY_BYTES,
 } from '@agentbrowser/protocol';
 import type {
@@ -256,6 +258,8 @@ export interface CliClient
   > {
   /** T10 M2: engagement ledger export. */
   engagements?: Pick<AgentBrowserClient['engagements'], 'export'>;
+  /** ADR-036: questions for the human operator. */
+  grants?: AgentBrowserClient['grants'];
   sessions: Pick<
     AgentBrowserClient['sessions'],
     | 'create'
@@ -3388,11 +3392,129 @@ export function buildCli(deps: CliDependencies): Cli {
           })
         );
 
-      program
+      const approvals = program
         .command('approvals')
         .description(
-          'operator approval surface (TD-BROWSER-16): view or decide with a human-operator key'
-        )
+          'actions waiting for a human (server setting AGENTBROWSER_GRANTS_FILE): list, allow, deny and revoke with a human-operator key'
+        );
+      const grantsOf = (client: CliClient) => {
+        if (!client.grants) throw new UsageError('Client does not support human approvals');
+        return client.grants;
+      };
+      /** The operator's own connection: their key never mixes with the agent's. */
+      const operatorGrants = async () => {
+        const apiKey = await resolveOperatorKey(program.opts().operatorKeyFile, deps);
+        if (!apiKey)
+          throw new UsageError(
+            'An operator key is required — pass --operator-key-file (a prompt needs a terminal)'
+          );
+        const { baseUrl, timeout } = program.opts();
+        return grantsOf(
+          deps.createClient({ baseUrl, timeout: Number.parseInt(timeout, 10), apiKey })
+        );
+      };
+      const question = ({ summary }: Pick<GrantRequestView, 'summary'>): string[] => [
+        `  ${summary.facts}`,
+        // A page must not move the cursor or reorder the line its reader decides on.
+        ...(summary.pageText
+          ? [
+              `  the page says (may be false): ${JSON.stringify(summary.pageText.replace(/\p{C}/gu, '?'))}`,
+            ]
+          : []),
+      ];
+
+      approvals
+        .command('list')
+        .description('actions waiting for your decision')
+        .option('--all', 'include the ones already answered', false)
+        .action(
+          action(async (ctx, options: { all: boolean }) => {
+            const requests = (await (await operatorGrants()).requests()).filter(
+              ({ status }) => options.all || status === 'pending'
+            );
+            ctx.emit({ requests }, () =>
+              requests.length === 0
+                ? ['nothing is waiting']
+                : requests.flatMap((request) => [
+                    `${request.id}  ${request.status}  session ${request.sessionId}`,
+                    ...question(request),
+                  ])
+            );
+          })
+        );
+      for (const [name, decision, description] of [
+        ['allow', 'approve', 'let one waiting action run, once'],
+        ['deny', 'deny', 'refuse one waiting action'],
+      ] as const)
+        approvals
+          .command(`${name} <requestId>`)
+          .description(description)
+          .action(
+            action(async (ctx, requestId: string) => {
+              const result = await (await operatorGrants()).decide(requestId, { decision });
+              ctx.emit(result, () => [
+                `${result.request.status}: ${result.request.id}`,
+                ...question(result.request),
+                ...(result.grant ? [`to take it back: approvals revoke ${result.grant.id}`] : []),
+              ]);
+            })
+          );
+      approvals
+        .command('granted')
+        .description('approvals that are not used yet')
+        .action(
+          action(async (ctx) => {
+            const grants = await (await operatorGrants()).list();
+            ctx.emit({ grants }, () =>
+              grants.length === 0
+                ? ['no approval is in force']
+                : grants.flatMap((grant) => [
+                    `${grant.id}  ${grant.reach}  session ${grant.sessionId}`,
+                    ...question(grant),
+                  ])
+            );
+          })
+        );
+      approvals
+        .command('revoke <grantId>')
+        .description('take back an approval that is not used yet')
+        .action(
+          action(async (ctx, grantId: string) => {
+            const grant = await (await operatorGrants()).revoke(grantId);
+            ctx.emit(grant, () => [`revoked: ${grant.id}`, ...question(grant)]);
+          })
+        );
+      approvals
+        .command('wait <requestId>')
+        .description("for the agent, with its API key: wait for the operator's decision")
+        .action(
+          action(async (ctx, requestId: string) => {
+            const grants = grantsOf(ctx.client);
+            const ask = () =>
+              grants.request(requestId, { waitMs: MAX_GRANT_WAIT_MS }).catch((error) => {
+                if ((error as { code?: string }).code !== 'NOT_FOUND') throw error;
+                throw new Error(
+                  'This request is gone: it expired, or its session or the server ended. To ask anew, send the action again.'
+                );
+              });
+            let request = await ask();
+            // Ends by itself: a request that nobody answers expires.
+            while (request.status === 'pending') {
+              // A busy server answers at once instead of waiting.
+              await new Promise((resolve) => setTimeout(resolve, 2000));
+              request = await ask();
+            }
+            if (request.status !== 'approved') exitCode = 1;
+            ctx.emit(request, () => [
+              {
+                approved: `approved: ${request.id}. Send the same action again`,
+                denied: `denied: ${request.id}. Do not send the action again`,
+                ended: `ended: ${request.id}. The approval was already used, taken back or expired`,
+              }[request.status as 'approved' | 'denied' | 'ended'],
+            ]);
+          })
+        );
+      approvals
         .command('view <sessionId> <tokenId>')
         .description('view one approval; the bound evidence for non-act kinds')
         .action(

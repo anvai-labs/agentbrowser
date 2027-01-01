@@ -26,6 +26,7 @@ it('binds an agent to an existing session without exposing owner or cookie tools
   expect(names).not.toContain('create');
   expect(names).not.toContain('close');
   expect(names).not.toContain('cookies');
+  expect(names).not.toContain('approval_status');
   const attached = await call('tools/call', { name: 'session', arguments: {} });
   expect(JSON.parse(attached.result.content[0].text)).toMatchObject({
     sessionId: 's',

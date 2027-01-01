@@ -216,6 +216,7 @@ describe('AgentBrowser MCP server', () => {
         session_create: { readOnlyHint: false, idempotentHint: false },
         session_close: { readOnlyHint: false, idempotentHint: false },
         session_status: { readOnlyHint: true, idempotentHint: true },
+        approval_status: { readOnlyHint: true, idempotentHint: true },
         page_create: { readOnlyHint: false, idempotentHint: false },
         navigate: { readOnlyHint: false, idempotentHint: false },
         close: { readOnlyHint: false, idempotentHint: false },

@@ -163,6 +163,35 @@ describe('GrantService grants', () => {
     expect(service.request(site, says).status).toBe('pending');
   });
 
+  it('stops calling a request approved once its grant has ended', () => {
+    const service = create();
+    const ends: Record<string, (grantId: string) => unknown> = {
+      used: () => service.take(click),
+      revoked: (grantId) => service.revoke('one', grantId, 'vera'),
+      expired: () => {
+        now += 50;
+      },
+    };
+    for (const [how, end] of Object.entries(ends)) {
+      const { id } = service.request(click, says);
+      const grant = service.decide(
+        'one',
+        id,
+        { outcome: 'approve', reach: 'once', expiresInMs: 50 },
+        'vera'
+      );
+      expect(service.getRequest('one', id).status).toBe('approved');
+      end(grant?.id ?? '');
+      expect(service.getRequest('one', id).status, how).toBe('ended');
+      expect(code(() => service.decide('one', id, { outcome: 'deny' }, 'vera'))).toBe(
+        'ALREADY_DECIDED'
+      );
+    }
+    approve(service, site, 'session');
+    service.take(site);
+    expect(service.listRequests('one').at(-1)?.status).toBe('approved');
+  });
+
   it('keeps a session grant to its session, host and port', () => {
     const service = create();
     approve(service, site, 'session');

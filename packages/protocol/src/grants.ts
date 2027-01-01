@@ -34,7 +34,15 @@ const asked = {
 export const GrantRequestViewSchema = Type.Object(
   {
     id: Text,
-    status: Type.Union([Type.Literal('pending'), Type.Literal('approved'), Type.Literal('denied')]),
+    status: Type.Union(
+      [
+        Type.Literal('pending'),
+        Type.Literal('approved'),
+        Type.Literal('denied'),
+        Type.Literal('ended'),
+      ],
+      { description: 'ended: it was approved, and the approval was used, taken back or expired.' }
+    ),
     ...asked,
     createdAt: Time,
     expiresAt: Time,

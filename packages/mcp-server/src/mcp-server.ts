@@ -37,8 +37,10 @@ import {
   FetchResultSchema,
   formatErrorForUser,
   formatSessionTerminalFailure,
+  GrantRequestViewSchema,
   INTERACTION_GUIDANCE,
   isScopeDenialCode,
+  MAX_GRANT_WAIT_MS,
   MAX_PROBE_BODY_BYTES,
   MAX_PROBE_HEADER_BYTES,
   MAX_PROBE_HEADERS,
@@ -92,6 +94,7 @@ export type { ClientOptions, ExportedCookie };
 export interface McpClient {
   policy?: AgentBrowserClient['policy'];
   policyCheck?: AgentBrowserClient['policyCheck'];
+  grants?: Pick<AgentBrowserClient['grants'], 'request'>;
   sessions: Pick<
     AgentBrowserClient['sessions'],
     | 'create'
@@ -550,6 +553,43 @@ export function buildTools(
         return client.sessions.createPage(sessionId, request, ...operationOptions(args));
       },
       annotations: { readOnlyHint: false, idempotentHint: false },
+    },
+
+    {
+      name: 'approval_status',
+      requiredCapabilities: ['session.control', 'page.observe'],
+      description:
+        'Wait for the human operator to decide an action that was refused with APPROVAL_REQUIRED and a requestId. Tell the operator first: only they can decide, with their own key. Once the status is approved, send the same action again. After denied, do not. After ended, the approval was already used, taken back or expired: check whether the action ran before asking again.',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          requestId: { type: 'string', minLength: 1 },
+          waitMs: {
+            type: 'integer',
+            minimum: 0,
+            maximum: MAX_GRANT_WAIT_MS,
+            description:
+              'How long to hold the answer while the request is pending; 20000 when omitted.',
+          },
+        },
+        required: ['requestId'],
+      },
+      outputSchema: { ...GrantRequestViewSchema, $id: 'urn:agentbrowser:grant-request:v1' },
+      handler: async (args) => {
+        if (!client.grants) throw new UsageError('Client does not support human approvals');
+        const { requestId, waitMs = 20_000 } = args;
+        if (typeof requestId !== 'string' || !requestId)
+          throw new UsageError('requestId is required');
+        if (
+          typeof waitMs !== 'number' ||
+          !Number.isInteger(waitMs) ||
+          waitMs < 0 ||
+          waitMs > MAX_GRANT_WAIT_MS
+        )
+          throw new UsageError(`waitMs must be a whole number from 0 to ${MAX_GRANT_WAIT_MS}`);
+        return client.grants.request(requestId, { waitMs });
+      },
+      annotations: { readOnlyHint: true, idempotentHint: true },
     },
 
     {
@@ -1731,6 +1771,8 @@ export function buildMcpServer(deps: McpDependencies): McpServer {
           'session_close',
           'cookies',
           'cookie_handoff',
+          // A delegated credential may not read requests: it sends the action again.
+          'approval_status',
         ].includes(tool.name))
   );
   for (const tool of tools) {
