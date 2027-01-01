@@ -144,7 +144,7 @@ function resolveDefaultBinary(): string {
   }
   // .cache/obscura/<version>/obscura relative to the repo root (three
   // levels up from this package's dist/).
-  const version = process.env.OBSCURA_VERSION ?? 'v0.2.1';
+  const version = process.env.OBSCURA_VERSION ?? 'v0.3.0';
   const binName = process.platform === 'win32' ? 'obscura.exe' : 'obscura';
   return new URL(`../../../.cache/obscura/${version}/${binName}`, import.meta.url).pathname;
 }

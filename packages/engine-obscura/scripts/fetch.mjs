@@ -4,7 +4,7 @@
  * verification. Idempotent: an existing verified cache is reused.
  *
  * Env overrides:
- *   OBSCURA_VERSION  release tag (default: pinned v0.2.1)
+ *   OBSCURA_VERSION  release tag (default: pinned v0.3.0)
  *   OBSCURA_BIN      path to an existing obscura binary (skips download)
  *
  * Prints the binary path on stdout for consumption by CI / launcher.
@@ -21,7 +21,7 @@ import { fileURLToPath } from 'node:url';
 const scriptDir = path.dirname(fileURLToPath(import.meta.url));
 const CHECKSUMS = JSON.parse(await fs.readFile(path.join(scriptDir, 'checksums.json'), 'utf8'));
 
-const VERSION = process.env.OBSCURA_VERSION ?? 'v0.2.1';
+const VERSION = process.env.OBSCURA_VERSION ?? 'v0.3.0';
 
 const TARGETS = {
   darwin: { arm64: 'darwin-arm64', x64: 'darwin-x64' },

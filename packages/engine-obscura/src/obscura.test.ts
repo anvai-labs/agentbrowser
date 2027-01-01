@@ -4,7 +4,7 @@
  * Availability-gated exactly like the Firefox pattern: the fetch script
  * or OBSCURA_BIN provides the binary; without it the tests soft-skip.
  * The smoke test is the CI gate; the contract suite runs in full —
- * probe-verified 2026-08-29 (v0.2.1) with every assertion passing.
+ * checked 2027-01-01 (v0.3.0) with every assertion passing.
  */
 
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -62,8 +62,8 @@ suite('Obscura engine (binary available)', () => {
 
   it('contract suite: Obscura passes the any-engine guarantee', async () => {
     const { runEngineContractSuite } = await import('@agentbrowser/testkit');
-    // Probe-verified 2026-08-29: every contract assertion passes against
-    // Obscura v0.2.1, including named-element observation (aria snapshot
+    // Checked 2027-01-01: every contract assertion passes against
+    // Obscura v0.3.0, including named-element observation (aria snapshot
     // path works), canonical fingerprints, and closed-session rejection.
     await expect(runEngineContractSuite(obscura.engine)).resolves.toBeUndefined();
   }, 60_000);
