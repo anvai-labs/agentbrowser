@@ -24,6 +24,11 @@ built by `.github/workflows/release.yml` (binaries + server tarballs on GitHub R
   sites it could open.
 - **A policy refusal raised during navigation answers 403 with its rule** instead of a 500 engine
   error.
+- **One session can no longer use up everyone's approvals.** It can hold 100 open approvals (of
+  1,000 shared by all sessions), and they are dropped when it closes. Cookie handoffs and
+  application reviews now answer 429 `QUOTA_EXCEEDED` at a limit, as clicks do, instead of a 500.
+- **An approved cookie handoff is no longer lost to routine cleanup** before the agent collects it,
+  and can no longer be collected after it expires.
 - **Security: a redirect no longer carries one host's cookies to another.** In sessions without an
   engagement scope, a page load redirected to a different host sent it the first host's `Cookie` and
   `Authorization` headers. Each redirect now sends only the cookies that belong to its destination.

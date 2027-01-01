@@ -200,6 +200,9 @@ jobs:
           sudo find /var/lib/clamav -mindepth 1 -delete
           echo '44d88612fea8a8f36de82e1278abb02f:68:Eicar-Test' | sudo tee /var/lib/clamav/test.hdb
           sudo install -d -o clamav -g clamav /run/clamav
+          # Ubuntu's package turns this off.
+          sudo sed -i '/^EnableVersionCommand/d' /etc/clamav/clamd.conf
+          echo 'EnableVersionCommand yes' | sudo tee -a /etc/clamav/clamd.conf
           sudo clamd --config-file=/etc/clamav/clamd.conf
           timeout 30 sh -c 'until [ -S /run/clamav/clamd.ctl ]; do sleep 0.5; done'
           echo 'AGENTBROWSER_TEST_CLAMD=/run/clamav/clamd.ctl' >> "$GITHUB_ENV"

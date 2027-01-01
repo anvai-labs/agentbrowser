@@ -577,8 +577,8 @@ events / 2 MiB per session. Events over 64 KiB are dropped before replay and
 broadcast. `events_dropped_total` and `events_evicted_total` expose loss with
 bounded-cardinality labels. These byte counts cover serialized service ledgers,
 not engine-side queues, live DOM snapshots, serialization temporaries, or total
-process memory. Pending approval tokens have a hard admission cap; full capacity
-returns `QUOTA_EXCEEDED` until used or expired tokens can be reclaimed.
+process memory. Open approval tokens are capped at 100 per session and 1,000 in
+total; a full cap returns `QUOTA_EXCEEDED` until used or expired tokens can be reclaimed.
 
 **Filtered retained events (T10 P2-8).** `events` and `session events` share the
 same replay handler. For example:
@@ -713,7 +713,8 @@ stopped daemon, and an unknown reply all refuse the file. AgentBrowser does not 
 update ClamAV.
 
 - **Keep signatures current** with `freshclam`. The service warns at startup when `clamd` does not
-  answer or its signatures are more than 7 days old. It does not check again later.
+  answer or its signatures are more than 7 days old. It does not check again later. Some packages of
+  ClamAV 1.5 and later, such as Ubuntu's, need `EnableVersionCommand yes` in `clamd.conf` for this.
 - **Turn on two alerts in `clamd.conf`.** By default ClamAV reports encrypted archives, and files
   over its scan limits, as clean: set `AlertEncrypted yes` and `AlertExceedsMax yes`.
 - **Know what ClamAV still passes.** It answers `OK` for a damaged archive it cannot open, and for

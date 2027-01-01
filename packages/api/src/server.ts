@@ -105,6 +105,7 @@ import {
 } from './request-origin-guard.js';
 import {
   AgentBrowserService,
+  approvalQuotaError,
   browserFailureOutcomeUnknown,
   browserReportOutcomeUnknown,
   copyBrowserReport,
@@ -832,7 +833,8 @@ export async function buildServer(options: ServerOptions = {}): Promise<FastifyI
     }
   };
 
-  const errorResponse = (error: unknown): HttpResponseDraft => {
+  const errorResponse = (raised: unknown): HttpResponseDraft => {
+    const error = approvalQuotaError(raised) ?? raised;
     if (error instanceof ControlError || error instanceof ServiceError) {
       const details =
         error instanceof ServiceError && error.details !== undefined

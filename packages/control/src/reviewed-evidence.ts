@@ -3,7 +3,7 @@ import type {
   ApprovalGate,
   ApprovalReviewBinding,
 } from '@agentbrowser/core';
-import { canonicalJson } from '@agentbrowser/core';
+import { ApprovalError, canonicalJson } from '@agentbrowser/core';
 import {
   CONTROL_OPERATION_ID,
   type OperatorApprovalView,
@@ -530,7 +530,9 @@ export function prepareEvidenceReview(
           if (!view) throw unavailable();
           disclose(view.action, activeSignal);
           return view;
-        } catch {
+        } catch (error) {
+          // A full gate is the caller's limit to act on, and names no evidence.
+          if (error instanceof ApprovalError && error.code === 'QUOTA_EXCEEDED') throw error;
           return fail();
         }
       },
