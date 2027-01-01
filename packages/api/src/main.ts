@@ -128,6 +128,11 @@ if (operatorCdp)
     '[agentbrowser] Operator CDP attachment configured (local authenticated admission required): dedicated profile required. Only initial explicit navigation URLs and the addresses they resolve to are checked; redirects, subresources, workers, clicks, forms, downloads and operator activity are outside network containment.'
   );
 
+if (!process.env.AGENTBROWSER_UPLOAD_ROOTS?.trim())
+  console.warn(
+    '[agentbrowser] AGENTBROWSER_UPLOAD_ROOTS is not set: an agent can attach any file this user can read to a web page, except the files AgentBrowser itself is configured with. Set it to the directories uploads may come from.'
+  );
+
 // TD-BROWSER-7 Phase 2: real Safari via safaridriver, registered for
 // capability discovery. The guarded service always attaches an egress policy,
 // so Safari creation returns ENGINE_UNSUPPORTED / EGRESS_UNSUPPORTED even

@@ -251,6 +251,8 @@ export async function openServiceJournal(
 
 /** One namespace this process rotated away from, as the operator recorded it (D7). */
 export interface ServiceJournalHistoryEntry {
+  /** Where the key was read from, so it can be protected. */
+  readonly keyFile: string;
   readonly namespaceId: string;
   readonly acceptUntil: number;
   readonly retainMs: number;
@@ -553,6 +555,7 @@ export async function journalHistoryFromEnvironment(
         maxInFlight: bounds.maxInFlight as number,
         timeoutMs: bounds.timeoutMs as number,
       },
+      keyFile: raw.keyFile,
       keyId,
       key,
     });

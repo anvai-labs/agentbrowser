@@ -34,6 +34,7 @@ import {
 import { operatorCsp, operatorHtml } from './operator-panel.js';
 import { registerScopeTraceStream } from './scope-trace-stream.js';
 import type { SessionPrincipal } from './session-authority.js';
+import { type UploadGuard, uploadGuardFromEnvironment } from './upload-guard.js';
 /**
  * AgentBrowser REST API Server
  *
@@ -134,6 +135,8 @@ declare module 'fastify' {
 }
 
 export interface ServerOptions extends OperatorCdpAdmissionOptions {
+  /** Which local files an agent may attach; default: from AGENTBROWSER_UPLOAD_ROOTS. */
+  uploadGuard?: UploadGuard;
   /** Maximum compact JSON extraction response bytes; defaults to 1 MiB. */
   extractMaxBytes?: number;
   /**
@@ -711,6 +714,12 @@ export async function buildServer(options: ServerOptions = {}): Promise<FastifyI
       attachmentIdentity,
       cdpAttachAdmission: attachAdmission,
       ownPorts: () => ownPorts,
+      uploadGuard:
+        options.uploadGuard ??
+        uploadGuardFromEnvironment(
+          process.env,
+          journalHistory.map(({ keyFile }) => keyFile)
+        ),
       extractMaxBytes,
       engine,
       ...(artifactStore !== undefined ? { artifactStore } : {}),

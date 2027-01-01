@@ -34,6 +34,9 @@ built by `.github/workflows/release.yml` (binaries + server tarballs on GitHub R
   Sessions attached to the operator's Chrome are checked only on the navigations an agent asks for.
 - `*.localhost` is treated as loopback by name, as browsers do. A loopback permit keyed on
   `context.target` being an address no longer admits it; key the rule on `host` or `port`.
+- **Uploads can no longer send AgentBrowser's own files** (keys, policy, journal, engagements, login
+  profile) or `/proc`, `/sys` and `/dev` to a website. `AGENTBROWSER_UPLOAD_ROOTS` limits uploads to
+  chosen directories; while it is unset the service warns at startup.
 - Egress rules can use `context.host` and `context.port`, so a policy can open one local port.
   `policy check` accepts a port and the `act` attributes on every surface.
 
