@@ -74,7 +74,7 @@ export function requireCdpAttachAdmission(admission: CdpAttachAdmission): void {
     ],
     egress: [
       'EGRESS_UNSUPPORTED',
-      'Operator attachment cannot enforce ADR-006 across the existing profile. A trusted local operator must explicitly set AGENTBROWSER_CDP_ALLOW_UNENFORCED_EGRESS=true; only initial explicit navigation URLs are checked.',
+      'Operator attachment cannot enforce ADR-006 across the existing profile. A trusted local operator must explicitly set AGENTBROWSER_CDP_ALLOW_UNENFORCED_EGRESS=true; only initial explicit navigation URLs and the addresses they resolve to are checked.',
     ],
     hosted: [
       'HOSTED_UNSUPPORTED',

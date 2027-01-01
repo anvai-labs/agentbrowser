@@ -28,7 +28,8 @@ loopback endpoint and `AGENTBROWSER_CDP_ALLOW_UNENFORCED_EGRESS=true`, loopback 
 listener/client, mandatory bearer authentication for a single trust domain, and a dedicated non-daily Chrome profile.
 Hosted, multi-tenant and delegated use refuse. Defaults remain unchanged.
 
-Only initial explicit agent navigation URLs are preflight checked. Redirects,
+Only initial explicit agent navigation URLs, and the addresses they resolve to, are preflight
+checked. Redirects,
 subresources, workers, page scripts, clicks/forms, downloads and operator activity
 remain outside containment; authenticated profile data can leave through those paths.
 Create/get/list carry fixed warnings and `egress: navigation_preflight_only` diagnostics.

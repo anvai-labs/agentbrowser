@@ -73,10 +73,10 @@ ADR-007 and the CDP-attach design guarantee unconditionally:
     treat a weaker policy as strict. Every built-in policy has a DNS gate. An embedder's
     duck-typed policy without one gets name and address checks on requests, but no check on
     resolution.
-  - **The CDP-attach lane checks names only.** It has no DNS gate, so the metadata name check
-    normalises case and a trailing dot, and includes the short search-domain names `metadata` and
-    `instance-data`. A name that merely *resolves* to a metadata address (for example
-    `169.254.169.254.nip.io`) is not caught there; that lane is documented as navigation-only.
+  - **The CDP-attach lane checks explicit navigations only.** Each one gets the name check and the
+    DNS gate, so a name that merely *resolves* to a metadata address (for example
+    `169.254.169.254.nip.io`) is refused (amended after 1.35.1; it was name-only before).
+    Redirects, clicks and subresources in that lane are not checked.
 - **Loopback and private addresses are blocked by default.** Policy may grant only **exceptions**,
   through the dedicated actions `request.loopback` and `request.private` (§3). An ordinary
   `request` permit never reaches them, however broadly it is written.

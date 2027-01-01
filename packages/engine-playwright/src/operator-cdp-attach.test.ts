@@ -1,8 +1,12 @@
+import type { RequestPolicy } from '@agentbrowser/engine';
+import { NetworkPolicy } from '@agentbrowser/policy';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { PlaywrightChromiumEngine, parseOperatorCdpEndpoint } from './index.js';
 
 const driver = vi.hoisted(() => ({ connectOverCDP: vi.fn(), launch: vi.fn() }));
 vi.mock('playwright', () => ({ chromium: driver }));
+const dnsLookup = vi.hoisted(() => vi.fn());
+vi.mock('node:dns/promises', () => ({ lookup: dnsLookup }));
 
 function deferred<T>() {
   let resolve!: (value: T) => void;
@@ -247,6 +251,66 @@ describe('operator CDP ownership', () => {
       details: { reason: 'egress_policy' },
     });
     expect(checkRequest).toHaveBeenCalledTimes(1);
+  });
+
+  describe('resolved addresses of an explicit navigation', () => {
+    async function attached(requestPolicy: RequestPolicy) {
+      const ctx = context();
+      const owned = page();
+      ctx.newPage.mockResolvedValue(owned);
+      driver.connectOverCDP.mockResolvedValue(browser(ctx));
+      const session = await configured().createSession({ cdpAttach: true, requestPolicy });
+      return { owned, created: await session.newPage() };
+    }
+
+    it('refuses a public name that resolves to a refused address', async () => {
+      dnsLookup.mockResolvedValue([{ address: '93.184.216.34' }, { address: '169.254.169.254' }]);
+      const policy = new NetworkPolicy({ blockLoopback: true, blockPrivateIPs: true });
+      const checkResolvedAddresses = vi.spyOn(policy, 'checkResolvedAddresses');
+      const { owned, created } = await attached(policy);
+      await expect(
+        created.navigate({ url: 'https://metadata.example.test/latest' })
+      ).rejects.toMatchObject({ code: 'POLICY_DENIED', details: { reason: 'egress_policy' } });
+      expect(checkResolvedAddresses).toHaveBeenCalledWith(['93.184.216.34', '169.254.169.254'], {
+        hostname: 'metadata.example.test',
+        port: 443,
+      });
+      expect(owned.goto).not.toHaveBeenCalled();
+    });
+
+    it('refuses a name it cannot resolve, and does not resolve a refused name', async () => {
+      dnsLookup.mockRejectedValue(Object.assign(new Error('no'), { code: 'ENOTFOUND' }));
+      const checkRequest = vi.fn().mockResolvedValue(undefined);
+      const { owned, created } = await attached({
+        checkRequest,
+        checkResolvedAddresses: async () => {},
+      });
+      await expect(created.navigate({ url: 'http://gone.example.test/' })).rejects.toMatchObject({
+        code: 'POLICY_DENIED',
+      });
+      expect(dnsLookup).toHaveBeenCalledTimes(1);
+      checkRequest.mockRejectedValue(new Error('blocked'));
+      await expect(created.navigate({ url: 'http://blocked.example.test/' })).rejects.toThrow();
+      expect(dnsLookup).toHaveBeenCalledTimes(1);
+      expect(owned.goto).not.toHaveBeenCalled();
+    });
+
+    it('navigates when every address passes, without looking up IP literals', async () => {
+      dnsLookup.mockResolvedValue([{ address: '93.184.216.34' }]);
+      const checkResolvedAddresses = vi.fn().mockResolvedValue(undefined);
+      const { owned, created } = await attached({
+        checkRequest: async () => {},
+        checkResolvedAddresses,
+      });
+      await created.navigate({ url: 'http://example.test:8080/' });
+      await created.navigate({ url: 'http://127.0.0.1:3000/' });
+      expect(checkResolvedAddresses.mock.calls).toEqual([
+        [['93.184.216.34'], { hostname: 'example.test', port: 8080 }],
+        [['127.0.0.1'], { hostname: '127.0.0.1', port: 3000 }],
+      ]);
+      expect(dnsLookup).toHaveBeenCalledTimes(1);
+      expect(owned.goto).toHaveBeenCalledTimes(2);
+    });
   });
 
   it('removes externally closed owned pages and releases attach on disconnect', async () => {
