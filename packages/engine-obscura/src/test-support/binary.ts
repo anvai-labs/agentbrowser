@@ -10,7 +10,7 @@ export function resolveBinary(): string | undefined {
   if (override !== undefined && override !== '' && existsSync(override)) {
     return override;
   }
-  const version = process.env.OBSCURA_VERSION ?? 'v0.2.1';
+  const version = process.env.OBSCURA_VERSION ?? 'v0.3.0';
   const binName = process.platform === 'win32' ? 'obscura.exe' : 'obscura';
   // Four levels up from src/test-support: the repo-root .cache the suites ran with.
   const cached = new URL(`../../../../.cache/obscura/${version}/${binName}`, import.meta.url)

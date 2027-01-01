@@ -28,6 +28,7 @@ import {
 } from './compare.js';
 import type { BenchmarkResult } from './harness.js';
 import { evaluateTarget, sample, summarize } from './harness.js';
+import { memoryReport, sampleMemory } from './memory.js';
 import { runSoak, soakReport } from './soak.js';
 import { runTasks, TASK_GATE, taskReport } from './tasks.js';
 
@@ -97,7 +98,7 @@ function resolveObscuraBinary(): string | undefined {
   if (override !== undefined && override !== '' && existsSync(override)) {
     return override;
   }
-  const version = process.env.OBSCURA_VERSION ?? 'v0.2.1';
+  const version = process.env.OBSCURA_VERSION ?? 'v0.3.0';
   const binName = process.platform === 'win32' ? 'obscura.exe' : 'obscura';
   const cached = new URL(`../../../.cache/obscura/${version}/${binName}`, import.meta.url).pathname;
   return existsSync(cached) ? cached : undefined;
@@ -124,6 +125,9 @@ async function compareReal(iterations: number): Promise<boolean> {
     });
     try {
       rows.push(await runRealBenchmarks({ engine: obscura.engine, iterations, label: 'obscura' }));
+    } catch (error) {
+      // Informational row: its failure is the result, not a reason to lose the others.
+      console.log(`obscura: did not complete (${error instanceof Error ? error.message : error})`);
     } finally {
       await obscura.shutdown();
     }
@@ -175,6 +179,27 @@ if (command === 'soak' || command === 'all') {
   ok = (await soak(Number.isInteger(soakCycles) ? soakCycles : 1000)) && ok;
 }
 
+/** One browser at a time, so that each number is only its own. */
+async function compareMemory(): Promise<void> {
+  console.log('--- browser memory with several sessions open ---');
+  const chromium = new PlaywrightChromiumEngine();
+  try {
+    console.log(memoryReport('playwright-chromium', await sampleMemory(chromium)));
+  } finally {
+    await chromium.close();
+  }
+  const binary = resolveObscuraBinary();
+  if (binary === undefined) return;
+  const obscura = await createObscuraEngine({ launch: { binary } });
+  try {
+    console.log(memoryReport('obscura', await sampleMemory(obscura.engine)));
+  } finally {
+    await obscura.shutdown();
+  }
+}
+
+if (command === 'memory') await compareMemory();
+
 if (command === 'observe') {
   const iterations = process.argv[3] !== undefined ? soakCycles : 10;
   if (!Number.isInteger(iterations) || iterations < 1) {
@@ -191,8 +216,10 @@ if (command === 'observe') {
   }
 }
 
-if (!['bench', 'tasks', 'soak', 'all', 'real', 'observe'].includes(command)) {
-  console.error(`unknown command: ${command} (use bench | tasks | soak | real | observe | all)`);
+if (!['bench', 'tasks', 'soak', 'all', 'real', 'memory', 'observe'].includes(command)) {
+  console.error(
+    `unknown command: ${command} (use bench | tasks | soak | real | memory | observe | all)`
+  );
   process.exit(2);
 }
 

@@ -1,24 +1,24 @@
 {
-  "v0.2.1": {
+  "v0.3.0": {
     "darwin-arm64": {
       "file": "obscura-aarch64-macos.tar.gz",
-      "sha256": "5233da6426ec16667d7e4374b824189c6dfb3b325e5cf3fb5f04c7bc48b52a0f"
+      "sha256": "74a613f48712f0d2668599d71819db5087e86e23617b4f4c4fbb498d71d606c8"
     },
     "darwin-x64": {
       "file": "obscura-x86_64-macos.tar.gz",
-      "sha256": "e6d0f8719998fa4460bccc712b20a1e524717d5c54e943f345227bd893ec9620"
+      "sha256": "5f3f756a7c8f576179527db4f748bc995a9e1239851e52d192dde985e17b35ec"
     },
     "linux-x64": {
       "file": "obscura-x86_64-linux.tar.gz",
-      "sha256": "6a1a66b3f1ab118fa7d31330894a868617aea68c06d75436d851356c39df1ed3"
+      "sha256": "ec768f4ebe0148c32985e62114397a86974691e9f0364d14b24057aab4df1bdd"
     },
     "linux-arm64": {
       "file": "obscura-aarch64-linux.tar.gz",
-      "sha256": "0297c26d583f598f0126a7271cc40750598a9a9cbd86d1d6f79b2b99097d5244"
+      "sha256": "36175040350220dcb4b73624b5b056aa975b6fcb4a455f1e58ace0bcf7366082"
     },
     "win32-x64": {
       "file": "obscura-x86_64-windows.zip",
-      "sha256": "202e7705c30b00026dcc3d493e1d5ef4ffb436767aaf84baaec11c7ff15a1a09"
+      "sha256": "953de759aef7839876a03423cd905d64ad79a334be28bce4bc1cec642acea579"
     }
   }
 }

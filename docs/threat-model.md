@@ -157,14 +157,11 @@ proves the control works. Residual risks are named, not hidden.
   unauthenticated probes with a minimal `{status}` (no engine/version
   disclosure) and returns the full payload only when authenticated;
   `/health/live` stays open (liveness must never depend on auth).
-- **Obscura engine (NOT ENFORCEABLE, experimental-only)**: probe-verified
-  against v0.2.1 (2026-08-29) - under its Fetch interception,
-  `Fetch.fulfillRequest` is ignored (policy-denied hosts still receive
-  the request) and `route.fetch` follows redirects internally, so the
-  engine-level egress choke point cannot enforce on Obscura. The
-  experimental adapter is therefore benchmark-only (spec §17.2); the
-  deny-path tests skip with the gap named and a truth guard in CI flips
-  red when upstream fixes it. Full gap list: `docs/engines.md`.
+- **Obscura engine (NOT ENFORCEABLE, experimental-only)**: checked against v0.3.0 (2027-01-01).
+  Denied navigations are now blocked, but stylesheets and ES modules are fetched without
+  interception, so the engine-level egress choke point never sees them. The adapter is therefore
+  benchmark-only (spec §17.2). Tests in CI pin each gap and fail when upstream closes it. Full list:
+  `docs/engines.md`.
 - **No-keys local mode** is trusted single-tenant by spec; the startup
   warning is the contract with the operator.
 - **In-memory secrets**: the SecretManager registry lives in process

@@ -68,21 +68,22 @@ ref-loop success rate (deterministic), latencies are informational.
 runs without the binary, so the row appears in local runs only and the
 gate stays Chromium-only.
 
-Obscura v0.2.1 (2026-08-29, Apple Silicon dev machine, 5 iterations;
-the 30 s-per-observation cost makes deeper sampling impractical):
+Obscura v0.3.0 (2027-01-01) does not complete the row: with the service's request policy installed,
+allowed pages time out (see [engines](engines.md)). The run reports that and continues. v0.2.1 completed
+0 of 5 ref-loops. Verdict for ADR-010: **no task-success case for Obscura today**.
 
-| Engine  | sessionCreate p50/p95 | observation p50/p95 | action p50/p95 | ref-loop |
-| ------- | --------------------- | ------------------- | -------------- | -------- |
-| obscura | 1.2 / 1.7 ms          | 30247 / 30866 ms    | 0.4 / 0.5 ms   | 0/5      |
+### Browser memory
 
-The numbers are the honest §17.2 finding, and the root cause is a
-single upstream gap, not service overhead: the service always installs
-a request policy, and under Obscura's Fetch interception (a)
-`ariaSnapshot` times out at Playwright's 30 s default every call - the
-observation then falls back to a name-less scrape (hence 0/5: the loop
-selects fields by name) - and (b) denials are not enforced at all. With
-no interception, raw Obscura navigations load in ~10 ms and aria
-snapshots take 30-50 ms. Full probe details and the gap list:
-`docs/engines.md`. Verdict for ADR-010: **no task-success case for
-Obscura v0.2.1 today**; re-evaluate when upstream fixes Fetch
-interception (the CI truth guard will flag it).
+`pnpm --filter @agentbrowser/benchmarks bench:memory` opens sessions on one shared browser, each with a
+page of 3,000 rows, and adds up the browser's processes, counting shared memory once. It runs on macOS
+and Linux. Measured 2027-01-01 on an Apple Silicon development machine; three runs agreed within 4%:
+
+| Engine | 1 session | 5 sessions | 10 sessions | All closed |
+| --- | --- | --- | --- | --- |
+| playwright-chromium (headless shell) | 209 MB | 806 MB | 1555 MB | 86 MB |
+| obscura v0.3.0 | 27 MB | 65 MB | 112 MB | 109 MB |
+
+Both loaded the whole page with the same text and layout. This is one synthetic page: real sites run
+scripts, and upstream's own figures on live pages show a smaller gap (64 against 201 MB) and slower
+loading (5.2 s against 2.1 s).
+

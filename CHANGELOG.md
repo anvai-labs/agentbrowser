@@ -68,6 +68,10 @@ built by `.github/workflows/release.yml` (binaries + server tarballs on GitHub R
 
 ### Changed
 
+- **Obscura, the experimental engine, is pinned to v0.3.0.** It now loads scripts and stylesheets and
+  blocks denied pages, and used 112 MB with ten sessions open where Chromium used 1555 MB. It stays
+  benchmark-only: allowed pages do not load under a request policy, and stylesheets and modules skip it.
+  `bench:memory` repeats the comparison.
 - **Chromium now runs inside its OS sandbox on macOS and Windows**, login browser included. It ran
   without it before. Linux keeps it off with a warning until 2.0. `AGENTBROWSER_CHROMIUM_SANDBOX`
   sets it either way; there is no automatic fallback, and session diagnostics report it.
