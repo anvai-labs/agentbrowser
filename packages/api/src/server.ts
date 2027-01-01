@@ -13,6 +13,7 @@ import {
   hostHintFromHostname,
   profileHintFromEnvironment,
 } from './cdp-startup.js';
+import { clamdAddressFromEnvironment, clamdInspector } from './clamd-inspector.js';
 import {
   cdpAttachAdmission,
   FLOOR_DELEGATED_REQUIRES_OPERATOR,
@@ -214,7 +215,7 @@ export interface ServerOptions extends OperatorCdpAdmissionOptions {
   engines?: Record<string, BrowserEngine>;
   /** Download payload fetcher; injectable so tests never touch the network. */
   downloader?(url: string): Promise<{ bytes: Uint8Array; contentType: string }>;
-  /** Trusted embedding only: checks every downloaded file must pass, in order. */
+  /** Checks every downloaded file must pass, in order; default: from AGENTBROWSER_CLAMD. */
   downloadInspectors?: readonly import('./download-inspection.js').DownloadInspector[];
   /** Metrics registry exposed at /metrics; defaults to a fresh registry. */
   metrics?: MetricsRegistry;
@@ -401,6 +402,11 @@ export async function buildServer(options: ServerOptions = {}): Promise<FastifyI
     console.warn(
       '[agentbrowser] operatorCdp has no endpoint, so its debugging port is not on the floor: sessions could reach it if a policy allows loopback.'
     );
+  // clamd takes commands from anyone who can connect, so no session may.
+  const clamd = clamdAddressFromEnvironment(process.env);
+  if (clamd !== undefined && 'port' in clamd) ownPorts.add(clamd.port);
+  const downloadInspectors =
+    options.downloadInspectors ?? (clamd === undefined ? undefined : [clamdInspector(clamd)]);
   fastify.server.on('listening', () => {
     const address = fastify.server.address();
     if (address !== null && typeof address === 'object') ownPorts.add(address.port);
@@ -768,7 +774,7 @@ export async function buildServer(options: ServerOptions = {}): Promise<FastifyI
       ...(options.secretManager ? { secretManager: options.secretManager } : {}),
       ...(options.logger ? { logger: options.logger } : {}),
       ...(options.downloader ? { downloader: options.downloader } : {}),
-      ...(options.downloadInspectors ? { downloadInspectors: options.downloadInspectors } : {}),
+      ...(downloadInspectors ? { downloadInspectors } : {}),
       ...((options.defaultMode ?? process.env.AGENTBROWSER_MODE) === 'bounty'
         ? { defaultMode: 'bounty' as const }
         : {}),

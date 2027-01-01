@@ -44,6 +44,9 @@ built by `.github/workflows/release.yml` (binaries + server tarballs on GitHub R
 
 ### Added
 
+- **Downloads can be scanned with ClamAV.** Set `AGENTBROWSER_CLAMD` to a running `clamd` socket;
+  only a clean answer lets an agent use a file, and a stopped scanner refuses every download. Without
+  it the service warns at startup that downloads are not scanned.
 - **Every downloaded file passes one inspection point** before an agent can reference it. Embedders
   can supply `downloadInspectors`; anything but a clean verdict, including a scanner that fails or
   hangs, refuses the file and names the rule, in the CLI too. Results carry `scan`: `none` or
