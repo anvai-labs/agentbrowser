@@ -69,7 +69,14 @@ An engine must supply a qualified cookie replacement operation with bounded
 quiescence/cancellation behavior. The Playwright engine supplies both:
 `replaceCookies` (clear + add as one engine-owned step) and `inFlightRequests`
 (requests admitted whose response has not fully settled — a held response keeps
-the count above zero, so a late Set-Cookie cannot land on the new jar). If a failure leaves auth state uncertain, the
+the count above zero, so a late Set-Cookie cannot land on the new jar). A request
+counts until AgentBrowser's own fetch for it ends, even if its page is gone, and
+every redirect hop the browser follows counts too. Once its headers have arrived,
+a response also settles when its document goes away. Known limits: an open event
+stream can hold the count for up to 30 seconds after its page leaves; in Chromium
+a POST abandoned before its headers arrive counts until its page closes; and
+WebKit reports a `keepalive` POST as failed when its page navigates, so that one
+response can still store an old cookie. If a failure leaves auth state uncertain, the
 session cannot resume writes under its old authority. A clone fallback is allowed
 only if documented and ledger-linked, preserves accumulated budget/rate/storage
 accounting, and never turns renewal into a fresh grant. A new session id is not
