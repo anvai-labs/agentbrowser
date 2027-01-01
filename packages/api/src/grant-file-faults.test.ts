@@ -32,6 +32,8 @@ vi.mock('node:fs', async (original) => {
     },
   };
 });
+
+const says = { facts: 'click on https://shop.example' };
 const { openGrantFile } = await import('./grant-file.js');
 
 const site: AccessSubject = {
@@ -46,7 +48,12 @@ let folder = '';
 let path = '';
 let ids = 0;
 const approve = (service: GrantService) =>
-  service.decide('one', service.request(site).id, { outcome: 'approve', reach: 'always' }, 'vera');
+  service.decide(
+    'one',
+    service.request(site, says).id,
+    { outcome: 'approve', reach: 'always' },
+    'vera'
+  );
 async function start() {
   const file = await openGrantFile(path);
   return { file, service: new GrantService({ now: () => 1, newId: () => `id-${++ids}`, ...file }) };

@@ -51,7 +51,7 @@ import { type UploadGuard, uploadGuardFromEnvironment } from './upload-guard.js'
  * against FakeEngine and production runs PlaywrightChromiumEngine.
  */
 
-import { createHash, randomBytes } from 'node:crypto';
+import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import {
   RESERVED_BROWSER_ADAPTER_ID,
   type TrustedEvidenceSourceRegistry,
@@ -61,6 +61,7 @@ import type { StructuredLogger } from '@agentbrowser/core';
 import { InMemoryTracer, MetricsRegistry, type SecretManager } from '@agentbrowser/core';
 import type { BrowserEngine } from '@agentbrowser/engine';
 import { LoginBrowserError } from '@agentbrowser/engine-playwright';
+import { GrantService } from '@agentbrowser/grants';
 import { effectivePort } from '@agentbrowser/policy';
 import type { AgentCapability, SessionPolicy } from '@agentbrowser/protocol';
 import {
@@ -88,6 +89,8 @@ import Fastify from 'fastify';
 import { ArtifactAuthorizer } from './artifact-auth.js';
 import { artifactStoreFromEnvironment } from './artifact-config.js';
 import { engagementConfigFromEnvironment } from './engagement-config.js';
+import { type GrantFile, openGrantFile } from './grant-file.js';
+import { registerGrantRoutes } from './grant-routes.js';
 import {
   createHttpPublication,
   type HttpResponseDraft,
@@ -727,9 +730,25 @@ export async function buildServer(options: ServerOptions = {}): Promise<FastifyI
           : {}),
     };
   })();
+  // ADR-036: with this file, a human decides with their own key. Without it, nothing changes.
+  const grantsPath = process.env.AGENTBROWSER_GRANTS_FILE?.trim();
+  if (grantsPath && operatorKeys === undefined) {
+    await journalSet?.close();
+    throw new Error(
+      'AGENTBROWSER_GRANTS_FILE requires AGENTBROWSER_OPERATOR_KEYS_FILE: without an operator key nobody could approve anything'
+    );
+  }
+  let grantFile: GrantFile | undefined;
   let service: AgentBrowserService;
+  let grants: GrantService | undefined;
   try {
+    if (grantsPath) {
+      grantFile = await openGrantFile(grantsPath);
+      const { journal, restored } = grantFile;
+      grants = new GrantService({ now: Date.now, newId: randomUUID, journal, restored });
+    }
     service = new AgentBrowserService({
+      ...(grants !== undefined ? { grants } : {}),
       ...(serviceJournal !== undefined ? { operationJournal: serviceJournal.journal } : {}),
       ...(historyJournals.length > 0 ? { historyJournals } : {}),
       ...(refusedHistory.length > 0 ? { refusedHistoryNamespaces: refusedHistory } : {}),
@@ -811,7 +830,8 @@ export async function buildServer(options: ServerOptions = {}): Promise<FastifyI
       ...(options.applicationAdapters ? { applicationAdapters: options.applicationAdapters } : {}),
     });
   } catch (error) {
-    // A service that never existed cannot close the journal it was given.
+    // A service that never existed cannot close the files it was given.
+    grantFile?.close();
     await journalSet?.close();
     throw error;
   }
@@ -821,6 +841,7 @@ export async function buildServer(options: ServerOptions = {}): Promise<FastifyI
       await service.shutdown();
     } finally {
       // The journal outlives every session's terminal write; closed last.
+      grantFile?.close();
       await journalSet?.close();
     }
   });
@@ -1228,6 +1249,16 @@ export async function buildServer(options: ServerOptions = {}): Promise<FastifyI
         }
         return principal;
       };
+
+      registerGrantRoutes(v1, grants, (request) => {
+        const principal = principals.get(request);
+        if (principal?.tenant === undefined) throw new ServiceError(...FLOOR_OPERATOR_REQUIRED);
+        const { tenant, actor } = principal;
+        if (actor !== 'human-operator') return { tenant };
+        // Tells several operators' keys apart in the record, without the key.
+        const key = (request.headers.authorization ?? '').slice('Bearer '.length);
+        return { tenant, approver: `operator-key:${sha256Hex(key).slice(0, 12)}` };
+      });
 
       // T10 M2: export one of the caller's engagement ledgers as NDJSON (the
       // file, verbatim, so it verifies offline). Same credential rule as the
@@ -1772,6 +1803,8 @@ export async function buildServer(options: ServerOptions = {}): Promise<FastifyI
         });
       };
       type RouteMeta = {
+        /** Reads or decides a reviewed action. */
+        review?: boolean;
         capability?: AgentCapability;
         safe?: boolean;
         terminal?: 'retained-resource';
@@ -1856,7 +1889,12 @@ export async function buildServer(options: ServerOptions = {}): Promise<FastifyI
                 );
               return httpPublication.sendUncontrolled(request, reply, await handler(input));
             }
-            const principal = principals.get(request);
+            const caller = principals.get(request);
+            // ADR-036: the human reviews with their own key, in the session's operator seat.
+            const principal =
+              meta.review && grants !== undefined && caller?.actor === 'human-operator'
+                ? { actor: 'operator' as const, tenant: caller.tenant }
+                : caller;
             if (!principal) throw new ServiceError('FORBIDDEN', 'Session authority does not match');
             const mutation =
               request.method === 'DELETE' || (request.method === 'POST' && meta.safe !== true);
@@ -2235,7 +2273,11 @@ export async function buildServer(options: ServerOptions = {}): Promise<FastifyI
           throw new ServiceError(...FLOOR_OPERATOR_REQUIRED);
         requireOwnership(sessionId, tenantOf(request));
         const nonAct = await service.getApprovalKind(sessionId, tokenId);
-        if (nonAct !== undefined && request.principal?.actor !== 'human-operator')
+        // Where a human decides with their own key (ADR-036), no other key reviews an action.
+        if (
+          (nonAct !== undefined || grants !== undefined) &&
+          request.principal?.actor !== 'human-operator'
+        )
           throw new ServiceError(...FLOOR_OPERATOR_REQUIRED);
         return nonAct;
       };
@@ -2252,7 +2294,7 @@ export async function buildServer(options: ServerOptions = {}): Promise<FastifyI
           const disclosure = await service.prepareApprovalDisclosureInScope(sessionId, tokenId);
           return responseDraft(disclosure.view, 200, { assertCurrent: disclosure.assertCurrent });
         },
-        { operatorRoute: true }
+        { operatorRoute: true, review: true }
       );
       on(
         'POST',
@@ -2287,7 +2329,7 @@ export async function buildServer(options: ServerOptions = {}): Promise<FastifyI
           );
           return responseDraft(disclosure.view, 200, { assertCurrent: disclosure.assertCurrent });
         },
-        { operatorRoute: true }
+        { operatorRoute: true, review: true }
       );
 
       // TD-BROWSER-16 phase 5 (ADR-025 §5): the operator-granted action

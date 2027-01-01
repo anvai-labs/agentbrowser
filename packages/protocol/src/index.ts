@@ -18,6 +18,7 @@ export * from './errors.js';
 export * from './event-replay.js';
 export * from './extraction.js';
 export * from './form-mapping.js';
+export * from './grants.js';
 export * from './interaction-guidance.js';
 export * from './journal-lookup.js';
 export * from './mode-profile.js';

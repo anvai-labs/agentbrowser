@@ -1,6 +1,8 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import { type AccessSubject, GrantService, type GrantServiceOptions } from './grant-service.js';
 
+const says = { facts: 'click on https://shop.example' };
+
 let now = 0;
 let ids = 0;
 const create = (options: Partial<GrantServiceOptions> = {}) =>
@@ -34,7 +36,7 @@ const approve = (
 ) =>
   service.decide(
     subject.tenant,
-    service.request(subject).id,
+    service.request(subject, says).id,
     { outcome: 'approve', reach, ...(expiresInMs !== undefined ? { expiresInMs } : {}) },
     'vera'
   );
@@ -47,33 +49,33 @@ beforeEach(() => {
 describe('GrantService requests', () => {
   it('gives no access until a human approves', () => {
     const service = create();
-    expect(service.request(site)).toMatchObject({ status: 'pending' });
+    expect(service.request(site, says)).toMatchObject({ status: 'pending' });
     expect(service.take(site)).toBeUndefined();
   });
 
   it('answers the same question with the same request, and a denial stays denied', () => {
     const service = create();
-    const first = service.request(site);
-    expect(service.request({ ...site })).toBe(first);
+    const first = service.request(site, says);
+    expect(service.request({ ...site }, says)).toBe(first);
     service.decide('one', first.id, { outcome: 'deny' }, 'vera');
-    expect(service.request(site)).toMatchObject({ id: first.id, status: 'denied' });
+    expect(service.request(site, says)).toMatchObject({ id: first.id, status: 'denied' });
     expect(service.take(site)).toBeUndefined();
   });
 
   it('asks anew for another port, session or policy', () => {
     const service = create();
-    const first = service.request(site).id;
+    const first = service.request(site, says).id;
     for (const other of [
       { ...site, sessionId: 's2' },
       { ...site, chain: 'p2' },
       { ...site, resource: { kind: 'destination', host: 'localhost', port: 5432 } as const },
     ])
-      expect(service.request(other).id).not.toBe(first);
+      expect(service.request(other, says).id).not.toBe(first);
   });
 
   it('is decided once', () => {
     const service = create();
-    const { id } = service.request(site);
+    const { id } = service.request(site, says);
     service.decide('one', id, { outcome: 'approve', reach: 'once' }, 'vera');
     expect(code(() => service.decide('one', id, { outcome: 'deny' }, 'vera'))).toBe(
       'ALREADY_DECIDED'
@@ -82,8 +84,8 @@ describe('GrantService requests', () => {
 
   it('hides another tenant completely', () => {
     const service = create();
-    const { id } = service.request(site);
-    const grant = approve(service, click, 'session');
+    const { id } = service.request(site, says);
+    const grant = approve(service, click, 'once');
     expect(service.listRequests('two')).toEqual([]);
     expect(service.listGrants('two')).toEqual([]);
     expect(code(() => service.getRequest('two', id))).toBe('NOT_FOUND');
@@ -94,37 +96,37 @@ describe('GrantService requests', () => {
 
   it('expires, and cannot be approved afterwards', () => {
     const service = create({ requestTtlMs: 100 });
-    const { id } = service.request(site);
+    const { id } = service.request(site, says);
     now += 100;
     expect(code(() => service.decide('one', id, { outcome: 'approve', reach: 'once' }, 'v'))).toBe(
       'NOT_FOUND'
     );
-    expect(service.request(site).id).not.toBe(id);
+    expect(service.request(site, says).id).not.toBe(id);
   });
 
   it('keeps an answer for a full period after the decision', () => {
     const service = create({ requestTtlMs: 100 });
-    const denied = service.request(site).id;
-    const approved = service.request(click).id;
+    const denied = service.request(site, says).id;
+    const approved = service.request(click, says).id;
     now += 99;
     service.decide('one', denied, { outcome: 'deny' }, 'vera');
-    service.decide('one', approved, { outcome: 'approve', reach: 'session' }, 'vera');
+    service.decide('one', approved, { outcome: 'approve', reach: 'once' }, 'vera');
     now += 99;
-    expect(service.request(site)).toMatchObject({ id: denied, status: 'denied' });
+    expect(service.request(site, says)).toMatchObject({ id: denied, status: 'denied' });
     expect(service.getRequest('one', approved).status).toBe('approved');
     now += 1;
-    expect(service.request(site).status).toBe('pending');
+    expect(service.request(site, says).status).toBe('pending');
   });
 
   it('does not let one tenant use up the room of another', () => {
     const service = create({ maxRequestsPerTenant: 2 });
     const other = { ...site, tenant: 'two', sessionId: 't1' };
-    const answered = service.request(other).id;
+    const answered = service.request(other, says).id;
     approve(service, other, 'session');
-    for (const sessionId of ['s1', 's2']) service.request({ ...site, sessionId });
-    expect(code(() => service.request({ ...site, sessionId: 's3' }))).toBe('QUOTA_EXCEEDED');
+    for (const sessionId of ['s1', 's2']) service.request({ ...site, sessionId }, says);
+    expect(code(() => service.request({ ...site, sessionId: 's3' }, says))).toBe('QUOTA_EXCEEDED');
     expect(service.getRequest('two', answered).status).toBe('approved');
-    expect(service.request({ ...other, sessionId: 't2' }).status).toBe('pending');
+    expect(service.request({ ...other, sessionId: 't2' }, says).status).toBe('pending');
   });
 
   it('limits one session without blocking another', () => {
@@ -134,20 +136,20 @@ describe('GrantService requests', () => {
       sessionId,
       resource: { kind: 'destination', host: 'localhost', port },
     });
-    service.request(at('s1', 1));
-    const denied = service.request(at('s1', 2));
+    service.request(at('s1', 1), says);
+    const denied = service.request(at('s1', 2), says);
     service.decide('one', denied.id, { outcome: 'deny' }, 'vera');
-    expect(code(() => service.request(at('s1', 3)))).toBe('QUOTA_EXCEEDED');
-    expect(service.request(at('s2', 3)).status).toBe('pending');
+    expect(code(() => service.request(at('s1', 3), says))).toBe('QUOTA_EXCEEDED');
+    expect(service.request(at('s2', 3), says).status).toBe('pending');
   });
 
   it('makes room by forgetting answered requests, never open ones', () => {
     const service = create({ maxRequests: 2 });
-    const open = service.request(site);
-    approve(service, click, 'session');
-    service.request({ ...site, sessionId: 's2' });
+    const open = service.request(site, says);
+    approve(service, click, 'once');
+    service.request({ ...site, sessionId: 's2' }, says);
     expect(service.getRequest('one', open.id)).toBe(open);
-    expect(code(() => service.request({ ...site, sessionId: 's3' }))).toBe('QUOTA_EXCEEDED');
+    expect(code(() => service.request({ ...site, sessionId: 's3' }, says))).toBe('QUOTA_EXCEEDED');
     expect(service.take(click)).toBeDefined();
   });
 });
@@ -158,7 +160,7 @@ describe('GrantService grants', () => {
     approve(service, site, 'once');
     expect(service.take(site)).toMatchObject({ reach: 'once', decidedBy: 'vera' });
     expect(service.take(site)).toBeUndefined();
-    expect(service.request(site).status).toBe('pending');
+    expect(service.request(site, says).status).toBe('pending');
   });
 
   it('keeps a session grant to its session, host and port', () => {
@@ -187,7 +189,7 @@ describe('GrantService grants', () => {
 
   it('voids an action grant when the policy changes, but not a destination grant', () => {
     const service = create();
-    approve(service, click, 'session');
+    approve(service, click, 'once');
     approve(service, site, 'session');
     expect(service.take({ ...click, chain: 'p2' })).toBeUndefined();
     expect(service.take({ ...site, chain: 'p2' })).toBeDefined();
@@ -218,13 +220,14 @@ describe('GrantService grants', () => {
 
   it('refuses decisions that it could not keep', () => {
     const service = create({ maxGrantTtlMs: 1000 });
-    expect(code(() => approve(service, click, 'always'))).toBe('INVALID');
+    for (const reach of ['session', 'always'] as const)
+      expect(code(() => approve(service, click, reach))).toBe('INVALID');
     for (const lifetime of [0, -1, 1.5, Number.NaN, 1001])
       expect(code(() => approve(service, site, 'session', lifetime))).toBe('INVALID');
     expect(code(() => approve(service, site, 'forever' as 'always'))).toBe('INVALID');
     expect(service.listGrants('one')).toEqual([]);
     // A refused decision leaves the request open.
-    expect(service.request(site).status).toBe('pending');
+    expect(service.request(site, says).status).toBe('pending');
   });
 
   it.each([
@@ -234,13 +237,13 @@ describe('GrantService grants', () => {
     { kind: 'destination', host: 'localhost', port: 0 },
     { kind: 'action', fingerprint: '' },
   ] as const)('refuses a resource it could confuse: %j', (resource) => {
-    expect(code(() => create().request({ ...site, resource }))).toBe('INVALID');
+    expect(code(() => create().request({ ...site, resource }, says))).toBe('INVALID');
   });
 
   it('is not changed by a caller that edits its input or a result', () => {
     const service = create();
     const resource = { kind: 'destination' as const, host: 'localhost', port: 3000 };
-    const request = service.request({ ...site, resource });
+    const request = service.request({ ...site, resource }, says);
     resource.port = 22;
     expect(request.resource).toMatchObject({ port: 3000 });
     expect(Object.isFrozen(request) && Object.isFrozen(request.resource)).toBe(true);

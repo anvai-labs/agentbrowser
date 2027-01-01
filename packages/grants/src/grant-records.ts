@@ -1,4 +1,10 @@
-import { copySubject, type Grant, GrantError, type GrantRecord } from './grant-service.js';
+import {
+  copySubject,
+  copySummary,
+  type Grant,
+  GrantError,
+  type GrantRecord,
+} from './grant-service.js';
 
 /**
  * Decisions as text: one JSON value per line, after a line that names the format.
@@ -24,9 +30,10 @@ function checkedGrant(input: Grant): Grant {
     expiresAt === undefined ? reach === 'always' : Number.isFinite(expiresAt)
   );
   const subject = copySubject(input);
-  requireAll(reach !== 'always' || subject.resource.kind === 'destination');
+  requireAll(reach === 'once' || subject.resource.kind === 'destination');
   return Object.freeze({
     ...subject,
+    summary: copySummary(input.summary),
     id,
     reach,
     decidedBy,
@@ -47,7 +54,8 @@ function checkedRecord(record: GrantRecord): GrantRecord {
   if (record.type === 'denied') {
     const { type, requestId } = record;
     requireAll(isText(requestId));
-    return { type, requestId, subject: copySubject(record.subject), decidedBy, at };
+    const subject = copySubject(record.subject);
+    return { type, requestId, subject, summary: copySummary(record.summary), decidedBy, at };
   }
   const { type, grantId, tenant } = record;
   requireAll(type === 'revoked', isText(grantId), isText(tenant));

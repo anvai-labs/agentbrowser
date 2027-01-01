@@ -7,6 +7,8 @@ import {
   GrantService,
 } from './grant-service.js';
 
+const says = { facts: 'click on https://shop.example' };
+
 const site = (port: number, tenant = 'one'): AccessSubject => ({
   tenant,
   sessionId: 's1',
@@ -52,7 +54,7 @@ const approve = (
 ) =>
   service.decide(
     subject.tenant,
-    service.request(subject).id,
+    service.request(subject, says).id,
     { outcome: 'approve', reach, ...(expiresInMs ? { expiresInMs } : {}) },
     'vera'
   );
@@ -72,7 +74,7 @@ describe('grants across a restart', () => {
     approve(before, site(1), 'always');
     approve(before, site(2), 'session');
     approve(before, site(3), 'once');
-    before.decide('one', before.request(site(4)).id, { outcome: 'deny' }, 'vera');
+    before.decide('one', before.request(site(4), says).id, { outcome: 'deny' }, 'vera');
     const after = world.start();
     expect(after.listGrants('one')).toHaveLength(1);
     expect(after.take({ ...site(1), sessionId: 's9' })).toMatchObject({ decidedBy: 'vera' });
@@ -100,7 +102,7 @@ describe('a record that cannot be written', () => {
     const service = world.start();
     world.fail(true);
     expect(errorOf(() => approve(service, site(1), 'always'))?.code).toBe('NOT_RECORDED');
-    const { id } = service.request(site(1));
+    const { id } = service.request(site(1), says);
     expect(errorOf(() => service.decide('one', id, { outcome: 'deny' }, 'vera'))?.code).toBe(
       'NOT_RECORDED'
     );

@@ -2,7 +2,7 @@
  * The file behind human decisions (ADR-036 section 5). Only its owner can read it, records
  * are only ever added, and each is on disk before the decision takes effect. A file that is
  * damaged, shared or replaced is refused: it is the one record of who authorized what.
- * One server per file: a second one is noticed only when it writes.
+ * One server per file: a revocation in one would not reach another.
  */
 import {
   closeSync,
@@ -13,9 +13,10 @@ import {
   lstatSync,
   openSync,
   readSync,
+  realpathSync,
   writeSync,
 } from 'node:fs';
-import { dirname, isAbsolute } from 'node:path';
+import { basename, dirname, isAbsolute, join } from 'node:path';
 import { PrivateFileError, writePrivateFile } from '@agentbrowser/core/private-file';
 import {
   encodeGrantRecord,
@@ -25,6 +26,7 @@ import {
   type GrantRecord,
   replayGrants,
 } from '@agentbrowser/grants';
+import { lockFile } from './file-lock.js';
 
 export interface GrantFile {
   readonly journal: GrantJournal;
@@ -135,6 +137,24 @@ class FileJournal implements GrantJournal {
 
 export async function openGrantFile(path: string): Promise<GrantFile> {
   if (!isAbsolute(path)) throw new Error('The grant file needs an absolute path');
+  // The lock is beside the file, under its real folder: one file has one lock.
+  const unlock = await lockFile(join(realpathSync(dirname(path)), basename(path)));
+  try {
+    const file = await openLocked(path);
+    return {
+      ...file,
+      close: () => {
+        file.close();
+        unlock();
+      },
+    };
+  } catch (error) {
+    unlock();
+    throw error;
+  }
+}
+
+async function openLocked(path: string): Promise<GrantFile> {
   await createIfMissing(path);
   // O_NONBLOCK: a pipe with this name must be refused, not waited for. No O_APPEND: on
   // Windows that takes away the right to remove a failed record.
