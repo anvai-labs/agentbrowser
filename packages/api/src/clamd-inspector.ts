@@ -9,8 +9,7 @@ import { isAbsolute } from 'node:path';
 import type { DownloadInspector, DownloadVerdict } from './download-inspection.js';
 
 export type ClamdAddress =
-  | { readonly path: string }
-  | { readonly host: string; readonly port: number };
+  { readonly path: string } | { readonly host: string; readonly port: number };
 
 const CHUNK_BYTES = 64 * 1024;
 const MAX_REPLY_BYTES = 4096;

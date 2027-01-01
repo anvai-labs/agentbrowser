@@ -24,13 +24,7 @@ import type { PolicyDecision } from '@agentbrowser/protocol';
 
 /** Trusted startup admission, separate from the request's boolean selector. */
 export type CdpAttachAdmission =
-  | 'allowed'
-  | 'disabled'
-  | 'egress'
-  | 'hosted'
-  | 'multi_tenant'
-  | 'local_only'
-  | 'auth_required';
+  'allowed' | 'disabled' | 'egress' | 'hosted' | 'multi_tenant' | 'local_only' | 'auth_required';
 export interface OperatorCdpAdmissionOptions {
   operatorCdp?: Readonly<{ allowUnenforcedEgress: boolean; endpoint?: string }>;
   deploymentMode?: 'local' | 'hosted';

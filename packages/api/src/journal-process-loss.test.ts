@@ -81,7 +81,7 @@ async function runChild(
   });
   const exited = once(child, 'exit');
   const viaFile = (async () => {
-    for (;;) {
+    while (true) {
       if (existsSync(signalFile)) {
         try {
           return [JSON.parse(readFileSync(signalFile, 'utf8'))];
@@ -109,7 +109,7 @@ function rows(store: string): Row[] {
   // Right after a SIGKILL the orphaned storage child can still hold the store's lock; it exits
   // when it notices its parent is gone. A locked read is a wait, never a failure.
   const deadline = Date.now() + 10_000;
-  for (;;) {
+  while (true) {
     let database: DatabaseSync | undefined;
     try {
       database = new DatabaseSync(join(store, 'journal.sqlite'), { readOnly: true });

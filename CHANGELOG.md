@@ -111,6 +111,15 @@ built by `.github/workflows/release.yml` (binaries + server tarballs on GitHub R
 - A policy whose conditions are always false (for example, a misspelled attribute behind `has`) refuses
   startup. The `Session` and `Host` attributes that were never supplied left the schema.
 
+### Changed — dependencies
+
+- **Security fixes from upstream:** `fastify` 5.12.10 (GHSA-7qrp-hgc9-5878); `ws` 8.23.4, whose
+  releases since 8.22.1 fix several remote denial-of-service bugs; and `mkdocs-material` 9.8.3, which
+  only builds the docs site.
+- Cedar moves to 4.16.0 with its packaged WebAssembly file re-pinned by hash. `re2js`, `tldts`,
+  `commander`, `ajv`, the GitHub Actions and the Docker build stage (Node 24.24.0) move too.
+- **Playwright stays at 1.64.1**, because later Docker base images ship Node 26.
+
 ## [1.35.1] — 2026-11-10
 
 ### Fixed

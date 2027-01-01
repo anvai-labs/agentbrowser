@@ -205,7 +205,7 @@ async function waitForHealth(
   timeoutMs: number
 ): Promise<boolean> {
   const deadline = now() + timeoutMs;
-  for (;;) {
+  while (true) {
     if (await probeOnce()) {
       return true;
     }

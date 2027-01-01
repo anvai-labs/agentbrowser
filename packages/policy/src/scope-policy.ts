@@ -476,7 +476,7 @@ export class EngagementScopePolicy {
     const enqueuedAt = this.now();
     let waited = false;
     const turn = this.paceQueue.then(async () => {
-      for (;;) {
+      while (true) {
         // A stopped scope admits nothing; the caller's re-check denies.
         if (this.stopped !== undefined) {
           waited = true;

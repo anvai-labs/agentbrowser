@@ -46,8 +46,7 @@ export interface ValidationIssue {
 }
 
 export type Validated<T> =
-  | { ok: true; value: T; warnings?: string[] }
-  | { ok: false; issues: ValidationIssue[] };
+  { ok: true; value: T; warnings?: string[] } | { ok: false; issues: ValidationIssue[] };
 
 const sessionRequest = TypeCompiler.Compile(SessionRequestSchema);
 const scopeAmendment = TypeCompiler.Compile(ScopeAssetAmendmentSchema);

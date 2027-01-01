@@ -71,11 +71,7 @@ export interface GrantJournal {
 }
 
 export type GrantErrorCode =
-  | 'NOT_FOUND'
-  | 'ALREADY_DECIDED'
-  | 'INVALID'
-  | 'QUOTA_EXCEEDED'
-  | 'NOT_RECORDED';
+  'NOT_FOUND' | 'ALREADY_DECIDED' | 'INVALID' | 'QUOTA_EXCEEDED' | 'NOT_RECORDED';
 
 export class GrantError extends Error {
   constructor(

@@ -15,8 +15,7 @@ export function engagementChainHash(prev: string, body: string): string {
 }
 
 export type LedgerVerification =
-  | { ok: true; records: number; closed: boolean }
-  | { ok: false; seq: number; reason: string };
+  { ok: true; records: number; closed: boolean } | { ok: false; seq: number; reason: string };
 
 /**
  * Recomputes the chain and requires each line in canonical form. Detects edits, removals,

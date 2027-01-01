@@ -284,11 +284,7 @@ export interface EngineCapabilities {
  * Observation mode
  */
 export type ObservationMode =
-  | 'interactive'
-  | 'content'
-  | 'accessibility'
-  | 'compact_dom'
-  | 'visual';
+  'interactive' | 'content' | 'accessibility' | 'compact_dom' | 'visual';
 
 /**
  * Action type
@@ -499,12 +495,7 @@ export interface ElementChange {
  * Action effect classification
  */
 export type ActionEffect =
-  | 'read'
-  | 'write-local'
-  | 'external-message'
-  | 'transaction'
-  | 'account-security'
-  | 'destructive';
+  'read' | 'write-local' | 'external-message' | 'transaction' | 'account-security' | 'destructive';
 
 /**
  * ADR-015: the engine package's result interface used to carry this same

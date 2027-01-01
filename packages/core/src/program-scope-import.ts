@@ -132,8 +132,7 @@ function parseText(input: string): RawEntry[] {
 }
 
 type Classified =
-  | { ok: true; pattern: string; path?: string; scheme?: string }
-  | { ok: false; reason: string };
+  { ok: true; pattern: string; path?: string; scheme?: string } | { ok: false; reason: string };
 
 const DEFAULT_PORTS: Record<string, string> = { http: '80', https: '443' };
 

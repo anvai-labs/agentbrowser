@@ -224,7 +224,7 @@ export const TASKS: TaskDefinition[] = [
         const seen: string[] = [];
         let cursor: number | undefined;
 
-        for (;;) {
+        while (true) {
           const page = await ctx.service.observe(ctx.sessionId, ctx.pageId, {
             maxElements: pageSize,
             ...(cursor !== undefined ? { continueFrom: cursor } : {}),

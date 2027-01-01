@@ -2,7 +2,7 @@ import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { setTimeout as sleep } from 'node:timers/promises';
+import { setImmediate as nextTurn, setTimeout as sleep } from 'node:timers/promises';
 import type { SecretManager } from '@agentbrowser/core';
 import { GrantListSchema, GrantRequestListSchema } from '@agentbrowser/protocol';
 import { FakeEngine } from '@agentbrowser/testkit';
@@ -261,6 +261,9 @@ describe('sessions whose actions are reviewed', () => {
         },
         payload,
       });
+      // The session stays busy until the response has finished. A client on a socket is always
+      // a turn behind that; inject() is not.
+      await nextTurn();
       return { status: response.statusCode, body: response.json() };
     };
     const { sessionId } = (

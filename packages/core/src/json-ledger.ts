@@ -5,9 +5,7 @@ export interface JsonLedgerOptions {
 }
 
 export type JsonLedgerScanDecision<T> =
-  | { action: 'skip' }
-  | { action: 'stop' }
-  | { action: 'emit'; value: T };
+  { action: 'skip' } | { action: 'stop' } | { action: 'emit'; value: T };
 
 export interface JsonLedgerWindow {
   oldestSeq: number;

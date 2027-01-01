@@ -14,11 +14,7 @@ import { VisualAuditError } from '@agentbrowser/engagement';
  * itself is never independent evidence (see finding-confirmation.ts). ZAP's "Confirmed" means a
  * scanner USER confirmed it inside ZAP, hence the explicit name. */
 export type ScannerConfidence =
-  | 'false-positive'
-  | 'low'
-  | 'medium'
-  | 'high'
-  | 'confirmed-by-scanner-user';
+  'false-positive' | 'low' | 'medium' | 'high' | 'confirmed-by-scanner-user';
 
 export interface ScannerFinding {
   pluginId: number;
@@ -182,7 +178,7 @@ export class ZapClient {
       throw new VisualAuditError('SCANNER_UNAVAILABLE', 'ZAP did not return a scan id');
     }
     const deadline = Date.now() + this.pollBudgetMs;
-    for (;;) {
+    while (true) {
       const status = await this.zapCall<{ status: string }>('/JSON/ascan/view/status/', {
         scanId: String(scanId),
       });
