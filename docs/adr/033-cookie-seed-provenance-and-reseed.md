@@ -72,11 +72,21 @@ quiescence/cancellation behavior. The Playwright engine supplies both:
 the count above zero, so a late Set-Cookie cannot land on the new jar). A request
 counts until AgentBrowser's own fetch for it ends, even if its page is gone, and
 every redirect hop the browser follows counts too. Once its headers have arrived,
-a response also settles when its document goes away. Known limits: an open event
-stream can hold the count for up to 30 seconds after its page leaves; in Chromium
-a POST abandoned before its headers arrive counts until its page closes; and
-WebKit reports a `keepalive` POST as failed when its page navigates, so that one
-response can still store an old cookie. If a failure leaves auth state uncertain, the
+a response also settles when its document goes away. A request that arrives during
+the replacement waits, then reads the new jar instead of the cookies it carried.
+
+The browser may keep sending a `keepalive` or beacon request after reporting it
+lost, and nothing tells it apart from a cancelled one. Any request the browser
+sent and reported lost therefore counts for another 20 seconds; a page that keeps
+abandoning requests can hold off a replacement until it is closed. Known limits: a
+server that answers such a request later than that can still store an old cookie;
+an open event stream can hold the count for up to 30 seconds after its page
+leaves; and in Chromium a POST abandoned before its headers arrive counts until
+20 seconds after its page closes. Firefox and WebKit do not report service-worker
+requests, so a session that allows service workers there refuses the replacement
+with `reseed.service-workers`. An engine that refuses before touching the jar says
+so, and the session keeps its old login and scope; approvals and leases already
+invalidated stay invalid. If a failure leaves auth state uncertain, the
 session cannot resume writes under its old authority. A clone fallback is allowed
 only if documented and ledger-linked, preserves accumulated budget/rate/storage
 accounting, and never turns renewal into a fresh grant. A new session id is not

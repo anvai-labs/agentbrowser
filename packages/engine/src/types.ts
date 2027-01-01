@@ -536,7 +536,8 @@ export interface EngineSession {
    * step. Callers gate this behind network quiescence (see inFlightRequests)
    * and must refuse (never silently skip) when the engine omits it. A failed
    * call may leave the jar cleared: the caller stops the session's authority
-   * rather than replaying under old cookies.
+   * rather than replaying under old cookies. An EngineError whose details carry
+   * `jarUnchanged: true` refused before touching the jar.
    */
   replaceCookies?(cookies: NormalizedCookie[]): Promise<void>;
 

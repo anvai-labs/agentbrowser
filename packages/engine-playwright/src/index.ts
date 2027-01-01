@@ -92,6 +92,11 @@ const redirectGuards = new WeakMap<BrowserContext, BodyRedirectGuard>();
 const pageFetchLanes = new WeakMap<BrowserContext, PageFetchLane>();
 
 const inFlightByContext = new WeakMap<BrowserContext, InFlightRequests>();
+/** Contexts whose service workers run, in a browser that does not report their requests. */
+const hiddenWorkerRequests = new WeakSet<BrowserContext>();
+
+const withoutCookies = (headers: Record<string, string>): Record<string, string> =>
+  Object.fromEntries(Object.entries(headers).filter(([name]) => name.toLowerCase() !== 'cookie'));
 
 /**
  * Each routed context's admission gate (ADR-033 review F1): a cookie
@@ -2017,6 +2022,8 @@ export class PlaywrightChromiumEngine implements BrowserEngine {
           ? { serviceWorkers: 'block' as const }
           : {}),
       });
+      if (options.allowServiceWorkers === true && browser.browserType().name() !== 'chromium')
+        hiddenWorkerRequests.add(context);
       disconnectObserver = new SessionDisconnectObserver(browser, context);
       assertSessionConnected(disconnectObserver);
       this.requireOpen();
@@ -2830,10 +2837,12 @@ export class PlaywrightChromiumEngine implements BrowserEngine {
 
       // Already counted (see the route registration below), so whichever way the
       // interleaving goes, it is visible to the drain or parked behind the gate.
-      if (admission.frozen !== null) {
+      const wasParked = admission.frozen !== null;
+      if (wasParked) {
         admission.parked.add(request);
         try {
-          await admission.frozen;
+          // A loop: another replacement may have frozen again meanwhile.
+          while (admission.frozen !== null) await admission.frozen;
         } finally {
           admission.parked.delete(request);
         }
@@ -2884,9 +2893,11 @@ export class PlaywrightChromiumEngine implements BrowserEngine {
         // Method and headers ride along so engagement-scope rules can
         // enforce methods and identity bindings; redirect hops reuse the
         // original request's headers (a redirect re-issues them).
-        const originalHeaders = egress.headersForRequest
-          ? await request.allHeaders()
-          : request.headers();
+        const capturedHeaders =
+          egress.headersForRequest || wasParked ? await request.allHeaders() : request.headers();
+        // The browser attached its cookies before the request was parked. Drop
+        // them: a fetch without a cookie header reads the current jar.
+        const originalHeaders = wasParked ? withoutCookies(capturedHeaders) : capturedHeaders;
         const override = headersFor(hostname, originalHeaders);
         const requestHeaders = override ?? originalHeaders;
         let initiatorHost: string | undefined;
@@ -3019,8 +3030,8 @@ export class PlaywrightChromiumEngine implements BrowserEngine {
           maxRedirects: 0,
           ...(probeClaim !== undefined
             ? { headers: stripNonce(requestHeaders) }
-            : override !== undefined
-              ? { headers: override }
+            : override !== undefined || wasParked
+              ? { headers: requestHeaders }
               : {}),
           ...(crossOriginPostData != null && crossOriginPostData.length > 0
             ? { postData: crossOriginPostData }
@@ -3113,19 +3124,17 @@ export class PlaywrightChromiumEngine implements BrowserEngine {
                 )
               );
             }
-            if (egress.headersForRequest || bodyDropped) {
-              const crossOrigin = new URL(currentUrl).origin !== absolute.origin;
-              redirectHeaders = Object.fromEntries(
-                Object.entries(redirectHeaders).filter(([name]) => {
-                  const lower = name.toLowerCase();
-                  return (
-                    lower !== 'cookie' &&
-                    lower !== 'host' &&
-                    !(crossOrigin && (lower === 'authorization' || lower === 'proxy-authorization'))
-                  );
-                })
-              );
-            }
+            const crossOrigin = new URL(currentUrl).origin !== absolute.origin;
+            redirectHeaders = Object.fromEntries(
+              Object.entries(redirectHeaders).filter(([name]) => {
+                const lower = name.toLowerCase();
+                return (
+                  lower !== 'cookie' &&
+                  lower !== 'host' &&
+                  !(crossOrigin && (lower === 'authorization' || lower === 'proxy-authorization'))
+                );
+              })
+            );
             // Independent redirect credential/body hygiene remains mandatory
             // even when this destination needs no marker-policy override.
             const hopOverride = headersFor(absolute.hostname, redirectHeaders);
@@ -3165,12 +3174,9 @@ export class PlaywrightChromiumEngine implements BrowserEngine {
                   maxRetries: 0,
                 })
               : await route.fetch({
-                  // A probe always re-issues explicit headers: an omitted set
-                  // would let route.fetch replay the browser's original
-                  // headers — nonce included — on the hop.
-                  ...(egress.headersForRequest || probeClaim !== undefined
-                    ? { headers: hopRequestHeaders }
-                    : {}),
+                  // Always explicit: an omitted set would replay the browser's
+                  // original headers on the hop, another host's cookies included.
+                  headers: hopRequestHeaders,
                   url: absolute.toString(),
                   method: nextMethod,
                   maxRedirects: 0,
@@ -3719,6 +3725,7 @@ class PlaywrightSession implements EngineSession {
    * reseeds on its handoff lock).
    */
   async replaceCookies(cookies: NormalizedCookie[]): Promise<void> {
+    this.assertRequestsVisible();
     const admission = admissionByContext.get(this.context);
     const inFlight = inFlightByContext.get(this.context)?.requests;
     if (admission === undefined || inFlight === undefined) {
@@ -3727,7 +3734,7 @@ class PlaywrightSession implements EngineSession {
       if (cookies.length > 0) await this.context.addCookies(playwrightCookieWrite(cookies));
       return;
     }
-    if (admission.frozen !== null) await admission.frozen; // never two writers
+    while (admission.frozen !== null) await admission.frozen; // never two writers
     admission.frozen = new Promise((resolve) => {
       admission.release = resolve;
     });
@@ -3744,8 +3751,8 @@ class PlaywrightSession implements EngineSession {
           throw new EngineError(
             'ACTION_TIMEOUT',
             'In-flight requests did not settle for the cookie replacement',
-            false,
-            { rule: 'reseed.drain' }
+            true,
+            { rule: 'reseed.drain', jarUnchanged: true }
           );
         await new Promise((resolve) => setTimeout(resolve, 10));
       }
@@ -3780,14 +3787,25 @@ class PlaywrightSession implements EngineSession {
         clearTimeout(writeTimer);
       }
     } finally {
-      release?.();
       admission.frozen = null;
       admission.release = null;
+      release?.();
     }
+  }
+
+  private assertRequestsVisible(): void {
+    if (hiddenWorkerRequests.has(this.context))
+      throw new EngineError(
+        'ENGINE_UNSUPPORTED',
+        'This browser hides service-worker requests, so an old login could overwrite the new cookies. Use Chromium, or a session without service workers.',
+        false,
+        { rule: 'reseed.service-workers', jarUnchanged: true }
+      );
   }
 
   /** ADR-033 live reseed: requests admitted but not yet fully settled. */
   async inFlightRequests(): Promise<number> {
+    this.assertRequestsVisible();
     return inFlightByContext.get(this.context)?.requests.size ?? 0;
   }
 

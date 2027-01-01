@@ -2311,6 +2311,10 @@ export class AgentBrowserService {
             rule: 'reseed.engine',
           }
         );
+      // An engine that cannot see every request refuses here, before anything changes.
+      await engineSession.inFlightRequests().catch((error: unknown) => {
+        throw this.mapError(error);
+      });
       // The engagement ledger is mandatory: an unrecordable reseed never runs.
       const { scope, ledger } = this.scopeAmendmentState(sessionId, request.expectedRevision);
       const seedSha256 = createHash('sha256')
@@ -2428,7 +2432,7 @@ export class AgentBrowserService {
             ledger.append('auth.reseed.aborted', { ...evidence, stage: 'quiescence' });
             throw new ServiceError(
               'POLICY_DENIED',
-              'Network quiescence was not reached; the reseed changed nothing. A never-settling request (e.g. a long-poll) keeps quiescence away — close the offending page and retry.',
+              'Network quiescence was not reached; the reseed changed nothing. A never-settling request (e.g. a long-poll) keeps quiescence away — close the offending page and retry. A request a page abandoned counts for 20 seconds: wait, or raise quiescenceTimeoutMs.',
               false,
               { scope: 'RESEED_QUIESCENCE' }
             );
@@ -2455,6 +2459,11 @@ export class AgentBrowserService {
         try {
           await engineSession.replaceCookies(cookies);
         } catch (error) {
+          // Nothing was written: the old login still stands and can continue.
+          if (error instanceof EngineError && error.details?.jarUnchanged === true) {
+            ledger.append('auth.reseed.aborted', { ...evidence, stage: 'drain' });
+            throw this.mapError(error);
+          }
           scope.stop('reseed incomplete');
           try {
             await ledger.appendCritical('auth.reseed.failed', { ...evidence, stage: 'replace' });
