@@ -230,7 +230,10 @@ The following ADRs in `docs/adr/` are critical for understanding design choices:
 23. **ADR-023**: Windows server ships as a bundled-Node zip, not a single-file executable
 24. **ADR-024**: server policy engine — embedded Cedar, per-tenant, queryable by agents
 25. **ADR-025**: operator login browser (pipe, no port) and operator-approved cookie handoff into a contained session
-26. **ADR-026** (Proposed): policy reload without restart — tighten live sessions, never relax them
+26. **ADR-026**: policy reload without restart — tighten live sessions, never relax them (not implemented)
+27. **ADR-035**: per-session egress gateway for destination control (not implemented)
+28. **ADR-036**: grants, roles and a pending queue for human approval (not implemented)
+29. **ADR-037**: one config file with local and hosted profiles (not implemented)
 
 ## Core Concepts
 

@@ -173,6 +173,9 @@ nav:
     - '031 Coordinate Interaction': adr/031-coordinate-interaction-and-visual-evidence.md
     - '033 Cookie Seed Provenance and Reseed': adr/033-cookie-seed-provenance-and-reseed.md
     - '034 Cross Machine Operator Attach': adr/034-cross-machine-operator-attach.md
+    - '035 Session Egress Gateway': adr/035-session-egress-gateway.md
+    - '036 Grants And Roles': adr/036-grants-and-roles.md
+    - '037 One Config And Profiles': adr/037-one-config-and-profiles.md
   - Technical designs:
     - 'Td Browser 10 Session Extension Loading': td/TD-BROWSER-10-session-extension-loading.md
     - 'Td Browser 11 Session Initial Page Race': td/TD-BROWSER-11-session-initial-page-race.md

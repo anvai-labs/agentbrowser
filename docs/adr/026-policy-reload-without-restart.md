@@ -1,11 +1,24 @@
 # ADR-026: Policy Reload Without Restart — Tighten Live Sessions, Never Relax Them
 
-**Status:** Proposed (2026-10-15) — awaiting the owner's decision; nothing is implemented
+**Status:** Accepted (2027-01-01) with the three changes below; nothing is implemented
 **Related:** [ADR-024](024-server-policy-engine-cedar.md) (server policy engine; this ADR
 resolves its "reload without restart" out-of-scope line),
 [ADR-007](007-approval-tokens-side-effects.md) (approval tokens),
 [ADR-025](025-operator-cookie-handoff.md) (operator keys, cookie handoff),
 [TD-BROWSER-15](../td/TD-BROWSER-15-server-policy-engine.md) (phase 8 below is its plan)
+
+## Changes on acceptance
+
+1. **Grants are the one explicit way to widen a live session.** A reload still only tightens. A grant
+   under [ADR-036](036-grants-and-roles.md) can turn *ask* into *allow* for a live session, and never
+   overrides a deny from any document in its chain.
+2. **In the `local` profile ([ADR-037](037-one-config-and-profiles.md)) the approver key triggers a
+   reload.** One person owns the machine, its policy and its only tenant, so a third credential would
+   protect nothing. Startup refuses `local` with several tenants. Every other deployment needs the
+   separate admin credential of section 1.
+3. **Gateway sessions cut connections that a reload denies.** In sessions that use the gateway
+   ([ADR-035](035-session-egress-gateway.md)), a reload decides open tunnels again and closes those now
+   denied. "Established connections continue" in section 4 still holds for other lanes.
 
 ## Context
 
