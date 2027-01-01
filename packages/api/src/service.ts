@@ -6890,19 +6890,7 @@ export class AgentBrowserService {
           ...(request.filename !== undefined ? { filename: request.filename } : {}),
         });
         this.requirePage(sessionId, pageId);
-        try {
-          return this.putArtifact(sessionId, 'download', contentType, bytes, {
-            ...(request.filename !== undefined ? { filename: request.filename } : {}),
-            sessionId,
-            scan,
-          });
-        } catch (error) {
-          const code = (error as { code?: string }).code;
-          throw new ServiceError(
-            code === 'ARTIFACT_TOO_LARGE' ? 'DOWNLOAD_BLOCKED' : 'INTERNAL',
-            error instanceof Error ? error.message : String(error)
-          );
-        }
+        return this.storeDownload(sessionId, contentType, bytes, request.filename, scan);
       });
     });
   }
@@ -6960,13 +6948,31 @@ export class AgentBrowserService {
         // A cookie handoff or a close can land while the scanner works.
         this.refuseExportIfMarked(sessionId);
         this.requirePage(sessionId, pageId);
-        return this.putArtifact(sessionId, 'download', contentType, bytes, {
-          filename: capturedFilename,
-          sessionId,
-          scan,
-        });
+        return this.storeDownload(sessionId, contentType, bytes, capturedFilename, scan);
       });
     });
+  }
+
+  private storeDownload(
+    sessionId: string,
+    contentType: string,
+    bytes: Uint8Array,
+    filename: string | undefined,
+    scan: DownloadScan
+  ): ArtifactMetadata {
+    try {
+      return this.putArtifact(sessionId, 'download', contentType, bytes, {
+        ...(filename !== undefined ? { filename } : {}),
+        sessionId,
+        scan,
+      });
+    } catch (error) {
+      const code = (error as { code?: string }).code;
+      throw new ServiceError(
+        code === 'ARTIFACT_TOO_LARGE' ? 'DOWNLOAD_BLOCKED' : 'INTERNAL',
+        error instanceof Error ? error.message : String(error)
+      );
+    }
   }
 
   private async withInspection<Result>(

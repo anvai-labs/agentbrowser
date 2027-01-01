@@ -10,9 +10,9 @@ structured output contracts. An absent annotation is not a promise of read-only 
 Descriptions and annotations are hints, never authorization. Catalog presence does
 not prove a live backend, engine capability or current session grant.
 
-Catalog SHA-256 (complete descriptions and schemas): `e00b2fffae8c40b8520a3066a00bc2775a44932ec24bbdcd3579b4d67a439042`
+Catalog SHA-256 (complete descriptions and schemas): `2fe0f354190f903112680172500cfdc2550489573414bb18c2a349d7438976a9`
 
-## unbound/qa (25 tools; 115997 result bytes)
+## unbound/qa (27 tools; 123080 result bytes)
 
 | Tool | Required arguments | Output contract | Purpose |
 | --- | --- | --- | --- |
@@ -23,6 +23,8 @@ Catalog SHA-256 (complete descriptions and schemas): `e00b2fffae8c40b8520a3066a0
 | `cookie_handoff` | sessionId, domains | urn:agentbrowser:cookie-handoff:v1 | Hand the operator's login cookies for exact domains into this session (TD-BROWSER-16, ADR-025 s3). |
 | `cookies` | sessionId | urn:agentbrowser:cookie-list:v1 | Export the session context cookies (TD-BROWSER-6). |
 | `create` | tenantId | urn:agentbrowser:session-created:v1 | Deprecated alias of session_create; use session_create. |
+| `download` | sessionId, pageId, url | urn:agentbrowser:download-result:v1 | Download one file by URL with the session's network rules and store it as an artifact. |
+| `download_collect` | sessionId, pageId, downloadId | urn:agentbrowser:download-result:v1 | Store a file the page itself downloaded, for example after clicking a download link, as an artifact. |
 | `events_replay` | sessionId | urn:agentbrowser:session-events-page:v1 | Replay bounded session events oldest-first per ledger. |
 | `extract` | sessionId, pageId, format | urn:agentbrowser:extract-outcome:v1 | Extract deterministic structured data from the page: visible text, article markdown, links (text/URL/rel), tables (headers + rows), observed form controls with refs, or JSON-LD. |
 | `html` | sessionId, pageId | urn:agentbrowser:page-html:v1 | Capture HTML as a compact artifact reference (or a private file when configured). |
@@ -67,7 +69,7 @@ Catalog SHA-256 (complete descriptions and schemas): `e00b2fffae8c40b8520a3066a0
 | `session_status` | none | urn:agentbrowser:session-inspection:v1 | Inspect one session's metadata, sampled service-lease deadlines and available pages without refreshing idle lifetime. |
 | `snapshot` | pageId | urn:agentbrowser:page-snapshot:v1 | Read a self-contained page snapshot with current refs. |
 
-## unbound/operations (25 tools; 115997 result bytes)
+## unbound/operations (27 tools; 123080 result bytes)
 
 | Tool | Required arguments | Output contract | Purpose |
 | --- | --- | --- | --- |
@@ -78,6 +80,8 @@ Catalog SHA-256 (complete descriptions and schemas): `e00b2fffae8c40b8520a3066a0
 | `cookie_handoff` | sessionId, domains | urn:agentbrowser:cookie-handoff:v1 | Hand the operator's login cookies for exact domains into this session (TD-BROWSER-16, ADR-025 s3). |
 | `cookies` | sessionId | urn:agentbrowser:cookie-list:v1 | Export the session context cookies (TD-BROWSER-6). |
 | `create` | tenantId | urn:agentbrowser:session-created:v1 | Deprecated alias of session_create; use session_create. |
+| `download` | sessionId, pageId, url | urn:agentbrowser:download-result:v1 | Download one file by URL with the session's network rules and store it as an artifact. |
+| `download_collect` | sessionId, pageId, downloadId | urn:agentbrowser:download-result:v1 | Store a file the page itself downloaded, for example after clicking a download link, as an artifact. |
 | `events_replay` | sessionId | urn:agentbrowser:session-events-page:v1 | Replay bounded session events oldest-first per ledger. |
 | `extract` | sessionId, pageId, format | urn:agentbrowser:extract-outcome:v1 | Extract deterministic structured data from the page: visible text, article markdown, links (text/URL/rel), tables (headers + rows), observed form controls with refs, or JSON-LD. |
 | `html` | sessionId, pageId | urn:agentbrowser:page-html:v1 | Capture HTML as a compact artifact reference (or a private file when configured). |
@@ -122,7 +126,7 @@ Catalog SHA-256 (complete descriptions and schemas): `e00b2fffae8c40b8520a3066a0
 | `session_status` | none | urn:agentbrowser:session-inspection:v1 | Inspect one session's metadata, sampled service-lease deadlines and available pages without refreshing idle lifetime. |
 | `snapshot` | pageId | urn:agentbrowser:page-snapshot:v1 | Read a self-contained page snapshot with current refs. |
 
-## unbound/audit (26 tools; 111114 result bytes)
+## unbound/audit (28 tools; 118197 result bytes)
 
 | Tool | Required arguments | Output contract | Purpose |
 | --- | --- | --- | --- |
@@ -132,6 +136,8 @@ Catalog SHA-256 (complete descriptions and schemas): `e00b2fffae8c40b8520a3066a0
 | `cookie_handoff` | sessionId, domains | urn:agentbrowser:cookie-handoff:v1 | Hand the operator's login cookies for exact domains into this session (TD-BROWSER-16, ADR-025 s3). |
 | `cookies` | sessionId | urn:agentbrowser:cookie-list:v1 | Export the session context cookies (TD-BROWSER-6). |
 | `create` | tenantId | urn:agentbrowser:session-created:v1 | Deprecated alias of session_create; use session_create. |
+| `download` | sessionId, pageId, url | urn:agentbrowser:download-result:v1 | Download one file by URL with the session's network rules and store it as an artifact. |
+| `download_collect` | sessionId, pageId, downloadId | urn:agentbrowser:download-result:v1 | Store a file the page itself downloaded, for example after clicking a download link, as an artifact. |
 | `events_replay` | sessionId | urn:agentbrowser:session-events-page:v1 | Replay bounded session events oldest-first per ledger. |
 | `extract` | sessionId, pageId, format | urn:agentbrowser:extract-outcome:v1 | Extract deterministic structured data from the page: visible text, article markdown, links (text/URL/rel), tables (headers + rows), observed form controls with refs, or JSON-LD. |
 | `finding_check` | ledger, findings | text JSON | Check a findings JSON array against an exported engagement ledger (offline; both files live on the server host). |
@@ -179,7 +185,7 @@ Catalog SHA-256 (complete descriptions and schemas): `e00b2fffae8c40b8520a3066a0
 | `session_status` | none | urn:agentbrowser:session-inspection:v1 | Inspect one session's metadata, sampled service-lease deadlines and available pages without refreshing idle lifetime. |
 | `snapshot` | pageId | urn:agentbrowser:page-snapshot:v1 | Read a self-contained page snapshot with current refs. |
 
-## unbound/appsec (27 tools; 119140 result bytes)
+## unbound/appsec (29 tools; 126223 result bytes)
 
 | Tool | Required arguments | Output contract | Purpose |
 | --- | --- | --- | --- |
@@ -190,6 +196,8 @@ Catalog SHA-256 (complete descriptions and schemas): `e00b2fffae8c40b8520a3066a0
 | `cookie_handoff` | sessionId, domains | urn:agentbrowser:cookie-handoff:v1 | Hand the operator's login cookies for exact domains into this session (TD-BROWSER-16, ADR-025 s3). |
 | `cookies` | sessionId | urn:agentbrowser:cookie-list:v1 | Export the session context cookies (TD-BROWSER-6). |
 | `create` | tenantId | urn:agentbrowser:session-created:v1 | Deprecated alias of session_create; use session_create. |
+| `download` | sessionId, pageId, url | urn:agentbrowser:download-result:v1 | Download one file by URL with the session's network rules and store it as an artifact. |
+| `download_collect` | sessionId, pageId, downloadId | urn:agentbrowser:download-result:v1 | Store a file the page itself downloaded, for example after clicking a download link, as an artifact. |
 | `events_replay` | sessionId | urn:agentbrowser:session-events-page:v1 | Replay bounded session events oldest-first per ledger. |
 | `extract` | sessionId, pageId, format | urn:agentbrowser:extract-outcome:v1 | Extract deterministic structured data from the page: visible text, article markdown, links (text/URL/rel), tables (headers + rows), observed form controls with refs, or JSON-LD. |
 | `finding_check` | ledger, findings | text JSON | Check a findings JSON array against an exported engagement ledger (offline; both files live on the server host). |
@@ -238,7 +246,7 @@ Catalog SHA-256 (complete descriptions and schemas): `e00b2fffae8c40b8520a3066a0
 | `session_status` | none | urn:agentbrowser:session-inspection:v1 | Inspect one session's metadata, sampled service-lease deadlines and available pages without refreshing idle lifetime. |
 | `snapshot` | pageId | urn:agentbrowser:page-snapshot:v1 | Read a self-contained page snapshot with current refs. |
 
-## unbound/bounty (27 tools; 119140 result bytes)
+## unbound/bounty (29 tools; 126223 result bytes)
 
 | Tool | Required arguments | Output contract | Purpose |
 | --- | --- | --- | --- |
@@ -249,6 +257,8 @@ Catalog SHA-256 (complete descriptions and schemas): `e00b2fffae8c40b8520a3066a0
 | `cookie_handoff` | sessionId, domains | urn:agentbrowser:cookie-handoff:v1 | Hand the operator's login cookies for exact domains into this session (TD-BROWSER-16, ADR-025 s3). |
 | `cookies` | sessionId | urn:agentbrowser:cookie-list:v1 | Export the session context cookies (TD-BROWSER-6). |
 | `create` | tenantId | urn:agentbrowser:session-created:v1 | Deprecated alias of session_create; use session_create. |
+| `download` | sessionId, pageId, url | urn:agentbrowser:download-result:v1 | Download one file by URL with the session's network rules and store it as an artifact. |
+| `download_collect` | sessionId, pageId, downloadId | urn:agentbrowser:download-result:v1 | Store a file the page itself downloaded, for example after clicking a download link, as an artifact. |
 | `events_replay` | sessionId | urn:agentbrowser:session-events-page:v1 | Replay bounded session events oldest-first per ledger. |
 | `extract` | sessionId, pageId, format | urn:agentbrowser:extract-outcome:v1 | Extract deterministic structured data from the page: visible text, article markdown, links (text/URL/rel), tables (headers + rows), observed form controls with refs, or JSON-LD. |
 | `finding_check` | ledger, findings | text JSON | Check a findings JSON array against an exported engagement ledger (offline; both files live on the server host). |
@@ -297,7 +307,7 @@ Catalog SHA-256 (complete descriptions and schemas): `e00b2fffae8c40b8520a3066a0
 | `session_status` | none | urn:agentbrowser:session-inspection:v1 | Inspect one session's metadata, sampled service-lease deadlines and available pages without refreshing idle lifetime. |
 | `snapshot` | pageId | urn:agentbrowser:page-snapshot:v1 | Read a self-contained page snapshot with current refs. |
 
-## unbound/forms (25 tools; 115997 result bytes)
+## unbound/forms (27 tools; 123080 result bytes)
 
 | Tool | Required arguments | Output contract | Purpose |
 | --- | --- | --- | --- |
@@ -308,6 +318,8 @@ Catalog SHA-256 (complete descriptions and schemas): `e00b2fffae8c40b8520a3066a0
 | `cookie_handoff` | sessionId, domains | urn:agentbrowser:cookie-handoff:v1 | Hand the operator's login cookies for exact domains into this session (TD-BROWSER-16, ADR-025 s3). |
 | `cookies` | sessionId | urn:agentbrowser:cookie-list:v1 | Export the session context cookies (TD-BROWSER-6). |
 | `create` | tenantId | urn:agentbrowser:session-created:v1 | Deprecated alias of session_create; use session_create. |
+| `download` | sessionId, pageId, url | urn:agentbrowser:download-result:v1 | Download one file by URL with the session's network rules and store it as an artifact. |
+| `download_collect` | sessionId, pageId, downloadId | urn:agentbrowser:download-result:v1 | Store a file the page itself downloaded, for example after clicking a download link, as an artifact. |
 | `events_replay` | sessionId | urn:agentbrowser:session-events-page:v1 | Replay bounded session events oldest-first per ledger. |
 | `extract` | sessionId, pageId, format | urn:agentbrowser:extract-outcome:v1 | Extract deterministic structured data from the page: visible text, article markdown, links (text/URL/rel), tables (headers + rows), observed form controls with refs, or JSON-LD. |
 | `html` | sessionId, pageId | urn:agentbrowser:page-html:v1 | Capture HTML as a compact artifact reference (or a private file when configured). |

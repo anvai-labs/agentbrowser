@@ -957,6 +957,7 @@ function captureFormEvidence(
  */
 /** Bounded child-frame traversal depth for observation (T6). */
 const MAX_FRAME_DEPTH = 3;
+const MAX_FILENAME_LENGTH = 255;
 
 /**
  * Evaluated in ANY frame context to mint that context's form-identity
@@ -3588,7 +3589,10 @@ class PlaywrightSession implements EngineSession {
         return;
       }
       const downloadId = `dl_${randomUUID()}`;
-      const filename = download.suggestedFilename();
+      // Named by the website: bounded, or the event about it would be too large to record.
+      const filename = Array.from(download.suggestedFilename())
+        .slice(0, MAX_FILENAME_LENGTH)
+        .join('');
       page.notifyDownloadCreated(filename, downloadId);
       const saver = async () => {
         if (!this.downloadPolicy?.allow) {
