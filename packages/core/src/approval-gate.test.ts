@@ -634,7 +634,12 @@ describe('Approval Gates', () => {
       const configured = new ApprovalGate({ tokenTtlMs: 1234, maxTokens: 7 });
       const config = configured.getConfig();
 
-      expect(config).toEqual({ tokenTtlMs: 1234, maxTokens: 7, cleanupIntervalMs: 60000 });
+      expect(config).toEqual({
+        tokenTtlMs: 1234,
+        maxTokens: 7,
+        maxTokensPerSession: 100,
+        cleanupIntervalMs: 60000,
+      });
 
       // Mutating the returned snapshot must not bleed into the gate.
       (config as { tokenTtlMs: number }).tokenTtlMs = 999999;
@@ -650,6 +655,7 @@ describe('Approval Gates', () => {
         expect(configured.getConfig()).toEqual({
           tokenTtlMs: 2000,
           maxTokens: 9,
+          maxTokensPerSession: 100,
           cleanupIntervalMs: 60000,
         });
 
@@ -797,4 +803,94 @@ describe('ApprovalRequest.kind (TD-BROWSER-16 phase 1, review round 1)', () => {
     expect(after?.status).toBe('used');
     expect(after?.decidedOutcome).toBe('deny');
   });
+});
+
+describe('per-session limits', () => {
+  const ask = (gate: ApprovalGate, sessionId: string) =>
+    gate.generateApprovalToken({ sessionId, action: { type: 'click', effect: 'transaction' } });
+  const handoff = (gate: ApprovalGate, sessionId: string) =>
+    gate.generateApprovalToken({
+      sessionId,
+      kind: 'cookie.handoff',
+      action: { type: 'cookie.handoff' },
+      domains: ['example.com'],
+    });
+
+  it('refuses only the session that keeps asking', async () => {
+    const gate = new ApprovalGate({ maxTokensPerSession: 2 });
+    await ask(gate, 'looping');
+    await ask(gate, 'looping');
+    await expect(ask(gate, 'looping')).rejects.toMatchObject({
+      code: 'QUOTA_EXCEEDED',
+      retryable: true,
+      details: { maxTokensPerSession: 2 },
+    });
+    await expect(ask(gate, 'other')).resolves.toMatchObject({ status: 'pending' });
+  });
+
+  it('by default one session cannot use up the shared capacity', async () => {
+    const gate = new ApprovalGate();
+    await expect(
+      (async () => {
+        for (let count = 0; count < 1000; count++) await ask(gate, 'looping');
+      })()
+    ).rejects.toMatchObject({ code: 'QUOTA_EXCEEDED' });
+    await expect(ask(gate, 'other')).resolves.toMatchObject({ status: 'pending' });
+  });
+
+  it('admits no more than the limit when asked concurrently', async () => {
+    const gate = new ApprovalGate({ maxTokensPerSession: 3 });
+    const results = await Promise.allSettled(Array.from({ length: 10 }, () => ask(gate, 's')));
+    expect(results.filter(({ status }) => status === 'fulfilled')).toHaveLength(3);
+  });
+
+  it('frees a slot once an approval is used', async () => {
+    const gate = new ApprovalGate({ maxTokensPerSession: 1 });
+    await gate.useApprovalToken((await ask(gate, 's')).tokenId);
+    await expect(ask(gate, 's')).resolves.toMatchObject({ status: 'pending' });
+  });
+
+  it('keeps an approved handoff the agent has not collected yet', async () => {
+    const gate = new ApprovalGate({ maxTokens: 2 });
+    const { tokenId } = await handoff(gate, 'handoff');
+    await gate.useApprovalTokenWithOutcome(tokenId, 'approve');
+    await ask(gate, 'other');
+    await expect(ask(gate, 'other')).rejects.toMatchObject({ code: 'QUOTA_EXCEEDED' });
+    expect(await gate.getToken(tokenId)).toMatchObject({ decidedOutcome: 'approve' });
+  });
+
+  it('forgets a closed session and nothing else', async () => {
+    const gate = new ApprovalGate();
+    const closed = await ask(gate, 'closed');
+    const open = await ask(gate, 'open');
+    gate.releaseSession('closed');
+    gate.releaseSession('unknown');
+    expect(await gate.getToken(closed.tokenId)).toBeUndefined();
+    expect(await gate.getToken(open.tokenId)).toBeDefined();
+    expect(gate.getTokenCount()).toBe(1);
+  });
+
+  it('rejects a limit that is not a positive integer', () => {
+    expect(() => new ApprovalGate({ maxTokensPerSession: 0 })).toThrow('maxTokensPerSession');
+    expect(() => new ApprovalGate().updateConfig({ maxTokensPerSession: -1 })).toThrow(
+      'maxTokensPerSession'
+    );
+  });
+});
+
+it('never lets cleanup see a decided handoff without its outcome', async () => {
+  const gate = new ApprovalGate({ maxTokensPerSession: 1 });
+  const request = {
+    sessionId: 's',
+    kind: 'cookie.handoff' as const,
+    action: { type: 'cookie.handoff' },
+    domains: ['example.com'],
+  };
+  const { tokenId } = await gate.generateApprovalToken(request);
+  const deciding = gate.useApprovalTokenWithOutcome(tokenId, 'approve');
+  await expect(gate.generateApprovalToken(request)).rejects.toMatchObject({
+    code: 'QUOTA_EXCEEDED',
+  });
+  await deciding;
+  expect(await gate.getToken(tokenId)).toMatchObject({ decidedOutcome: 'approve' });
 });
