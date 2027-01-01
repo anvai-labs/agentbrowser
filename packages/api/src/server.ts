@@ -386,6 +386,19 @@ export async function buildServer(options: ServerOptions = {}): Promise<FastifyI
   const fastify = Fastify({
     logger: false, // Disable logging for cleaner test output
   });
+  // What the floor keeps sessions away from: this listener, on the port it really
+  // got, and the operator's Chrome debugging endpoint.
+  const ownPorts = new Set<number>();
+  const cdpPort = effectivePort(options.operatorCdp?.endpoint);
+  if (cdpPort !== undefined) ownPorts.add(cdpPort);
+  else if (options.operatorCdp !== undefined)
+    console.warn(
+      '[agentbrowser] operatorCdp has no endpoint, so its debugging port is not on the floor: sessions could reach it if a policy allows loopback.'
+    );
+  fastify.server.on('listening', () => {
+    const address = fastify.server.address();
+    if (address !== null && typeof address === 'object') ownPorts.add(address.port);
+  });
 
   // Error handler — registered before any route or awaited plugin so it
   // governs every encapsulation context in this build (an awaited
@@ -697,6 +710,7 @@ export async function buildServer(options: ServerOptions = {}): Promise<FastifyI
       ...(refusedHistory.length > 0 ? { refusedHistoryNamespaces: refusedHistory } : {}),
       attachmentIdentity,
       cdpAttachAdmission: attachAdmission,
+      ownPorts: () => ownPorts,
       extractMaxBytes,
       engine,
       ...(artifactStore !== undefined ? { artifactStore } : {}),
@@ -1648,7 +1662,7 @@ export async function buildServer(options: ServerOptions = {}): Promise<FastifyI
         return {
           action,
           ...(target !== undefined ? { target } : {}),
-          answers: service.policyCheck({
+          answers: await service.policyCheck({
             action: action as never,
             ...(target !== undefined ? { target } : {}),
             ...(port !== undefined ? { port } : {}),

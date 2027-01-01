@@ -3,6 +3,7 @@ import {
   cookieDomain,
   cookieKey,
   covers,
+  policyHost,
   registrableParents,
   usableHost,
 } from './domain-matcher.js';
@@ -107,5 +108,20 @@ describe('review of phase 3: covers invariants', () => {
     expect(cookieDomain('gist.github.com', 'github.com')).toBe('github.com');
     // A host under a registrable domain is a valid request too (ADR section 3).
     expect(cookieDomain('a.b.example.com', 'b.example.com')).toBe('b.example.com');
+  });
+});
+
+describe('policyHost', () => {
+  it.each([
+    ['Bank.Example.', 'bank.example'],
+    ['b\u00fccher.example', 'xn--bcher-kva.example'],
+    ['\u24dbocalhost', 'localhost'],
+    ['localhost\u3002', 'localhost'],
+    ['[0:0:0:0:0:0:0:1]', '::1'],
+  ])('spells %s as a URL does', (given, expected) => {
+    expect(policyHost(given)).toBe(expected);
+  });
+  it('leaves a name with no URL form visibly non-ASCII', () => {
+    expect(policyHost('\u00fc\u0000.example')).toMatch(/\u00fc/);
   });
 });

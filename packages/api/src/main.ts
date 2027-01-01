@@ -76,16 +76,6 @@ if (policyFilePath !== undefined) {
       );
     }
   }
-  if (
-    policy.document.baseline === 'none' &&
-    !policy.document.policies.some(
-      (p) => p.cedar.includes('permit(') && p.cedar.includes('"request"')
-    )
-  ) {
-    console.warn(
-      '[agentbrowser] The policy baseline is "none" and no loaded policy permits the public egress request action; sessions may not be able to browse at all.'
-    );
-  }
 } else {
   for (const name of policyBearing) {
     if (process.env[name] !== undefined) {

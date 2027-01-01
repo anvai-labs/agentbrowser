@@ -9,8 +9,18 @@
  * are shared by every throw, so they are frozen.
  */
 
+import { createSocket } from 'node:dgram';
+import { policyHost } from '@agentbrowser/core';
 import { EngineError } from '@agentbrowser/engine';
-import { MetadataFloorPolicy, type RequestPolicyChain } from '@agentbrowser/policy';
+import {
+  FloorPolicy,
+  type FloorRule,
+  metadataFloor,
+  NetworkPolicyError,
+  type RequestPolicyChain,
+  selfFloor,
+} from '@agentbrowser/policy';
+import type { PolicyDecision } from '@agentbrowser/protocol';
 
 /** Trusted startup admission, separate from the request's boolean selector. */
 export type CdpAttachAdmission =
@@ -22,7 +32,7 @@ export type CdpAttachAdmission =
   | 'local_only'
   | 'auth_required';
 export interface OperatorCdpAdmissionOptions {
-  operatorCdp?: Readonly<{ allowUnenforcedEgress: boolean }>;
+  operatorCdp?: Readonly<{ allowUnenforcedEgress: boolean; endpoint?: string }>;
   deploymentMode?: 'local' | 'hosted';
   host?: string;
 }
@@ -176,7 +186,49 @@ export function attachRequestHasOptions(
   );
 }
 
-/** Every session's request policy is wrapped in the metadata floor. */
-export function withMetadataFloor(chain: RequestPolicyChain): MetadataFloorPolicy {
-  return new MetadataFloorPolicy(chain);
+/** This service's own ports, refused on every address of this machine. */
+const ownPortFloor = (ownPorts: () => ReadonlySet<number>): FloorRule =>
+  selfFloor(ownPorts, isMachineAddress);
+
+/** The own-port floor's answer to a policy question; undefined when it has no objection. */
+export async function ownPortRefusal(
+  ownPorts: () => ReadonlySet<number>,
+  target: string,
+  port = 443
+): Promise<PolicyDecision | undefined> {
+  try {
+    await ownPortFloor(ownPorts)(policyHost(target), port);
+    return undefined;
+  } catch (error) {
+    if (!(error instanceof NetworkPolicyError)) throw error;
+    return { allowed: false, reason: error.message, ruleMatched: 'floor.self' };
+  }
+}
+
+/** Every session's request policy is wrapped in the floor. */
+export function withFloor(
+  chain: RequestPolicyChain,
+  ownPorts: () => ReadonlySet<number>
+): FloorPolicy {
+  return new FloorPolicy(chain, [metadataFloor, ownPortFloor(ownPorts)]);
+}
+
+/**
+ * Ask the kernel: only this machine's addresses can be bound. Interface lists
+ * leave out addresses that still answer (an idle bridge with no carrier). Any
+ * failure other than "not mine" counts as mine, so the floor fails closed.
+ */
+export async function isMachineAddress(address: string, family: 4 | 6): Promise<boolean> {
+  const socket = createSocket(family === 4 ? 'udp4' : 'udp6');
+  try {
+    await new Promise<void>((resolve, reject) => {
+      socket.once('error', reject);
+      socket.bind({ address, port: 0, exclusive: true }, resolve);
+    });
+    return true;
+  } catch (error) {
+    return !['EADDRNOTAVAIL', 'EAFNOSUPPORT'].includes((error as { code?: string }).code ?? '');
+  } finally {
+    socket.close();
+  }
 }

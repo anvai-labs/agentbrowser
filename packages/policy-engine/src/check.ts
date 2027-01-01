@@ -1,9 +1,9 @@
 import { isIPv6 } from 'node:net';
-import { domainToASCII } from 'node:url';
 import { policyHost, usableHost } from '@agentbrowser/core';
 import {
   classifyIPAddress,
   type EgressExceptionContext,
+  isLoopbackName,
   isMetadataHostname,
 } from '@agentbrowser/policy';
 import type { PolicyDecision } from '@agentbrowser/protocol';
@@ -142,8 +142,8 @@ export function policyCheck(
 
   // Spelled as enforcement spells it: a URL hostname, IPv6 literals bracketed.
   const requested = request.target ?? '';
-  const host = asciiHost(policyHost(requested));
-  if (host === undefined || (requested.startsWith('[') && !isIPv6(host)))
+  const host = policyHost(requested);
+  if (/[^\0-\x7f]/.test(host) || (requested.startsWith('[') && !isIPv6(host)))
     return one('invalid', FLOOR_INVALID_IP);
   const target = isIPv6(host) ? `[${host}]` : host;
   // Refuse what enforcement refuses (review finding 4): a caller-supplied
@@ -182,7 +182,7 @@ export function policyCheck(
   if (classification === undefined) {
     // A hostname (or empty): name-level rules first.
     if (target !== '' && isMetadataHostname(target)) return one('name', FLOOR_METADATA);
-    if (LOOPBACK_NAMES.has(target) && request.action !== 'request.private')
+    if (isLoopbackName(target) && request.action !== 'request.private')
       return one('name', decide(byName(['loopback']), byAddress('::1'), byAddress('127.0.0.1')));
     const named = decide(byName([]));
     if (!named.allowed) return one('name', named);
@@ -211,12 +211,6 @@ export function policyCheck(
 type AddressClasses = EgressExceptionContext['addressClasses'];
 
 const DEFAULT_PORT = 443;
-
-/** An internationalized name as a URL carries it; undefined when it has no such form. */
-const asciiHost = (host: string): string | undefined =>
-  /[^\0-\x7f]/.test(host) ? domainToASCII(host) || undefined : host;
-
-const LOOPBACK_NAMES = new Set(['localhost', 'localhost.localdomain']);
 
 const one = (classSet: string, decision: PolicyDecision): PolicyCheckAnswer => [
   { classSet, answer: { kind: 'decision', decision } },

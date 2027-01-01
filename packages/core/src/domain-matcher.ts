@@ -1,4 +1,5 @@
 import { isIP, isIPv6 } from 'node:net';
+import { domainToASCII } from 'node:url';
 import { tldts } from './tldts-lazy.js';
 
 /**
@@ -113,11 +114,14 @@ export function canonicalHostname(hostname: string): string {
 }
 
 /**
- * The host as operator rules see it: canonical, and an IPv6 literal in its
- * shortest form without the brackets a URL puts around it.
+ * The host as operator rules see it: canonical, an internationalized name as a
+ * URL carries it, and an IPv6 literal in its shortest form without brackets. A
+ * name with no such form is returned as it is, still non-ASCII.
  */
 export function policyHost(hostname: string): string {
-  const name = canonicalHostname(hostname);
+  const name = canonicalHostname(
+    /[^\0-\x7f]/.test(hostname) ? domainToASCII(hostname) || hostname : hostname
+  );
   const literal = name.startsWith('[') && name.endsWith(']') ? name.slice(1, -1) : name;
   // A scope (`%en0`) is refused by the address classifier, so leave it visible.
   return isIPv6(literal) && !literal.includes('%')

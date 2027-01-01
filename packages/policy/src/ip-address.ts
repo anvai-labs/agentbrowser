@@ -130,6 +130,16 @@ export function isMetadataHostname(hostname: string): boolean {
   );
 }
 
+/** A name that means this machine without asking DNS; expects a canonical hostname. */
+export function isLoopbackName(hostname: string): boolean {
+  return (
+    hostname === 'localhost' ||
+    hostname === 'localhost.localdomain' ||
+    // RFC 6761: browsers send every subdomain to loopback without asking DNS.
+    hostname.endsWith('.localhost')
+  );
+}
+
 /** Internal classification only; undefined means not a valid, unscoped IP. */
 export function classifyIPAddress(input: string) {
   if (typeof input !== 'string' || input.includes('%')) return undefined;
@@ -147,6 +157,7 @@ export function classifyIPAddress(input: string) {
   return {
     address,
     type,
+    embedded,
     loopback: has(loopback),
     privateIP: has(privateIPs),
     metadata: has(metadata),

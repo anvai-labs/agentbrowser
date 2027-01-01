@@ -22,11 +22,18 @@ built by `.github/workflows/release.yml` (binaries + server tarballs on GitHub R
 
 ### Added
 
+- **Sessions are kept off AgentBrowser itself** (`floor.self`): its API port and the operator's
+  Chrome debugging port are refused on every address of this machine, whatever a policy allows.
+  Sessions attached to the operator's Chrome are checked by name only.
+- `*.localhost` is treated as loopback by name, as browsers do. A loopback permit keyed on
+  `context.target` being an address no longer admits it; key the rule on `host` or `port`.
 - Egress rules can use `context.host` and `context.port`, so a policy can open one local port.
   `policy check` accepts a port and the `act` attributes on every surface.
 
 ### Changed
 
+- The startup warning that a `baseline: none` policy "may not be able to browse at all" was false
+  and is gone.
 - A policy whose conditions are always false (for example, a misspelled attribute behind `has`) refuses
   startup. The `Session` and `Host` attributes that were never supplied left the schema.
 

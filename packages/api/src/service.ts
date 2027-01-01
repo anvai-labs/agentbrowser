@@ -45,9 +45,10 @@ import {
   FLOOR_ATTACH_OPTIONS,
   FLOOR_OPERATOR_REQUIRED,
   handoffFloor,
+  ownPortRefusal,
   requireCdpAttachAdmission,
   SCOPE_SERVICE_WORKERS,
-  withMetadataFloor,
+  withFloor,
 } from './floor.js';
 import { type OwnerPublication, ownerPublication } from './owner-publication.js';
 import { PRODUCT_VERSION } from './product-version.js';
@@ -617,6 +618,8 @@ export interface ServiceDependencies {
   normalizer?: ObservationNormalizer;
   executor?: ActionExecutor;
   networkPolicy?: NetworkPolicy;
+  /** Ports of this service that no session may reach; may grow once the server listens. */
+  ownPorts?: () => ReadonlySet<number>;
   approvalGate?: ApprovalGate;
   /** Secret registry; values are redacted from every service output. */
   secretManager?: SecretManager;
@@ -881,6 +884,7 @@ export class AgentBrowserService {
   private readonly normalizer: ObservationNormalizer;
   private readonly executor: ActionExecutor;
   private readonly networkPolicy: NetworkPolicy;
+  private readonly ownPorts: () => ReadonlySet<number>;
   private readonly sessionPolicyFactory:
     | ((tenantId: string | undefined) => { networkPolicy: NetworkPolicy; clear: () => void })
     | undefined;
@@ -1124,6 +1128,8 @@ export class AgentBrowserService {
     this.executor = deps.executor ?? new ActionExecutor(this.normalizer);
     // SSRF defenses are on by default (ADR-006): loopback, private ranges and
     // cloud metadata endpoints are blocked unless a policy is injected.
+    const noPorts: ReadonlySet<number> = new Set();
+    this.ownPorts = deps.ownPorts ?? (() => noPorts);
     this.networkPolicy =
       deps.networkPolicy ??
       (deps.allowLoopback !== undefined ||
@@ -2876,7 +2882,7 @@ export class AgentBrowserService {
         request.mode === 'bounty' && !request.cdpAttach && !request.scope
           ? bountyPacing(scopedPolicy)
           : undefined;
-      const sessionPolicy = withMetadataFloor(pacing?.policy ?? scopedPolicy);
+      const sessionPolicy = withFloor(pacing?.policy ?? scopedPolicy, this.ownPorts);
 
       let allocation: Awaited<ReturnType<SessionCoordinator['createOwned']>>;
       try {
@@ -3443,9 +3449,15 @@ export class AgentBrowserService {
    * TD-BROWSER-15 phase 5: answers a policy check by enumeration, never by
    * resolution, against the service's own authorizer.
    */
-  policyCheck(
+  async policyCheck(
     request: import('@agentbrowser/policy-engine').PolicyCheckRequest
-  ): import('@agentbrowser/policy-engine').PolicyCheckAnswer {
+  ): Promise<import('@agentbrowser/policy-engine').PolicyCheckAnswer> {
+    // The floor stands above policy, so it answers first here too.
+    if (request.action === 'request' && request.target !== undefined) {
+      const refusal = await ownPortRefusal(this.ownPorts, request.target, request.port);
+      if (refusal !== undefined)
+        return [{ classSet: 'floor', answer: { kind: 'decision', decision: refusal } }];
+    }
     return policyCheck(this.authorizer, request);
   }
 
