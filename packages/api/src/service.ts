@@ -63,7 +63,15 @@ import { handoffGrant } from './handoff-grant.js';
 import { type OwnerPublication, ownerPublication } from './owner-publication.js';
 import { PRODUCT_VERSION } from './product-version.js';
 import { SessionAuthority } from './session-authority.js';
-import { mayArriveSignedIn, mayType, SiteAccess, serviceWorkers } from './site-access.js';
+import {
+  actingAsOperator,
+  isOrdinary,
+  mayArriveSignedIn,
+  mayType,
+  SiteAccess,
+  serviceWorkers,
+  takesTurn,
+} from './site-access.js';
 /**
  * AgentBrowserService - the composition root
  *
@@ -769,8 +777,6 @@ export interface PreparedNativeFormRead {
 }
 
 interface PageContext {
-  /** The origin that the last rules and answers were about, in sessions that ask. */
-  answeredFor?: string | undefined;
   sessionId: string;
   enginePage: EnginePage;
   /** Service page id of the window.open opener, when adopted as a popup. */
@@ -3925,7 +3931,17 @@ export class AgentBrowserService {
       const currentUrl = page.enginePage.getUrl
         ? await page.enginePage.getUrl()
         : (await page.enginePage.observe({})).url;
-      if (!this.leaseCoversHost(sessionId, hostOf(currentUrl)))
+      const leased = this.leaseCoversHost(sessionId, hostOf(currentUrl));
+      const answered = leased ? undefined : this.asOperator(sessionId, currentUrl);
+      const usual = this.actionRiskPolicy.classify({ action: 'fill', url: currentUrl });
+      const mode = tightenApprovalMode(
+        usual.effect,
+        approvalModeOf(this.approvalAuthorizerFor(sessionId), usual),
+        this.sessionApprovalPolicies.get(sessionId)
+      );
+      // Ask before any field is written, unless the policy would ask for each field anyway.
+      if (usual.effect === 'unknown' && mode === 'allow') answered?.check();
+      if (!leased && !answered)
         throw new ServiceError(
           'POLICY_DENIED',
           'autofill in a session holding operator credentials requires an active lease covering the page host',
@@ -6029,7 +6045,7 @@ export class AgentBrowserService {
    * navigation at a time keeps it that way while the action runs.
    */
   private async inTurn<T>(sessionId: string, pageId: string, run: () => Promise<T>): Promise<T> {
-    if (!this.siteAccess.has(sessionId)) return run();
+    if (!this.answersPerSite(sessionId)) return run();
     while (this.pageTurns.has(pageId)) await this.pageTurns.get(pageId);
     const turn = run();
     const over = turn.then(
@@ -6054,8 +6070,7 @@ export class AgentBrowserService {
     const run = () => this.actNow(sessionId, pageId, input, onDispatch);
     const { type } = input as unknown as { type?: string };
     // Each step of a batch takes its own turn. A dialog holds up the action that opened it.
-    return input.steps !== undefined ||
-      ['wait', 'acceptDialog', 'dismissDialog'].includes(input.action ?? type)
+    return input.steps !== undefined || !takesTurn(input.action ?? type)
       ? run()
       : this.inTurn(sessionId, pageId, run);
   }
@@ -6364,11 +6379,15 @@ export class AgentBrowserService {
           },
         };
       }
+      // What the answer to this action allows. Filled in when it is settled, just before dispatch.
+      const limits: DispatchLimits = {};
+      let identity: string | undefined;
       const adapter = new RefTranslatingPage(
         page.enginePage,
         page,
         coordinateBinding,
-        fetchBinding
+        fetchBinding,
+        limits
       );
       const result = await this.executor
         .execute(
@@ -6382,6 +6401,7 @@ export class AgentBrowserService {
             observation: this.lastObservationOf(page),
             currentRevision: page.revision,
             beforeAction: async (resolved) => {
+              identity = resolved?.fingerprint;
               // ADR-033 review F2: re-admit right before dispatch — the entry
               // check can be seconds stale by the time approvals settle.
               this.assertInputAdmitted(sessionId);
@@ -6393,7 +6413,8 @@ export class AgentBrowserService {
                   page,
                   request,
                   fetchBinding.prepared.identity,
-                  span
+                  span,
+                  limits
                 );
                 fetchBinding.assertCurrent();
                 if (this.authority.browserGuardPendingInScope(sessionId))
@@ -6410,7 +6431,8 @@ export class AgentBrowserService {
                   page,
                   request,
                   coordinateBinding.prepared.identity,
-                  span
+                  span,
+                  limits
                 );
                 coordinateBinding.assertCurrent();
                 if (this.authority.browserGuardPendingInScope(sessionId))
@@ -6429,7 +6451,8 @@ export class AgentBrowserService {
                   page,
                   request,
                   resolved?.fingerprint,
-                  span
+                  span,
+                  limits
                 );
                 const recheckRequest = {
                   pageId,
@@ -6462,7 +6485,8 @@ export class AgentBrowserService {
                   page,
                   request,
                   resolved?.fingerprint,
-                  span
+                  span,
+                  limits
                 );
               }
               // T5 B-dur: in a durable operation the effect starts only after the recheck, so an
@@ -6481,6 +6505,13 @@ export class AgentBrowserService {
           fetchBinding?.prepared.dispose();
         });
 
+      if (result.error?.details?.reason === 'exact_target' && !result.error.details.started) {
+        // The page has received nothing. One answer for the site does not fit this control, so ask
+        // for this action alone.
+        await this.prepareApproval(sessionId, pageId, page, request, identity, span, {
+          exactTarget: false,
+        });
+      }
       if (result.error) {
         // A crash inside the executor surfaces as an INTERNAL whose message
         // names the crash; recover before rethrowing the typed error.
@@ -8115,6 +8146,51 @@ export class AgentBrowserService {
     this.logger?.info('lease.exhausted', { sessionId, reason, maxActions: lease.maxActions });
   }
 
+  /** An option is known to the rules by its own text. */
+  private isOrdinaryHere(
+    sessionId: string,
+    request: ServiceActRequest,
+    element: PageElement | undefined,
+    url: string
+  ): boolean {
+    const held = (name: string) =>
+      ['click', 'select'].some((action) => {
+        const option = { ref: '', role: 'option', name, visible: true, enabled: true };
+        const choice = this.actionRiskPolicy.classify({ action, url, element: option });
+        const mode = approvalModeOf(this.approvalAuthorizerFor(sessionId), choice);
+        return mode !== 'allow' || isHighRiskEffect(choice.effect);
+      });
+    return isOrdinary(request, element) && !(request.values ?? []).some(held);
+  }
+
+  private answersPerSite(sessionId: string): boolean {
+    const asOperator = this.sessionCredentialSources.get(sessionId) === 'operator';
+    return this.siteAccess.has(sessionId) || (this.grants !== undefined && asOperator);
+  }
+
+  /** The operator's answer about acting with their own sign-in, where people give answers. */
+  private asOperator(sessionId: string, url: string) {
+    // A session that chose the detailed review keeps it.
+    if (!this.grants || this.sessionApprovalPolicies.get(sessionId)?.review === 'operator')
+      return undefined;
+    const owner = {
+      tenant: this.coordinator.inspect(sessionId)?.context.metadata.tenantId ?? '',
+      sessionId,
+      chain: this.policyVersion ?? 'legacy',
+    };
+    return actingAsOperator(
+      this.grants,
+      owner,
+      url,
+      (code, message, details) =>
+        new ServiceError(code, message, false, {
+          ...details,
+          effect: 'unknown',
+          review: 'operator',
+        })
+    );
+  }
+
   /** Whether the session's live lease covers this host. */
   private leaseCoversHost(sessionId: string, host: string): boolean {
     const lease = this.activeLeaseFor(sessionId);
@@ -8548,9 +8624,18 @@ export class AgentBrowserService {
     page: PageContext,
     request: ServiceActRequest,
     identity?: string,
-    span?: import('@agentbrowser/core').Span | undefined
+    span?: import('@agentbrowser/core').Span | undefined,
+    limits?: DispatchLimits
   ): Promise<void> {
-    const plan = await this.prepareApproval(sessionId, pageId, page, request, identity, span);
+    const plan = await this.prepareApproval(
+      sessionId,
+      pageId,
+      page,
+      request,
+      identity,
+      span,
+      limits
+    );
     await plan.commit();
   }
 
@@ -8602,7 +8687,8 @@ export class AgentBrowserService {
     page: PageContext,
     request: ServiceActRequest,
     identity?: string,
-    span?: import('@agentbrowser/core').Span | undefined
+    span?: import('@agentbrowser/core').Span | undefined,
+    limits: DispatchLimits = {}
   ): Promise<{ revalidate(): Promise<void>; commit(): Promise<void> }> {
     const none = { revalidate: async () => {}, commit: async () => {} };
     const ref = request.target?.ref;
@@ -8611,8 +8697,8 @@ export class AgentBrowserService {
     // Older adapters fall back to a live observation, never an empty/stale URL.
     const currentUrl = await currentUrlOf(page);
     // An answer is for one site, so the action must end there too.
-    if (this.siteAccess.has(sessionId))
-      page.answeredFor = URL.canParse(currentUrl) ? new URL(currentUrl).origin : 'null';
+    if (this.answersPerSite(sessionId))
+      limits.onOrigin = URL.canParse(currentUrl) ? new URL(currentUrl).origin : 'null';
     // Classify (first-match operator rule), decide through the Authorizer seam,
     // then let the session's own approval policy tighten (never relax) it.
     const classification = this.actionRiskPolicy.classify({
@@ -8668,6 +8754,7 @@ export class AgentBrowserService {
     // an allowed routine control still runs; one a rule holds for decision
     // takes the reviewed path, as in any operator-review session.
     const marked = this.sessionCredentialSources.get(sessionId) === 'operator';
+    const allowed = decision === 'allow';
     if (marked) {
       const host = hostOf(currentUrl);
       if (risk === 'unknown' && this.leaseCoversAction(sessionId, host)) {
@@ -8838,6 +8925,18 @@ export class AgentBrowserService {
           });
         },
       });
+      // Only the sign-in makes this ask. What a policy holds back is asked for one by one, and so
+      // is a control that turned out not to be a plain one. That answer then goes first.
+      const plain = marked && risk === 'unknown' && allowed && limits.exactTarget !== false;
+      if (plain && !grant.given() && this.isOrdinaryHere(sessionId, request, element, currentUrl)) {
+        const answered = this.asOperator(sessionId, currentUrl);
+        answered?.check();
+        limits.exactTarget = true;
+        return {
+          revalidate: async () => answered?.check(),
+          commit: async () => void answered?.use(),
+        };
+      }
       // Before any marker is written: an action nobody approved leaves no trace of a start.
       grant.check();
       return {
@@ -9039,6 +9138,9 @@ function redactUrl(url: string): string {
   }
 }
 
+/** How far one allowed action may go. */
+type DispatchLimits = Pick<import('@agentbrowser/engine').EngineAction, 'onOrigin' | 'exactTarget'>;
+
 /**
  * Projects the engine page into service space: normalized refs are translated
  * to engine refs on the way in, and action effects come back stamped with the
@@ -9059,7 +9161,8 @@ class RefTranslatingPage implements EnginePage {
       prepared: import('@agentbrowser/engine').PreparedCoordinateAction;
       assertCurrent(): void;
       beforeDispatch(): Promise<void>;
-    }
+    },
+    private readonly limits: DispatchLimits = {}
   ) {
     this.id = inner.id;
   }
@@ -9078,11 +9181,9 @@ class RefTranslatingPage implements EnginePage {
 
   async act(action: { type: string; target?: { ref: string }; [key: string]: unknown }) {
     const oldRevision = this.page.revision;
-    const onOrigin = this.page.answeredFor;
-    this.page.answeredFor = undefined;
     const projected = {
       ...action,
-      ...(onOrigin !== undefined ? { onOrigin } : {}),
+      ...this.limits,
       ...(this.coordinateBinding
         ? {
             coordinateToken: this.coordinateBinding.prepared.token,

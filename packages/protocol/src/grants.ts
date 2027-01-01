@@ -58,6 +58,9 @@ export const GrantViewSchema = Type.Object(
   {
     id: Text,
     reach: Reach,
+    usesLeft: Type.Optional(
+      Type.Integer({ minimum: 1, description: 'Absent when uses are not counted.' })
+    ),
     ...asked,
     decidedBy: Text,
     createdAt: Time,

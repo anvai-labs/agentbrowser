@@ -134,10 +134,54 @@ describe('an action that a human decides', () => {
     expect(results.filter(({ status }) => status === 200)).toHaveLength(1);
   });
 
-  it('decides each action in a session that holds the operator’s own sign-in', async () => {
+  it('allows a counted number of ordinary actions with the operator’s own sign-in', async () => {
     app = await start({ AGENTBROWSER_APPROVAL_POLICY: undefined });
+    const { sessionId, pageId, act: press } = await pendingAction();
+    engine
+      .getFakePage(engine.getSessionIds()[0] ?? '', pageId)
+      ?.setElements([{ role: 'button', name: 'Next' }]);
+    const act = async () => {
+      const path = `/sessions/${sessionId}/pages/${pageId}/observe`;
+      const { elements } = (await call(AGENT, 'POST', path, {})).body;
+      return press('', { action: 'click', key: undefined, target: { ref: elements[0].ref } });
+    };
+    const { service } = app as unknown as { service: AgentBrowserService };
+    service.markOperatorCredentialSource(sessionId);
+    const { code, details } = (await act()).body.error;
+    expect({ code, tokenId: details.tokenId }).toEqual({ code: 'APPROVAL_REQUIRED' });
+    const { grant } = (await approve(details.requestId)).body;
+    expect(grant).toMatchObject({ reach: 'session', usesLeft: 100 });
+    expect(grant.summary.facts).toMatch(/signed in as you: up to 100 times within 30 minutes$/);
+    expect(grant.expiresAt - grant.createdAt).toBe(30 * 60_000);
+    for (const usesLeft of [99, 98]) {
+      expect((await act()).status).toBe(200);
+      expect((await call(OPERATOR, 'GET', '/grants')).body.grants).toMatchObject([{ usesLeft }]);
+    }
+    expect((await press()).body.error.code).toBe('APPROVAL_REQUIRED');
+    await call(OPERATOR, 'DELETE', `/grants/${grant.id}`);
+    expect((await act()).body.error.code).toBe('APPROVAL_REQUIRED');
+  });
+
+  it('does not offer a count for a form when the policy asks for each field', async () => {
+    app = await start();
+    const { sessionId, pageId } = await pendingAction();
+    const { service } = app as unknown as { service: AgentBrowserService };
+    service.markOperatorCredentialSource(sessionId);
+    const attributes = { tag: 'input', type: 'text', 'autofill-node': 'a', 'autofill-block': '' };
+    engine
+      .getFakePage(engine.getSessionIds()[0] ?? '', pageId)
+      ?.setElements([{ role: 'textbox', name: 'Company', attributes }]);
+    const fields = [{ match: { label: 'Company' }, value: 'Anvai Labs' }];
+    const form = { fields, policy: { settleMs: 0 } };
+    const filled = await service.autofill(sessionId, pageId, form);
+    expect(filled).toMatchObject({ receipts: [{ error: { code: 'APPROVAL_REQUIRED' } }] });
+    const { requests } = (await call(OPERATOR, 'GET', '/grant-requests')).body;
+    expect(requests).toMatchObject([{ action: 'act' }]);
+  });
+
+  it('decides each action with the operator’s own sign-in when the policy holds it back', async () => {
+    app = await start();
     const { sessionId, act } = await pendingAction();
-    expect((await act()).status).toBe(200);
     const { service } = app as unknown as { service: AgentBrowserService };
     service.markOperatorCredentialSource(sessionId);
     const { code, details } = (await act()).body.error;

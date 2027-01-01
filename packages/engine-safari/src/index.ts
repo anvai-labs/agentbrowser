@@ -664,6 +664,11 @@ class SafariPage implements EnginePage {
     this.assertOpen();
     if (action.expectValue !== undefined)
       throw new EngineError('ENGINE_UNSUPPORTED', 'Fill verification is not qualified for Safari');
+    if (action.exactTarget || action.onOrigin !== undefined)
+      throw new EngineError(
+        'ENGINE_UNSUPPORTED',
+        'Safari cannot keep an action to the control and site that were approved'
+      );
     if (action.target !== undefined && !isRefTarget(action.target))
       throw new EngineError(
         'ENGINE_UNSUPPORTED',

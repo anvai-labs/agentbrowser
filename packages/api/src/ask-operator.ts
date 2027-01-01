@@ -1,6 +1,7 @@
 import {
   type AccessSubject,
   GrantError,
+  type GrantLimits,
   type GrantService,
   type GrantSummary,
 } from '@agentbrowser/grants';
@@ -13,6 +14,7 @@ export type Refusal = (
 
 export interface Question {
   readonly summary: GrantSummary;
+  readonly limits?: GrantLimits;
   /** What is asked for, as in "the operator must approve ...". */
   readonly what: string;
   /** What the agent does after an approval. */
@@ -24,7 +26,7 @@ export interface Question {
 export function askOperator(
   grants: GrantService,
   subject: AccessSubject,
-  { summary, what, again, refuse }: Question
+  { summary, limits, what, again, refuse }: Question
 ): never {
   const { id, status } = openRequest();
   if (status === 'denied')
@@ -38,7 +40,7 @@ export function askOperator(
 
   function openRequest() {
     try {
-      return grants.request(subject, summary);
+      return grants.request(subject, summary, limits);
     } catch (error) {
       if (error instanceof GrantError && error.code === 'QUOTA_EXCEEDED')
         throw refuse('QUOTA_EXCEEDED', error.message, {});

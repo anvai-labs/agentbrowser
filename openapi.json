@@ -9577,6 +9577,11 @@
               }
             ]
           },
+          "usesLeft": {
+            "minimum": 1,
+            "description": "Absent when uses are not counted.",
+            "type": "integer"
+          },
           "sessionId": {
             "minLength": 1,
             "maxLength": 1024,
@@ -9726,6 +9731,11 @@
                       "type": "string"
                     }
                   ]
+                },
+                "usesLeft": {
+                  "minimum": 1,
+                  "description": "Absent when uses are not counted.",
+                  "type": "integer"
                 },
                 "sessionId": {
                   "minLength": 1,

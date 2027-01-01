@@ -22,11 +22,13 @@ function requireAll(...checks: boolean[]): void {
 }
 
 function checkedGrant(input: Grant): Grant {
-  const { id, reach, decidedBy, createdAt, expiresAt } = input;
+  const { id, reach, usesLeft, decidedBy, createdAt, expiresAt } = input;
   requireAll(
     isText(id),
     isText(decidedBy),
     Number.isFinite(createdAt),
+    usesLeft === undefined ||
+      (reach === 'session' && Number.isSafeInteger(usesLeft) && usesLeft > 0),
     expiresAt === undefined ? reach === 'always' : Number.isFinite(expiresAt)
   );
   const subject = copySubject(input);
@@ -36,6 +38,7 @@ function checkedGrant(input: Grant): Grant {
     summary: copySummary(input.summary),
     id,
     reach,
+    ...(usesLeft !== undefined ? { usesLeft } : {}),
     decidedBy,
     createdAt,
     ...(expiresAt !== undefined ? { expiresAt } : {}),

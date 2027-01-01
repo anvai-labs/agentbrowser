@@ -75,13 +75,17 @@ describe('grants across a restart', () => {
     approve(before, site(2), 'session');
     approve(before, site(3), 'session', 50);
     before.decide('one', before.request(site(4), says).id, { outcome: 'deny' }, 'vera');
+    const counted = { ...site(5), resource: { kind: 'site', site: 'https://a.example' } } as const;
+    before.request(counted, says, { uses: 2, lifetimeMs: 50 });
+    approve(before, counted, 'session');
     const after = world.start();
     expect(after.listGrants('one')).toHaveLength(1);
+    expect(after.take(counted)).toBeUndefined();
     expect(after.take({ ...site(1), sessionId: 's9' })).toMatchObject({ decidedBy: 'vera' });
     for (const port of [2, 3, 4]) expect(after.take(site(port))).toBeUndefined();
     expect(after.take(site(1, 'two'))).toBeUndefined();
-    // All four decisions are on record, with who made them.
-    expect(world.text().match(/"decidedBy":"vera"/g)).toHaveLength(4);
+    // All decisions are on record, with who made them.
+    expect(world.text().match(/"decidedBy":"vera"/g)).toHaveLength(5);
   });
 
   it('does not bring back a revoked or expired grant', () => {

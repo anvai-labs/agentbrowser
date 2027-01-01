@@ -1,7 +1,7 @@
 /** ADR-025 and ADR-036: the operator allows one copy of their own sign-in into one session. */
 import { createHash } from 'node:crypto';
 import type { GrantService } from '@agentbrowser/grants';
-import { onceGrant } from './action-grants.js';
+import { oneUse } from './action-grants.js';
 import type { Refusal } from './ask-operator.js';
 
 /** What a grant can show. Domains are never left out, so more than this cannot be asked for. */
@@ -28,7 +28,7 @@ export function handoffGrant(grants: GrantService, pending: PendingHandoff) {
   // Which domains have cookies is part of the question: signing out of one makes it another.
   const asked = domains.map((domain) => [domain, (counts[domain] ?? 0) > 0]);
   const fingerprint = createHash('sha256').update(JSON.stringify(asked)).digest('hex');
-  return onceGrant(
+  return oneUse(
     grants,
     {
       tenant,

@@ -13,6 +13,8 @@ built by `.github/workflows/release.yml` (binaries + server tarballs on GitHub R
   like other actions. Before, a session without a controller had nobody who could approve them.
 - **With `AGENTBROWSER_GRANTS_FILE` set, a cookie handoff asks like every other approval.** The refusal has a
   `requestId` instead of a token; after the answer, send the same call again. `approvalToken` is not used then.
+  Ordinary actions with your sign-in then ask once for each site, for up to 100 actions in 30 minutes, instead of
+  one by one. `GET /v1/grants` shows `usesLeft`.
 - **A cookie handoff checks again, just before it copies, that no page has opened.** Domains must be written in
   ASCII (`xn--` for international names), because other characters could disguise what the operator is asked.
 - **Closing a session no longer hangs** when its page is just leaving for another site. Closing only such a page

@@ -143,7 +143,8 @@ encrypted with a fixed, publicly known key, which is equivalent to plaintext. So
 
 ### 3. The transfer
 
-With human approvals switched on, a one-time grant replaces the approval token ([ADR-036](036-grants-and-roles.md) section 7).
+With human approvals switched on, a one-time grant replaces the approval token ([ADR-036](036-grants-and-roles.md) section 7), and
+a counted answer for each site is used where there is no lease (section 5).
 
 ```
 POST /v1/sessions/{sessionId}/cookies/handoff
@@ -268,7 +269,8 @@ With no operator classification rules, almost every click, fill, type, press and
   These are `transaction`, `external-message`, `account-security` and `destructive`. A per-rule
   `decision: "allow"` on such an effect is overridden.
 - **`unknown` effects need an `act.reviewed` decision by default**, with `unknownRisk` forced to
-  `required`. Two operator-only ways make sessions workable:
+  `required`. Two operator-only ways make sessions workable (and with human approvals on, a counted answer for each
+  site, which `autofill` may use too: [ADR-036](036-grants-and-roles.md) section 7):
   - **Classification rules.** Per-host `approvalRules` that classify routine controls as `read` or
     `write-local` are honoured as they are today. The guide ships examples.
   - **A lease.** When deciding a handoff (or later, on the operator route), the operator may grant

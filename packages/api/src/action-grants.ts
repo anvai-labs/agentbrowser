@@ -134,7 +134,7 @@ export function actionGrant(grants: GrantService, pending: PendingAction) {
     action: 'act',
     resource: { kind: 'action', fingerprint },
   };
-  return onceGrant(grants, subject, {
+  return oneUse(grants, subject, {
     summary,
     what: 'this action',
     again: 'send the same action again',
@@ -142,10 +142,11 @@ export function actionGrant(grants: GrantService, pending: PendingAction) {
   });
 }
 
-/** One answer for one use: `check` before anything is prepared, `use` when it happens. */
-export function onceGrant(grants: GrantService, subject: AccessSubject, question: Question) {
+/** One use of an answer: `check` before anything is prepared, `use` when it happens. */
+export function oneUse(grants: GrantService, subject: AccessSubject, question: Question) {
   const ask = (): never => askOperator(grants, subject, question);
   return {
+    given: (): boolean => grants.find(subject) !== undefined,
     check(): void {
       if (!grants.find(subject)) ask();
     },
