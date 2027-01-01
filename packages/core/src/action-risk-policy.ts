@@ -144,6 +144,11 @@ export class ActionRiskPolicy {
     return this.unknownRisk;
   }
 
+  /** Whether any operator rule marks actions with this effect. Real browsers never report one. */
+  marks(effect: ActionEffectType): boolean {
+    return this.rules.some((rule) => rule.effect === effect);
+  }
+
   /** First-match classification: the effect and the matching rule, without an outcome. */
   classify(input: {
     action: string;

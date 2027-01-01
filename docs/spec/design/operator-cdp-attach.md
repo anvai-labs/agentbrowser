@@ -37,7 +37,7 @@ Close releases owned tabs and the connection. It never closes the default contex
 the operator browser. Failures and shutdown races release the reservation and only
 resources allocated by that attempt. No automatic reconnect or mutation replay occurs.
 Cookie export and seeding refuse because profile cookies are shared credentials.
-Context launch overrides, per-session policy overrides, and download enablement refuse.
+Context launch overrides, an engagement scope, service-worker and download enablement refuse. `approval` rules apply as in any session. `allowedHosts` and `blockedHosts` apply only to the addresses an agent asks to open or reload, and the session's `warnings` say so.
 
 ## Network semantics
 

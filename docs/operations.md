@@ -29,6 +29,10 @@ unless an operator rule explicitly allows or denies them. Session
 `policy.approval.transactions` and `externalMessages` can tighten a decision to
 `required` or `deny`, but cannot relax the operator policy. Rules do not infer
 transaction semantics from arbitrary page text; audit them for your workflows.
+These two session settings act only on actions marked `transaction` or
+`external-message`. Coordinate actions and fetches that change data always count as
+transactions; everything else needs one of your rules. When no rule marks an effect
+that a session tightens, the session says so in its `warnings`.
 
 On `APPROVAL_REQUIRED`, clients must obtain operator confirmation before retrying
 with `details.tokenId` as `approvalToken`. The token is single-use and bound to
@@ -1553,12 +1557,13 @@ agentbrowser --base-url http://127.0.0.1:5710 session create --tenant local --cd
 ```
 
 The acknowledgement means **existing-profile network traffic is not contained by
-AgentBrowser**. Only initial explicit navigation URLs, and the addresses this machine resolves
-them to, are checked; a name this machine cannot resolve is refused. Redirects, page
-scripts, workers, subresources, click/form navigation, popups and downloads are outside
-that guarantee. Use an external network perimeter where required, or keep using normal
-isolated sessions. Cookie export/seed, launch overrides, per-session policy overrides,
-delegated sessions and download enablement refuse in this lane.
+AgentBrowser**. Only the URLs an agent explicitly opens or reloads, and the addresses this
+machine resolves them to, are checked; a name this machine cannot resolve is refused. Redirects,
+page scripts, workers, subresources, click/form navigation, going back or forward, popups and
+downloads are outside that guarantee. A session's `allowedHosts` and `blockedHosts` are accepted
+with the same limits, and its `warnings` say so; its `approval` settings apply as usual. Use an external network perimeter where required, or keep using normal
+isolated sessions. Cookie export/seed, launch overrides, an engagement scope,
+service workers, delegated sessions and download enablement refuse in this lane.
 
 `AGENTBROWSER_HOSTED=true` disables attachment. Multi-tenant credentials, remote clients
 and non-loopback listeners also refuse. Bearer API keys for one tenant are mandatory;

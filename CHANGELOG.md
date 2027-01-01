@@ -84,6 +84,11 @@ built by `.github/workflows/release.yml` (binaries + server tarballs on GitHub R
   `policy check` accepts a port and the `act` attributes on every surface.
 - **Refusals say what would help.** Agents on MCP now see the rule that blocked an address and who can
   allow it, or that nothing can, instead of only `egress_policy`. The CLI prints the same advice.
+- **Sessions attached to your own Chrome accept `approval` settings and host lists.** Host lists there
+  check only the addresses an agent asks to open or reload. Redirects, clicks, forms, page scripts and
+  going back or forward can still reach other hosts, and the session says so in `warnings`.
+- A session warns when its `approval` settings reach less than their names suggest, because the
+  operator has no approval rule that marks such actions.
 
 ### Changed
 

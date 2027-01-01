@@ -123,10 +123,10 @@ export const FLOOR_OPERATOR_REQUIRED = [
 export const handoffFloor = (rule: string, message: string) =>
   ['FORBIDDEN', message, false, Object.freeze({ rule: `floor.handoff.${rule}` })] as const;
 
-/** Operator attachment cannot carry launch, cookie, delegated-control, download or policy options. */
+/** Operator attachment cannot carry options that it could only pretend to apply. */
 export const FLOOR_ATTACH_OPTIONS = [
   'INVALID_REQUEST',
-  'Operator attachment cannot apply launch, cookie, delegated-control, download, or per-session policy options. Use a normal isolated session for those options.',
+  'Operator attachment cannot apply launch, cookie, delegated-control, download, service-worker or scope options. Use a normal isolated session for those options.',
   false,
   Object.freeze({ rule: 'floor.cdp.options' }),
 ] as const;
@@ -143,6 +143,10 @@ export const SCOPE_SERVICE_WORKERS = [
   Object.freeze({ rule: 'scope.lane.serviceWorkers' }),
 ] as const;
 
+/** An attached session's host lists check what the agent asks to open, and nothing else. */
+export const ATTACHED_HOST_LISTS_WARNING =
+  'The host lists of this attached session apply only to addresses it is asked to open or reload. Redirects, clicks, forms, page scripts and going back or forward can still reach other hosts.';
+
 /** True when an attach request asks for any option the floor refuses. */
 export function attachRequestHasOptions(
   request: Readonly<{
@@ -154,11 +158,8 @@ export function attachRequestHasOptions(
     timezoneId?: unknown;
     cookies?: unknown;
     allowDownloads?: boolean;
-    allowedHosts?: unknown;
-    blockedHosts?: unknown;
     allowServiceWorkers?: unknown;
     maxDownloadBytes?: unknown;
-    approval?: unknown;
     scope?: unknown;
     engine?: string;
   }>,
@@ -173,11 +174,8 @@ export function attachRequestHasOptions(
     request.timezoneId !== undefined ||
     request.cookies !== undefined ||
     request.allowDownloads === true ||
-    request.allowedHosts !== undefined ||
-    request.blockedHosts !== undefined ||
     request.allowServiceWorkers !== undefined ||
     request.maxDownloadBytes !== undefined ||
-    request.approval !== undefined ||
     // The attach lane is navigation-preflight-only: a scope would be ignored.
     request.scope !== undefined ||
     (request.engine !== undefined &&
