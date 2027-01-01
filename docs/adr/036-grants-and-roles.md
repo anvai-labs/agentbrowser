@@ -99,6 +99,11 @@ also keep the credential that decides them and their epoch binding, except that 
 operator key where human approval is switched on: otherwise the agent's own key could review them. 2.0 changes both, amending ADR-007,
 and removes replayable caller tokens.
 
+First adapter: where human approval is switched on, a session that needs review only because it holds the
+operator's sign-in asks through a grant request. A review needs a controller, and such a session may have none.
+Unlike the review, it can approve text from a stored secret, and it hides registered secrets instead of refusing.
+A grant for an action or a site ends when the session's sign-in is replaced (ADR-033).
+
 ## Consequences
 
 - An operator can allow one destination or action for one task without editing policy.

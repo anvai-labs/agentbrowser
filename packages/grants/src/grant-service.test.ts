@@ -239,6 +239,30 @@ describe('GrantService grants', () => {
     expect(service.listRequests('one')).toEqual([]);
   });
 
+  it('ends what was asked and answered under another sign-in, and keeps addresses and denials', () => {
+    const service = create();
+    approve(service, site, 'session');
+    const used = approve(service, click, 'once');
+    const open = service.request(
+      { ...click, resource: { kind: 'action', fingerprint: 'f2' } },
+      says
+    );
+    const denied = service.request(
+      { ...click, resource: { kind: 'action', fingerprint: 'f3' } },
+      says
+    );
+    service.decide('one', denied.id, { outcome: 'deny' }, 'vera');
+    const other = approve(service, { ...click, sessionId: 's2' }, 'once');
+
+    expect(service.signInChanged('s1')).toBe(2);
+    expect(service.listGrants('one').map(({ id }) => id)).not.toContain(used?.id);
+    expect(service.listGrants('one').map(({ id }) => id)).toContain(other?.id);
+    expect(service.find(site)).toBeDefined();
+    expect(code(() => service.getRequest('one', open.id))).toBe('NOT_FOUND');
+    expect(service.getRequest('one', denied.id).status).toBe('denied');
+    expect(service.signInChanged('s1')).toBe(0);
+  });
+
   it('refuses decisions that it could not keep', () => {
     const service = create({ maxGrantTtlMs: 1000 });
     for (const reach of ['session', 'always'] as const)

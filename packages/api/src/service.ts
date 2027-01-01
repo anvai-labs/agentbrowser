@@ -2496,7 +2496,9 @@ export class AgentBrowserService {
           await new Promise((resolve) => setTimeout(resolve, 25));
         }
         // Gate 4: the auth generation — prepared authority dies BEFORE the write.
-        const invalidated = this.approvalGate.invalidateSessionTokens(sessionId);
+        const invalidated =
+          this.approvalGate.invalidateSessionTokens(sessionId) +
+          (this.grants?.signInChanged(sessionId) ?? 0);
         const leaseInvalidated = this.actionLeases.delete(sessionId);
         this.authority.invalidatePrepared(sessionId);
         generationDone = true;
@@ -7864,6 +7866,7 @@ export class AgentBrowserService {
   markOperatorCredentialSource(sessionId: string): void {
     if (this.coordinator.inspect(sessionId) === undefined)
       throw new ServiceError('SESSION_NOT_FOUND', 'Session not found');
+    this.grants?.signInChanged(sessionId);
     this.sessionCredentialSources.set(sessionId, 'operator');
   }
 
@@ -8538,7 +8541,10 @@ export class AgentBrowserService {
       },
     };
 
-    if (this.usesOperatorReview(sessionId)) {
+    // A session that chose the detailed review keeps it. One that needs review only because it
+    // holds the operator's sign-in may have no controller who could give it.
+    const detailed = this.sessionApprovalPolicies.get(sessionId)?.review === 'operator';
+    if (detailed || (!this.grants && this.usesOperatorReview(sessionId))) {
       const context = this.reviewContext(sessionId);
       // A mutable vault reference is not a value witness, and review must not expose
       // vault plaintext. Qualify this separately before supporting reviewed secrets.
@@ -8613,6 +8619,7 @@ export class AgentBrowserService {
         url: currentUrl,
         parameters: { ...decoded.value },
         element,
+        asOperator: marked,
         redact: (text) => this.secretManager.redactScoped(text, sessionId),
         isSecret: (value) => this.secretManager.isReference(value),
       });

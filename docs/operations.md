@@ -199,6 +199,9 @@ text is refused until the agent names an observed element. A denial holds for 15
   Typed text, request bodies and address parameters are described, not shown.
   If you need to see them, use a delegated session with `policy.approval.review: "operator"`. Its
   reviews also need the operator key while this setting is on.
+- **After a cookie handoff,** high-risk actions, and unknown ones without a lease, ask here too. Nobody has to
+  take the session over to approve them. These sessions cannot use the detailed review described above, so typed
+  text stays hidden. When the login is replaced, open questions and unused approvals end, except for addresses.
 - **Which actions ask** is still decided by your approval rules. Without rules for it, an action whose
   effect is unknown runs without asking.
 - **What this does not cover.** Changes to a session's engagement scope or budget keep their present rules.

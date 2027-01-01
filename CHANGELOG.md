@@ -9,6 +9,8 @@ built by `.github/workflows/release.yml` (binaries + server tarballs on GitHub R
 
 ### Fixed
 
+- **Actions after a cookie handoff can be approved.** With `AGENTBROWSER_GRANTS_FILE` set, they ask the operator
+  like other actions. Before, a session without a controller had nobody who could approve them.
 - **Closing a session no longer hangs** when its page is just leaving for another site. Closing only such a page
   now fails after five seconds instead of never answering; close the session then.
 - **`localhost` loads once loopback is allowed.** It resolves to `::1` and `127.0.0.1`, and `::1`
