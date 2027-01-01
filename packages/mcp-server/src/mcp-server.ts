@@ -559,7 +559,7 @@ export function buildTools(
       name: 'approval_status',
       requiredCapabilities: ['session.control', 'page.observe'],
       description:
-        'Wait for the human operator to decide an action or address that was refused with APPROVAL_REQUIRED and a requestId. Tell the operator first: only they can decide, with their own key. Once the status is approved, send the same request again. After denied, do not. After ended, the approval was already used, taken back or expired: check whether the action ran before asking again.',
+        'Wait for the human operator to decide something that was refused with APPROVAL_REQUIRED and a requestId. Tell the operator first: only they can decide, with their own key. Once the status is approved, send the same request again. After denied, do not. After ended, the approval was already used, taken back or expired: check whether the action ran before asking again.',
       inputSchema: {
         type: 'object',
         properties: {

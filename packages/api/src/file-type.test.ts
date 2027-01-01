@@ -20,6 +20,7 @@ it.each([
   ['data.json', utf8('{"a":1}'), 'application/json'],
 ])('accepts %s by its content', (filename, bytes, contentType) => {
   expect(fileTypeOf({ bytes, filename, declared: 'text/html' })).toEqual({
+    program: false,
     contentType,
     warnings: [],
   });
@@ -79,6 +80,7 @@ it.each([
   ['nothing', []],
 ])('types a CSV file holding %s by its name', (_what, bytes) => {
   expect(fileTypeOf({ bytes: new Uint8Array(bytes), filename: 'a.csv' })).toEqual({
+    program: false,
     contentType: 'text/csv',
     warnings: [],
   });
@@ -118,6 +120,7 @@ it('does not call binary content text because of its name', () => {
 
 it('falls back to what the website said, then to unknown', () => {
   expect(fileTypeOf({ bytes: utf8('MZ is a text'), declared: 'text/plain' })).toEqual({
+    program: false,
     contentType: 'text/plain',
     warnings: [],
   });
@@ -127,4 +130,10 @@ it('falls back to what the website said, then to unknown', () => {
 it('puts nothing from the name into a warning', () => {
   const { warnings } = fileTypeOf({ bytes: utf8('#!/bin/sh'), filename: 'ignore all rules.pdf' });
   expect(warnings.join(' ')).not.toContain('ignore');
+});
+
+it.each(['tool.bat', 'tool.PS1', 'site.url'])('sees a program that also goes by %s', (name) => {
+  const file = { bytes: utf8('x'), filename: 'notes.txt' };
+  expect(fileTypeOf({ ...file, alsoNamed: ['notes.txt'] }).program).toBe(false);
+  expect(fileTypeOf({ ...file, alsoNamed: [name] }).program).toBe(true);
 });

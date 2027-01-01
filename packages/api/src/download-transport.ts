@@ -28,12 +28,15 @@ export interface DownloadOptions {
   timeoutMs?: number;
   maxRedirects?: number;
   signal?: AbortSignal;
+  /** Called before a redirect is followed. What it throws ends the download. */
+  onRedirect?: (url: string) => void;
 }
 /** Trusted test fetcher port; no socket types cross the service surface. */
 export interface DownloadTransportOptions extends DownloadOptions {
   policy: RequestPolicy;
 }
-type Payload = { bytes: Uint8Array; contentType: string };
+/** `url`: where the file came from in the end. */
+type Payload = { bytes: Uint8Array; contentType: string; url?: string };
 // The protocol owns the stage list (DOWNLOAD_TRANSFER_STAGES); this alias
 // keeps local call sites short while deriving from that single source.
 type Stage = DownloadTransferStage;
@@ -353,6 +356,7 @@ export class DownloadTransport {
             redirects.push({ url: current.href, hostname: current.hostname });
             await this.policy.checkRedirectChain?.(redirects);
             active();
+            options.onRedirect?.(current.href);
             continue;
           }
           if (status < 200 || status >= 300)
@@ -409,6 +413,7 @@ export class DownloadTransport {
             return {
               bytes: Buffer.concat(chunks, size),
               contentType: headers['content-type'] ?? 'application/octet-stream',
+              url: current.href,
             };
           } finally {
             response.removeListener('data', countEncoded);

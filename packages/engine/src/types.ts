@@ -348,6 +348,8 @@ export interface EngineAction {
    * never remapped.
    */
   remap?: boolean;
+  /** Act only while the page is on this origin. Input in several steps stops when it changes. */
+  onOrigin?: string;
   [key: string]: unknown;
 }
 
@@ -504,6 +506,14 @@ export interface EngineSession {
     pageId: string,
     downloadId: string
   ): Promise<{ downloadId: string; filename: string; bytes: Uint8Array } | undefined>;
+  /**
+   * Which captured download a later `takeDownload` would give, without consuming it.
+   * `source` is its address or, when that names no site, the site of the page that made it.
+   */
+  findDownload?(
+    pageId: string,
+    downloadId: string
+  ): { downloadId: string; source: string } | undefined;
   /**
    * Session ID
    */
