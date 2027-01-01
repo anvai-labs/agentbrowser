@@ -69,6 +69,11 @@ it.runIf(process.platform === 'darwin')('marks the file as downloaded', async ()
   ).toMatch(/^0081;[0-9a-f]+;AgentBrowser;/);
 });
 
+it.runIf(process.platform === 'win32')('marks the file as coming from the internet', async () => {
+  const { path } = await folder().save(at('inbox'), 'setup.exe', bytes);
+  expect(await readFile(`${path}:Zone.Identifier`, 'utf8')).toContain('ZoneId=3');
+});
+
 it('says when the mark could not be set', async () => {
   const failing = folder(async () => {
     throw new Error('no');
