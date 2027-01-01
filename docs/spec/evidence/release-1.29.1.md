@@ -25,6 +25,8 @@ The published change globally disables Biome's `noUnusedVariables`,
 `noUnusedImports`, `noUnusedFunctionParameters` and `noUnusedPrivateClassMembers`.
 The origin back-sync preserves this configuration; restoring the previous checks
 is a separate follow-up. Historical green lint does not establish those checks.
+They were restored as errors after this release in
+[#667](https://github.com/anvai-labs/agentbrowser/pull/667).
 
 This reconciliation did not redownload/execute published binaries, verify their
 attestations, query npm dist-tags, verify Homebrew installation, or confirm a
