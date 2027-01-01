@@ -21,6 +21,7 @@ export const EXPECTED_TOOLS = Object.freeze([
   'navigate',
   'observe',
   'act',
+  'approval_status',
   'page_fetch',
   'download',
   'download_collect',
@@ -52,6 +53,7 @@ export const EXPECTED_DELEGATED_TOOLS = Object.freeze([
         'cookie_handoff',
         'download',
         'download_collect',
+        'approval_status',
       ].includes(name)
   ),
   'operation',

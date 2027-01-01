@@ -73,7 +73,11 @@ jobs:
           "PLAYWRIGHT_BROWSERS_PATH=$env:PLAYWRIGHT_BROWSERS_PATH" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
 
       - name: Save downloads to a folder (names, links, download mark)
-        run: pnpm --filter @agentbrowser/api exec vitest run src/download-folder.test.ts
+        # Each test starts PowerShell, which can take seconds on a cold runner.
+        run: pnpm --filter @agentbrowser/api exec vitest run src/download-folder.test.ts --testTimeout=60000
+
+      - name: Record human decisions in a private file
+        run: pnpm --filter @agentbrowser/api exec vitest run src/grant-file --testTimeout=60000
 
       - name: Run the login-browser suite (headless)
         run: >
