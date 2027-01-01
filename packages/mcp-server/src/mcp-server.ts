@@ -30,6 +30,7 @@ import {
   createPlanReportParser,
   DEFAULT_AGENT_MODE,
   DELIVERED_ACTION_TYPES,
+  DownloadResultSchema,
   EventReplaySelectorSchema,
   ExtractMaxBytesSchema,
   ExtractOutcomeSchema,
@@ -112,8 +113,10 @@ export interface McpClient {
       Pick<
         AgentBrowserClient['sessions'],
         | 'autofill'
+        | 'collectDownload'
         | 'control'
         | 'cookieHandoff'
+        | 'download'
         | 'get'
         | 'listPages'
         | 'operation'
@@ -329,6 +332,21 @@ export function buildTools(
       file: await cacheLocalArtifact(bytes, artifact.contentType, { directory: artifactDirectory }),
     };
   };
+  /** The name and scan result matter for a file; its signed URL still stays out. */
+  const downloadResult = async (sessionId: string, artifact: ArtifactRef) => ({
+    // The file is stored by now and may not be collectable again, so a local copy
+    // that fails must not hide its ID.
+    ...(await captureResult(sessionId, artifact, undefined).catch((error: unknown) => ({
+      ...artifactReference(artifact),
+      warnings: [
+        ...(artifact.warnings ?? []),
+        `Stored, but not saved locally: ${error instanceof Error ? error.message : 'unknown error'}`,
+      ],
+    }))),
+    ...(artifact.filename !== undefined ? { filename: artifact.filename } : {}),
+    ...(artifact.scan !== undefined ? { scan: artifact.scan } : {}),
+    untrustedContent: true,
+  });
   const tools: ToolDefinition[] = [
     {
       name: 'session_create',
@@ -398,6 +416,18 @@ export function buildTools(
               required: ['name', 'value', 'domain', 'path'],
             },
           },
+          allowDownloads: {
+            type: 'boolean',
+            description:
+              'Allow this session to download files (default: refused). Needed by download and download_collect.',
+          },
+          maxDownloadBytes: {
+            type: 'integer',
+            minimum: 1,
+            maximum: 10485760,
+            description:
+              'Largest file this session may download, in bytes (default and maximum 10485760). The server may allow less.',
+          },
           allowServiceWorkers: {
             type: 'boolean',
             description:
@@ -437,6 +467,10 @@ export function buildTools(
         if (typeof args.idleTimeoutMs === 'number') request.idleTimeoutMs = args.idleTimeoutMs;
         if (Array.isArray(args.cookies))
           request.cookies = args.cookies as NonNullable<SessionRequest['cookies']>;
+        if (typeof args.allowDownloads === 'boolean')
+          request.policy = { ...(request.policy ?? {}), allowDownloads: args.allowDownloads };
+        if (typeof args.maxDownloadBytes === 'number')
+          request.policy = { ...(request.policy ?? {}), maxDownloadBytes: args.maxDownloadBytes };
         if (typeof args.allowServiceWorkers === 'boolean') {
           request.policy = {
             ...(request.policy ?? {}),
@@ -1343,6 +1377,75 @@ export function buildTools(
     },
 
     {
+      name: 'download',
+      requiredCapabilities: ['session.manage', 'page.capture'],
+      description:
+        "Download one file by URL with the session's network rules and store it as an artifact. Sends no page cookies: for a file behind a login, click its link and use download_collect. Returns a reference, or a private local file when configured; read the content with artifact. scan is clean when the operator's scanners passed it, none when there are none; neither proves the file safe. Needs a session created with allowDownloads.",
+      inputSchema: {
+        type: 'object',
+        properties: {
+          sessionId: { type: 'string', minLength: 1 },
+          pageId: { type: 'string', minLength: 1 },
+          url: { type: 'string', minLength: 1 },
+          filename: { type: 'string', minLength: 1, description: 'Name to record for the file.' },
+        },
+        required: ['sessionId', 'pageId', 'url'],
+        additionalProperties: false,
+      },
+      outputSchema: DownloadResultSchema,
+      handler: async (args) => {
+        const [sessionId, pageId] = sessionAndPage(args);
+        if (typeof args.url !== 'string' || !args.url) throw new UsageError('url is required');
+        if (args.filename !== undefined && typeof args.filename !== 'string')
+          throw new UsageError('filename must be a string');
+        if (typeof client.sessions.download !== 'function')
+          throw new UsageError('Client does not support downloads');
+        return downloadResult(
+          sessionId,
+          await client.sessions.download(sessionId, pageId, {
+            url: args.url,
+            ...(args.filename !== undefined ? { filename: args.filename } : {}),
+          })
+        );
+      },
+      annotations: { readOnlyHint: false, idempotentHint: false },
+    },
+
+    {
+      name: 'download_collect',
+      requiredCapabilities: ['session.manage', 'page.capture'],
+      description:
+        'Store a file the page itself downloaded, for example after clicking a download link, as an artifact. Take downloadId from the download.finished event (events_replay with type download.finished). Each file can be collected once; if a scanner refuses it, download it again. Returns the same result as download. Needs a session created with allowDownloads.',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          sessionId: { type: 'string', minLength: 1 },
+          pageId: { type: 'string', minLength: 1 },
+          downloadId: {
+            type: 'string',
+            minLength: 1,
+            description: 'Download ID, or a filename that only one captured file has.',
+          },
+        },
+        required: ['sessionId', 'pageId', 'downloadId'],
+        additionalProperties: false,
+      },
+      outputSchema: DownloadResultSchema,
+      handler: async (args) => {
+        const [sessionId, pageId] = sessionAndPage(args);
+        if (typeof args.downloadId !== 'string' || !args.downloadId)
+          throw new UsageError('downloadId is required');
+        if (typeof client.sessions.collectDownload !== 'function')
+          throw new UsageError('Client does not support downloads');
+        return downloadResult(
+          sessionId,
+          await client.sessions.collectDownload(sessionId, pageId, args.downloadId)
+        );
+      },
+      annotations: { readOnlyHint: false, idempotentHint: false },
+    },
+
+    {
       name: 'artifact',
       requiredCapabilities: ['page.capture'],
       description:
@@ -1603,6 +1706,9 @@ export function buildMcpServer(deps: McpDependencies): McpServer {
         ![
           'create',
           'session_create',
+          // The service gives downloads to the session's owner only.
+          'download',
+          'download_collect',
           'close',
           'session_close',
           'cookies',

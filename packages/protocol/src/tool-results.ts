@@ -2,6 +2,7 @@ import { Type } from '@sinclair/typebox';
 import { ControlViewSchema, OperationRecordSchema } from './control.js';
 import { SessionEventsPageSchema } from './event-replay.js';
 import {
+  ArtifactRefSchema,
   EngagementScopeStatusSchema,
   LocalArtifactFileSchema,
   ScopeCheckResultSchema,
@@ -272,6 +273,15 @@ export const OperationRecordResultSchema = Type.Unsafe<Record<string, unknown>>(
   ...relaxForClients(OperationRecordSchema),
   $id: 'urn:agentbrowser:operation-record:v1',
 });
+
+/** A downloaded file's receipt. Its name and content come from the website. */
+export const DownloadResultSchema = Type.Object(
+  {
+    ...ArtifactRefSchema.properties,
+    untrustedContent: Type.Literal(true),
+  },
+  { $id: 'urn:agentbrowser:download-result:v1' }
+);
 
 /** Explicit, bounded retrieval of existing session evidence; default is a reference. */
 export const ArtifactReadResultSchema = Type.Object(

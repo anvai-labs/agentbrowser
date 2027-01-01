@@ -285,3 +285,20 @@ it('counts the time spent fetching against the same deadline', async () => {
   });
   expect(performance.now() - started).toBeLessThan(300);
 });
+
+it('explains that a captured file is too large to store', async () => {
+  const bytes = new Uint8Array(11 * 1024 * 1024);
+  const { service } = await session([]);
+  const { sessionId } = await service.createSession({
+    allowDownloads: true,
+    maxDownloadBytes: 20 * 1024 * 1024,
+  });
+  const { pageId } = await service.createPage(sessionId);
+  const engine = (
+    service as unknown as { requireSession(id: string): { engineSession: object } }
+  ).requireSession(sessionId).engineSession;
+  Object.assign(engine, { takeDownload: async () => ({ ...captured(), bytes }) });
+  await expect(service.collectDownload(sessionId, pageId, 'a.txt')).rejects.toMatchObject({
+    code: 'DOWNLOAD_BLOCKED',
+  });
+});
