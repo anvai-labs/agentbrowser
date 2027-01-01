@@ -225,7 +225,17 @@ class FakeSession implements EngineSession {
     this.replaceFailures += 1;
   }
 
+  private replaceRefusals = 0;
+  /** Test hook: make the next replaceCookies refuse BEFORE touching the jar. */
+  refuseNextReplace(): void {
+    this.replaceRefusals += 1;
+  }
+
   async replaceCookies(cookies: NormalizedCookie[]): Promise<void> {
+    if (this.replaceRefusals > 0) {
+      this.replaceRefusals -= 1;
+      throw new EngineError('ACTION_TIMEOUT', 'fake drain refused', true, { jarUnchanged: true });
+    }
     this._cookies.length = 0;
     this.seedReplaced = true;
     if (this.replaceFailures > 0) {

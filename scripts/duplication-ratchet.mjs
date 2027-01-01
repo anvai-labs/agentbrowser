@@ -17,7 +17,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-const BASELINE_DUPLICATED_TOKENS = 3316;
+const BASELINE_DUPLICATED_TOKENS = 3187;
 const MIN_TOKENS = 100;
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
 const REPORT = join(ROOT, '.tmp', 'jscpd-ratchet', 'jscpd-report.json');

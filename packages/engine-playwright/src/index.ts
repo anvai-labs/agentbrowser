@@ -2,6 +2,7 @@ import { chromiumSandboxEnabled, explainSandboxFailure } from './chromium-sandbo
 import { CoordinateController } from './coordinate-input.js';
 import { checkDestination } from './destination-check.js';
 import { type SummaryInfo, selectDisclosureRows } from './disclosure-rows.js';
+import { InFlightRequests } from './in-flight-requests.js';
 import { denyWorkersInDocument } from './worker-document-policy.js';
 /**
  * Playwright Chromium Browser Engine Implementation
@@ -90,14 +91,12 @@ const redirectGuards = new WeakMap<BrowserContext, BodyRedirectGuard>();
 /** Each scoped context's probe claim registry (ADR-030 P0-2). */
 const pageFetchLanes = new WeakMap<BrowserContext, PageFetchLane>();
 
-/**
- * Each routed context's not-yet-settled requests (ADR-033 live reseed). A
- * request enters at choke-point admission and leaves only when its response
- * has fully completed — so an outstanding response that could still deliver a
- * late Set-Cookie keeps the count above zero exactly as long as it can
- * overwrite a freshly reseeded jar.
- */
-const inFlightByContext = new WeakMap<BrowserContext, Set<import('playwright').Request>>();
+const inFlightByContext = new WeakMap<BrowserContext, InFlightRequests>();
+/** Contexts whose service workers run, in a browser that does not report their requests. */
+const hiddenWorkerRequests = new WeakSet<BrowserContext>();
+
+const withoutCookies = (headers: Record<string, string>): Record<string, string> =>
+  Object.fromEntries(Object.entries(headers).filter(([name]) => name.toLowerCase() !== 'cookie'));
 
 /**
  * Each routed context's admission gate (ADR-033 review F1): a cookie
@@ -2023,6 +2022,8 @@ export class PlaywrightChromiumEngine implements BrowserEngine {
           ? { serviceWorkers: 'block' as const }
           : {}),
       });
+      if (options.allowServiceWorkers === true && browser.browserType().name() !== 'chromium')
+        hiddenWorkerRequests.add(context);
       disconnectObserver = new SessionDisconnectObserver(browser, context);
       assertSessionConnected(disconnectObserver);
       this.requireOpen();
@@ -2815,23 +2816,8 @@ export class PlaywrightChromiumEngine implements BrowserEngine {
           })
         : undefined;
     if (redirectGuard !== undefined) redirectGuards.set(context, redirectGuard);
-    const inFlight = new Set<import('playwright').Request>();
+    const inFlight = new InFlightRequests(context);
     inFlightByContext.set(context, inFlight);
-    const trackInFlight = (request: import('playwright').Request): void => {
-      // Only real Playwright requests carry the settle chain; handler-level
-      // test stubs (and any odd request shape) are not network to await.
-      if (typeof request.response !== 'function') return;
-      inFlight.add(request);
-      // Settle = the response fully received: response() resolves at headers
-      // (null when the request failed or was intercepted away), finished()
-      // when the body completes. Until then an outstanding Set-Cookie can
-      // still land, so the request stays counted.
-      void request
-        .response()
-        .then((response) => (response === null ? null : response.finished()))
-        .catch(() => {})
-        .finally(() => inFlight.delete(request));
-    };
     // ADR-033 review F1: the admission gate. While a cookie replacement
     // holds the freeze, NEW requests park before any dispatch — they can
     // neither carry old credentials nor deliver a Set-Cookie onto the jar
@@ -2843,19 +2829,20 @@ export class PlaywrightChromiumEngine implements BrowserEngine {
       parked: new Set<import('playwright').Request>(),
     };
     admissionByContext.set(context, admission);
-    await context.route('**', async (route) => {
+    const handle = async (route: import('playwright').Route): Promise<void> => {
       const request = route.request();
       const url = request.url();
       const hostname = new URL(url).hostname;
       const method = request.method();
 
-      // Tracked BEFORE the freeze check: whichever way the interleaving goes,
-      // the request is either visible to the drain or parked behind the gate.
-      trackInFlight(request);
-      if (admission.frozen !== null) {
+      // Already counted (see the route registration below), so whichever way the
+      // interleaving goes, it is visible to the drain or parked behind the gate.
+      const wasParked = admission.frozen !== null;
+      if (wasParked) {
         admission.parked.add(request);
         try {
-          await admission.frozen;
+          // A loop: another replacement may have frozen again meanwhile.
+          while (admission.frozen !== null) await admission.frozen;
         } finally {
           admission.parked.delete(request);
         }
@@ -2879,6 +2866,7 @@ export class PlaywrightChromiumEngine implements BrowserEngine {
       };
       const continueRequest = (headers: Record<string, string> | undefined) => {
         terminalStarted = true;
+        inFlight.markNative(request);
         // Native scoped bodies were transformed by their target's CDP guard.
         // route.continue({headers}) would persist that override across redirects
         // and overwrite the guard's destination-specific headers on a later hop.
@@ -2905,9 +2893,11 @@ export class PlaywrightChromiumEngine implements BrowserEngine {
         // Method and headers ride along so engagement-scope rules can
         // enforce methods and identity bindings; redirect hops reuse the
         // original request's headers (a redirect re-issues them).
-        const originalHeaders = egress.headersForRequest
-          ? await request.allHeaders()
-          : request.headers();
+        const capturedHeaders =
+          egress.headersForRequest || wasParked ? await request.allHeaders() : request.headers();
+        // The browser attached its cookies before the request was parked. Drop
+        // them: a fetch without a cookie header reads the current jar.
+        const originalHeaders = wasParked ? withoutCookies(capturedHeaders) : capturedHeaders;
         const override = headersFor(hostname, originalHeaders);
         const requestHeaders = override ?? originalHeaders;
         let initiatorHost: string | undefined;
@@ -3040,8 +3030,8 @@ export class PlaywrightChromiumEngine implements BrowserEngine {
           maxRedirects: 0,
           ...(probeClaim !== undefined
             ? { headers: stripNonce(requestHeaders) }
-            : override !== undefined
-              ? { headers: override }
+            : override !== undefined || wasParked
+              ? { headers: requestHeaders }
               : {}),
           ...(crossOriginPostData != null && crossOriginPostData.length > 0
             ? { postData: crossOriginPostData }
@@ -3134,19 +3124,17 @@ export class PlaywrightChromiumEngine implements BrowserEngine {
                 )
               );
             }
-            if (egress.headersForRequest || bodyDropped) {
-              const crossOrigin = new URL(currentUrl).origin !== absolute.origin;
-              redirectHeaders = Object.fromEntries(
-                Object.entries(redirectHeaders).filter(([name]) => {
-                  const lower = name.toLowerCase();
-                  return (
-                    lower !== 'cookie' &&
-                    lower !== 'host' &&
-                    !(crossOrigin && (lower === 'authorization' || lower === 'proxy-authorization'))
-                  );
-                })
-              );
-            }
+            const crossOrigin = new URL(currentUrl).origin !== absolute.origin;
+            redirectHeaders = Object.fromEntries(
+              Object.entries(redirectHeaders).filter(([name]) => {
+                const lower = name.toLowerCase();
+                return (
+                  lower !== 'cookie' &&
+                  lower !== 'host' &&
+                  !(crossOrigin && (lower === 'authorization' || lower === 'proxy-authorization'))
+                );
+              })
+            );
             // Independent redirect credential/body hygiene remains mandatory
             // even when this destination needs no marker-policy override.
             const hopOverride = headersFor(absolute.hostname, redirectHeaders);
@@ -3186,12 +3174,9 @@ export class PlaywrightChromiumEngine implements BrowserEngine {
                   maxRetries: 0,
                 })
               : await route.fetch({
-                  // A probe always re-issues explicit headers: an omitted set
-                  // would let route.fetch replay the browser's original
-                  // headers — nonce included — on the hop.
-                  ...(egress.headersForRequest || probeClaim !== undefined
-                    ? { headers: hopRequestHeaders }
-                    : {}),
+                  // Always explicit: an omitted set would replay the browser's
+                  // original headers on the hop, another host's cookies included.
+                  headers: hopRequestHeaders,
                   url: absolute.toString(),
                   method: nextMethod,
                   maxRedirects: 0,
@@ -3360,7 +3345,8 @@ export class PlaywrightChromiumEngine implements BrowserEngine {
           await route.abort('failed').catch(() => {});
         }
       }
-    });
+    };
+    await context.route('**', (route) => inFlight.during(route.request(), () => handle(route)));
   }
 
   close(): Promise<void> {
@@ -3739,15 +3725,16 @@ class PlaywrightSession implements EngineSession {
    * reseeds on its handoff lock).
    */
   async replaceCookies(cookies: NormalizedCookie[]): Promise<void> {
+    this.assertRequestsVisible();
     const admission = admissionByContext.get(this.context);
-    const inFlight = inFlightByContext.get(this.context);
+    const inFlight = inFlightByContext.get(this.context)?.requests;
     if (admission === undefined || inFlight === undefined) {
       // An unrouted context has no admissions to freeze; plain replace.
       await this.context.clearCookies();
       if (cookies.length > 0) await this.context.addCookies(playwrightCookieWrite(cookies));
       return;
     }
-    if (admission.frozen !== null) await admission.frozen; // never two writers
+    while (admission.frozen !== null) await admission.frozen; // never two writers
     admission.frozen = new Promise((resolve) => {
       admission.release = resolve;
     });
@@ -3764,8 +3751,8 @@ class PlaywrightSession implements EngineSession {
           throw new EngineError(
             'ACTION_TIMEOUT',
             'In-flight requests did not settle for the cookie replacement',
-            false,
-            { rule: 'reseed.drain' }
+            true,
+            { rule: 'reseed.drain', jarUnchanged: true }
           );
         await new Promise((resolve) => setTimeout(resolve, 10));
       }
@@ -3800,15 +3787,26 @@ class PlaywrightSession implements EngineSession {
         clearTimeout(writeTimer);
       }
     } finally {
-      release?.();
       admission.frozen = null;
       admission.release = null;
+      release?.();
     }
+  }
+
+  private assertRequestsVisible(): void {
+    if (hiddenWorkerRequests.has(this.context))
+      throw new EngineError(
+        'ENGINE_UNSUPPORTED',
+        'This browser hides service-worker requests, so an old login could overwrite the new cookies. Use Chromium, or a session without service workers.',
+        false,
+        { rule: 'reseed.service-workers', jarUnchanged: true }
+      );
   }
 
   /** ADR-033 live reseed: requests admitted but not yet fully settled. */
   async inFlightRequests(): Promise<number> {
-    return inFlightByContext.get(this.context)?.size ?? 0;
+    this.assertRequestsVisible();
+    return inFlightByContext.get(this.context)?.requests.size ?? 0;
   }
 
   /** TD-BROWSER-16 phase 6 (ADR-025 §3): all-frames init script on the live context. */
