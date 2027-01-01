@@ -29,6 +29,16 @@ built by `.github/workflows/release.yml` (binaries + server tarballs on GitHub R
   application reviews now answer 429 `QUOTA_EXCEEDED` at a limit, as clicks do, instead of a 500.
 - **An approved cookie handoff is no longer lost to routine cleanup** before the agent collects it,
   and can no longer be collected after it expires.
+- **Security: a redirect no longer carries one host's cookies to another.** In sessions without an
+  engagement scope, a page load redirected to a different host sent it the first host's `Cookie` and
+  `Authorization` headers. Each redirect now sends only the cookies that belong to its destination.
+- **An old login can no longer overwrite reseeded cookies** through a request whose page was closed
+  or left, or through a POST that redirects. Both were missed when waiting for traffic to settle.
+  A request held back during the replacement now sends the new cookies too. After a page drops a
+  POST, a reseed can be refused for about 20 seconds (ADR-033). Firefox and WebKit sessions that
+  allow service workers refuse a live reseed, because those browsers hide the workers' requests.
+- **A live cookie reseed is no longer refused for the rest of the session** after a page navigates
+  away while a response is still arriving.
 - **Malformed Unicode can no longer disable the policy engine.** An unpaired surrogate in a policy
   question made every later decision deny until restart.
 

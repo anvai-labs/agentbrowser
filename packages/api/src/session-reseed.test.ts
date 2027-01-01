@@ -373,4 +373,24 @@ describe('live reseed (ADR-033)', () => {
     expect(lines.some((line) => line.type === 'auth.reseed.failed')).toBe(true);
     expect(lines.some((line) => line.type === 'auth.reseed.completed')).toBe(false);
   });
+
+  it('keeps the session running when the engine refused before touching the jar', async () => {
+    const f = await reseedFixture();
+    const session = f.engine.getFakeSession(f.engine.getSessionIds()[0] ?? '');
+    session?.refuseNextReplace();
+    const refusal = await refused(
+      f.service.reseedSession(
+        f.sessionId,
+        {
+          expectedRevision: f.service.getScopeStatus(f.sessionId).revision ?? 0,
+          cookies: freshCookies,
+        },
+        operator()
+      )
+    );
+    expect(refusal.code).toBe('ACTION_TIMEOUT');
+    expect(f.service.getScopeStatus(f.sessionId).stopped).toBeUndefined();
+    expect((await session?.cookies())?.map((c) => c.name)).toEqual(['old-session']);
+    expect((await ledgerLines()).some((line) => line.type === 'auth.reseed.aborted')).toBe(true);
+  });
 });

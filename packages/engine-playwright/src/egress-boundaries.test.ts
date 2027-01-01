@@ -5,23 +5,37 @@ const sink = (): RequestEventSink => ({ emit: undefined, navigationFailures: new
 const dnsLookup = vi.hoisted(() => vi.fn());
 vi.mock('node:dns/promises', () => ({ lookup: dnsLookup }));
 
+/** The routing decision under test, without a browser. */
+async function installHandler(
+  policy: unknown,
+  events: unknown = sink()
+): Promise<(route: unknown) => Promise<void>> {
+  let routeHandler: ((route: unknown) => Promise<void>) | undefined;
+  const engine = new PlaywrightChromiumEngine();
+  await (
+    engine as unknown as {
+      installEgress(context: unknown, policy: unknown, sink: unknown): Promise<void>;
+    }
+  ).installEgress(
+    {
+      on: () => {},
+      route: async (_pattern: string, handler: typeof routeHandler) => {
+        routeHandler = handler;
+      },
+    },
+    policy,
+    events
+  );
+  if (!routeHandler) throw new Error('Missing route handler');
+  return routeHandler;
+}
+
 describe('egress revalidation', () => {
   it('does not cache an allow across a DNS address change and disposes fetched bodies', async () => {
     dnsLookup
       .mockResolvedValueOnce([{ address: '1.1.1.1' }])
       .mockResolvedValueOnce([{ address: '127.0.0.1' }]);
-    let routeHandler: ((route: unknown) => Promise<void>) | undefined;
-    const engine = new PlaywrightChromiumEngine();
-    await (
-      engine as unknown as {
-        installEgress(context: unknown, policy: unknown, sink: unknown): Promise<void>;
-      }
-    ).installEgress(
-      {
-        route: async (_pattern: string, handler: typeof routeHandler) => {
-          routeHandler = handler;
-        },
-      },
+    const routeHandler = await installHandler(
       {
         checkRequest: async () => {},
         checkResolvedAddresses: async (addresses: string[]) => {
@@ -52,7 +66,6 @@ describe('egress revalidation', () => {
       fulfill,
       abort: vi.fn(),
     };
-    if (!routeHandler) throw new Error('Missing route handler');
     await routeHandler(route);
     expect(fulfill.mock.calls[0]?.[0]).toMatchObject({ body: Buffer.from('<p>visible</p>') });
     expect(dispose).toHaveBeenCalledOnce();
@@ -71,28 +84,6 @@ describe('egress revalidation', () => {
 });
 
 describe('egress body-bearing request passthrough', () => {
-  async function installHandler(policy: {
-    checkRequest: () => Promise<void>;
-  }): Promise<(route: unknown) => Promise<void>> {
-    let routeHandler: ((route: unknown) => Promise<void>) | undefined;
-    const engine = new PlaywrightChromiumEngine();
-    await (
-      engine as unknown as {
-        installEgress(context: unknown, policy: unknown, sink: unknown): Promise<void>;
-      }
-    ).installEgress(
-      {
-        route: async (_pattern: string, handler: typeof routeHandler) => {
-          routeHandler = handler;
-        },
-      },
-      policy,
-      sink()
-    );
-    if (!routeHandler) throw new Error('Missing route handler');
-    return routeHandler;
-  }
-
   it.each(['POST', 'PUT', 'PATCH'])(
     'continues an allowed %s request natively instead of replaying it through fetch/fulfill',
     async (method) => {
@@ -179,28 +170,6 @@ describe('egress body-bearing request passthrough', () => {
 });
 
 describe('egress all-hop redirect enforcement', () => {
-  async function installHandler(policy: {
-    checkRequest: (input: { url: string }) => Promise<void>;
-  }): Promise<(route: unknown) => Promise<void>> {
-    let routeHandler: ((route: unknown) => Promise<void>) | undefined;
-    const engine = new PlaywrightChromiumEngine();
-    await (
-      engine as unknown as {
-        installEgress(context: unknown, policy: unknown, sink: unknown): Promise<void>;
-      }
-    ).installEgress(
-      {
-        route: async (_pattern: string, handler: typeof routeHandler) => {
-          routeHandler = handler;
-        },
-      },
-      policy,
-      sink()
-    );
-    if (!routeHandler) throw new Error('Missing route handler');
-    return routeHandler;
-  }
-
   const makeResponse = (status: number, location?: string, body = '') => ({
     headers: async () => (location === undefined ? ({} as Record<string, string>) : { location }),
     body: async () => Buffer.from(body),
@@ -345,18 +314,7 @@ describe('egress all-hop redirect enforcement', () => {
 
   it('emits bounded vocabulary reasons and query-free redirect locations', async () => {
     const emitted: Array<Record<string, unknown>> = [];
-    let routeHandler: ((route: unknown) => Promise<void>) | undefined;
-    const engine = new PlaywrightChromiumEngine();
-    await (
-      engine as unknown as {
-        installEgress(context: unknown, policy: unknown, sink: unknown): Promise<void>;
-      }
-    ).installEgress(
-      {
-        route: async (_pattern: string, handler: typeof routeHandler) => {
-          routeHandler = handler;
-        },
-      },
+    const routeHandler = await installHandler(
       { checkRequest: async () => {}, checkBodySize: async () => {} },
       {
         emit: (event: { data: Record<string, unknown> }) => {
@@ -365,7 +323,6 @@ describe('egress all-hop redirect enforcement', () => {
         navigationFailures: new WeakMap(),
       }
     );
-    if (!routeHandler) throw new Error('Missing route handler');
     const byUrl = new Map<string, ReturnType<typeof makeResponse>>([
       ['https://example.test/h0?entry=1', makeResponse(302, '/h1?token=secret-query')],
       ['https://example.test/h1?token=secret-query', makeResponse(302, '/h2')],
