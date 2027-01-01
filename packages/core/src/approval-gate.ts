@@ -234,7 +234,7 @@ export class ApprovalGate {
     // Check again after cleanup. There is no await between this admission
     // decision and insertion, so concurrent callers cannot over-admit.
     if (this.tokens.size >= this.options.maxTokens) {
-      throw new ApprovalError('QUOTA_EXCEEDED', 'Approval token capacity reached', false, {
+      throw new ApprovalError('QUOTA_EXCEEDED', 'Approval token capacity reached', true, {
         maxTokens: this.options.maxTokens,
       });
     }
@@ -283,7 +283,7 @@ export class ApprovalGate {
     if (tokenIds.size >= maxTokensPerSession)
       throw new ApprovalError(
         'QUOTA_EXCEEDED',
-        'This session has too many undecided approvals. Use or decide one, or wait for one to expire.',
+        'This session has too many open approvals. Use one, or wait for one to expire.',
         true,
         { maxTokensPerSession }
       );
@@ -449,24 +449,28 @@ export class ApprovalGate {
     outcome: 'approve' | 'deny',
     lease?: { hosts: string[]; expiresInMs: number; maxActions: number }
   ): Promise<void> {
-    await this.useApprovalToken(tokenId);
-    const record = this.tokens.get(tokenId);
-    if (record?.kind === 'confirmation') {
-      record.token.decidedOutcome = outcome;
-      if (lease !== undefined) record.token.lease = structuredClone(lease);
-    }
+    const decidedLease = lease === undefined ? undefined : structuredClone(lease);
+    // One step: cleanup must never see a used token without its outcome.
+    const token = this.burn(tokenId);
+    token.decidedOutcome = outcome;
+    if (decidedLease !== undefined) token.lease = decidedLease;
   }
 
   /**
    * Legacy trusted-owner burn. Authorization paths must use consumeApprovalToken.
    */
   async useApprovalToken(tokenId: string): Promise<void> {
+    this.burn(tokenId);
+  }
+
+  private burn(tokenId: string): ApprovalToken {
     const now = Date.now();
     const token = this.pendingToken(tokenId, now);
     if (!token)
       throw new ApprovalError('INVALID_TOKEN', 'Token is not live and pending', false, { tokenId });
     token.status = 'used';
     token.usedAt = now;
+    return token;
   }
 
   /**

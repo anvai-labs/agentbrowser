@@ -8031,6 +8031,7 @@ export class AgentBrowserService {
           token.kind === 'cookie.handoff' &&
           token.status === 'used' &&
           token.decidedOutcome === 'approve' &&
+          Date.now() < token.expiresAt &&
           JSON.stringify(token.domains ?? []) === JSON.stringify(domains) &&
           token.policyVersion === (this.policyVersion ?? 'legacy')
         ) {

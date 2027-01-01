@@ -877,3 +877,20 @@ describe('per-session limits', () => {
     );
   });
 });
+
+it('never lets cleanup see a decided handoff without its outcome', async () => {
+  const gate = new ApprovalGate({ maxTokensPerSession: 1 });
+  const request = {
+    sessionId: 's',
+    kind: 'cookie.handoff' as const,
+    action: { type: 'cookie.handoff' },
+    domains: ['example.com'],
+  };
+  const { tokenId } = await gate.generateApprovalToken(request);
+  const deciding = gate.useApprovalTokenWithOutcome(tokenId, 'approve');
+  await expect(gate.generateApprovalToken(request)).rejects.toMatchObject({
+    code: 'QUOTA_EXCEEDED',
+  });
+  await deciding;
+  expect(await gate.getToken(tokenId)).toMatchObject({ decidedOutcome: 'approve' });
+});
