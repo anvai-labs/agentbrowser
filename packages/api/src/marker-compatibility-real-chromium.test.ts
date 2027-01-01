@@ -32,6 +32,19 @@ async function listen(server: Server, hostname = '127.0.0.1', port = 0): Promise
   return (server.address() as { port: number }).port;
 }
 
+/** One port for both servers: one that is free on IPv6 may be taken on IPv4. */
+async function listenOnBoth(ipv6: Server, ipv4: Server): Promise<number> {
+  for (let attempt = 1; ; attempt++) {
+    const port = await listen(ipv6, '::1');
+    try {
+      return await listen(ipv4, '127.0.0.1', port);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'EADDRINUSE' || attempt === 10) throw error;
+      await new Promise((resolve) => ipv6.close(resolve));
+    }
+  }
+}
+
 async function run(markers: boolean, restriction?: Restriction, scoped = true) {
   const hits: Hit[] = [];
   const observed: Array<Record<string, unknown>> = [];
@@ -114,8 +127,7 @@ async function run(markers: boolean, restriction?: Restriction, scoped = true) {
   // address families. Both receivers stay loopback-only at the same port.
   const api = createServer(handler);
   const apiIpv4 = createServer(handler);
-  const apiPort = await listen(api, '::1');
-  await listen(apiIpv4, '127.0.0.1', apiPort);
+  const apiPort = await listenOnBoth(api, apiIpv4);
   let appPort = 0;
   const app = createServer((request, response) => {
     const path = request.url ?? '/';

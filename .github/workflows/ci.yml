@@ -190,6 +190,23 @@ jobs:
       - name: Install pinned native Firefox
         run: node packages/engine-firefox/scripts/install.mjs --github-env
 
+      # One signature, the harmless EICAR test file, instead of the full database:
+      # this proves the protocol, not ClamAV's detection.
+      - name: Start a real ClamAV daemon
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends clamav-daemon
+          sudo systemctl stop clamav-daemon.socket clamav-daemon clamav-freshclam || true
+          sudo find /var/lib/clamav -mindepth 1 -delete
+          echo '44d88612fea8a8f36de82e1278abb02f:68:Eicar-Test' | sudo tee /var/lib/clamav/test.hdb
+          sudo install -d -o clamav -g clamav /run/clamav
+          # Ubuntu's package turns this off.
+          sudo sed -i '/^EnableVersionCommand/d' /etc/clamav/clamd.conf
+          echo 'EnableVersionCommand yes' | sudo tee -a /etc/clamav/clamd.conf
+          sudo clamd --config-file=/etc/clamav/clamd.conf
+          timeout 30 sh -c 'until [ -S /run/clamav/clamd.ctl ]; do sleep 0.5; done'
+          echo 'AGENTBROWSER_TEST_CLAMD=/run/clamav/clamd.ctl' >> "$GITHUB_ENV"
+
       - name: Run tests
         # Bound both scheduler layers: parallel packages each spawning a full
         # Vitest pool can starve native browser startup on shared runners.
