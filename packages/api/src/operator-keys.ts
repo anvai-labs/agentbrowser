@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { readFile } from 'node:fs/promises';
+import { readFile, stat } from 'node:fs/promises';
 
 /**
  * TD-BROWSER-16 phase 1 (ADR-025): operator keys from a file, never a
@@ -36,6 +36,18 @@ export async function operatorKeysFromEnvironment(
   const path = env.AGENTBROWSER_OPERATOR_KEYS_FILE?.trim();
   if (path === undefined || path === '') return undefined;
   return operatorKeysFromFile(path, options);
+}
+
+/** These keys approve what agents may do, so another user reading them could approve too. */
+export async function operatorKeysFileWarning(
+  env: { AGENTBROWSER_OPERATOR_KEYS_FILE?: string | undefined } = process.env
+): Promise<string | undefined> {
+  const path = env.AGENTBROWSER_OPERATOR_KEYS_FILE?.trim();
+  if (!path || process.platform === 'win32') return undefined;
+  const file = await stat(path).catch(() => undefined);
+  return file !== undefined && (file.mode & 0o077) !== 0
+    ? 'AGENTBROWSER_OPERATOR_KEYS_FILE can be read or changed by other users of this machine. Run chmod 600 on it.'
+    : undefined;
 }
 
 export async function operatorKeysFromFile(

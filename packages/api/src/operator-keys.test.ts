@@ -1,9 +1,13 @@
 import { createHash } from 'node:crypto';
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { chmod, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { operatorKeysFromEnvironment, operatorKeysFromFile } from './operator-keys.js';
+import {
+  operatorKeysFileWarning,
+  operatorKeysFromEnvironment,
+  operatorKeysFromFile,
+} from './operator-keys.js';
 
 /** TD-BROWSER-16 phase 1: the operator credential file and its refusals. */
 
@@ -107,4 +111,19 @@ describe('operator keys review round 1 (F9, F10)', () => {
       })
     ).rejects.toThrow(/exactly one API-key tenant/);
   });
+});
+
+it.skipIf(process.platform === 'win32')('warns when others can read the keys', async () => {
+  const directory = await mkdtemp(join(tmpdir(), 'ab-operator-'));
+  const env = { AGENTBROWSER_OPERATOR_KEYS_FILE: join(directory, 'keys') };
+  try {
+    expect(await operatorKeysFileWarning(env)).toBeUndefined();
+    await writeFile(env.AGENTBROWSER_OPERATOR_KEYS_FILE, 'x', { mode: 0o600 });
+    expect(await operatorKeysFileWarning(env)).toBeUndefined();
+    await chmod(env.AGENTBROWSER_OPERATOR_KEYS_FILE, 0o640);
+    expect(await operatorKeysFileWarning(env)).toContain('chmod 600');
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+  expect(await operatorKeysFileWarning({})).toBeUndefined();
 });

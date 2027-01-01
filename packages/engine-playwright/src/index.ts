@@ -1822,10 +1822,8 @@ export class PlaywrightChromiumEngine implements BrowserEngine {
       this.browserFamily === 'chromium' && options.coordinateInput !== false;
     // CDP-compatible adapters (a foreign Chrome we do not launch) are not
     // qualified for probes: their interception state is not ours to guarantee.
-    this.supportsPageFetch =
-      this.browserFamily === 'chromium' &&
-      this.cdpEndpoint === undefined &&
-      this.operatorCdp === undefined;
+    // An operator-attached session is refused on its own: it has no probe lane.
+    this.supportsPageFetch = this.browserFamily === 'chromium' && options.cdpEndpoint === undefined;
     this.cdpEndpoint = options.cdpEndpoint;
     this.operatorCdp =
       options.operatorCdp === undefined

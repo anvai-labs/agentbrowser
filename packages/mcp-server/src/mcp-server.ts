@@ -1129,7 +1129,8 @@ export function buildTools(
           { ...FINDING_FAILURE_SCHEMA },
         ],
       }),
-      annotations: { readOnlyHint: true, idempotentHint: true },
+      // It creates a file, and a second call for the same file fails.
+      annotations: { readOnlyHint: false, idempotentHint: false },
       description:
         'Export checked findings as a SARIF 2.1.0 draft for MANUAL submission (nothing is ' +
         'sent anywhere). Requires the findings to pass finding_check. Writes the report to ' +

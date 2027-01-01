@@ -27,6 +27,7 @@ import {
   networkPolicyFromEnvironment,
   unknownRiskFromEnvironment,
 } from './network-policy-config.js';
+import { operatorKeysFileWarning } from './operator-keys.js';
 import { serverPolicyOption } from './policy-option.js';
 import { apiKeysFromEnv, startServer } from './server.js';
 import { parseLogLevel } from './server-args.js';
@@ -136,6 +137,9 @@ if (!process.env.AGENTBROWSER_UPLOAD_ROOTS?.trim())
   console.warn(
     '[agentbrowser] AGENTBROWSER_UPLOAD_ROOTS is not set: an agent can attach any file this user can read to a web page, except the files AgentBrowser itself is configured with. Set it to the directories uploads may come from.'
   );
+
+const operatorKeysWarning = await operatorKeysFileWarning(process.env);
+if (operatorKeysWarning) console.warn(`[agentbrowser] ${operatorKeysWarning}`);
 
 const clamd = clamdAddressFromEnvironment(process.env);
 const scannerWarning =

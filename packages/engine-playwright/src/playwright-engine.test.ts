@@ -264,6 +264,15 @@ describe('PlaywrightChromiumEngine', () => {
       expect(warn).toHaveBeenCalledWith(expect.stringContaining('cannot apply'));
     });
 
+    it('offers page fetch unless every session runs in a Chrome it did not launch', () => {
+      const endpoint = 'http://127.0.0.1:9222';
+      const offers = (options: ConstructorParameters<typeof PlaywrightChromiumEngine>[0]) =>
+        new PlaywrightChromiumEngine(options).supportsPageFetch;
+      expect(offers({})).toBe(true);
+      expect(offers({ operatorCdp: { endpoint } })).toBe(true);
+      expect(offers({ cdpEndpoint: endpoint })).toBe(false);
+    });
+
     it('does not warn about the flag when the engine launches its own browser', () => {
       vi.stubEnv('AGENTBROWSER_CHROMIUM_ARGS', '--disable-features=LocalNetworkAccessChecks');
       const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
