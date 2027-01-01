@@ -107,6 +107,9 @@ const OBSERVE_SCRIPT = `
   return { title: document.title, url: location.href, bodyText: ((document.body && document.body.innerText) || '').slice(0, 20000), elements: out };
 `;
 
+/** Refused rather than ignored; `headless` is reported through `alwaysHeaded`. */
+const UNSUPPORTED_OPTIONS = ['userAgent', 'locale', 'timezoneId'] as const;
+
 export class SafaridriverEngine implements BrowserEngine {
   readonly name = 'safari';
   readonly version = '1.0.0';
@@ -165,6 +168,15 @@ export class SafaridriverEngine implements BrowserEngine {
         { reason: 'EGRESS_UNSUPPORTED' }
       );
     }
+    const ignored: string[] = UNSUPPORTED_OPTIONS.filter((name) => options[name] !== undefined);
+    if (options.cdpAttach) ignored.push('cdpAttach');
+    if (options.allowServiceWorkers === false) ignored.push('allowServiceWorkers');
+    if (options.downloadPolicy?.allow) ignored.push('downloadPolicy');
+    if (ignored.length > 0)
+      throw new EngineError(
+        'ENGINE_UNSUPPORTED',
+        `Safari cannot apply these session options: ${ignored.join(', ')}. Leave them out, or use Chromium.`
+      );
 
     const driver = await (this.options.startDriver?.() ?? SafaridriverProcess.start());
     if (this.closed) {
