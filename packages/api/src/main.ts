@@ -19,6 +19,7 @@ import {
 } from '@agentbrowser/policy-engine';
 import { deploymentModeFromEnvironment } from './cdp-config.js';
 import { operatorCdpFromEnvironment } from './cdp-startup.js';
+import { clamdAddressFromEnvironment, clamdStartupWarning } from './clamd-inspector.js';
 import { extractMaxBytesFromEnvironment } from './extraction-config.js';
 import {
   legacyAuthorizerFromEnvironment,
@@ -134,6 +135,9 @@ if (!process.env.AGENTBROWSER_UPLOAD_ROOTS?.trim())
   console.warn(
     '[agentbrowser] AGENTBROWSER_UPLOAD_ROOTS is not set: an agent can attach any file this user can read to a web page, except the files AgentBrowser itself is configured with. Set it to the directories uploads may come from.'
   );
+
+const scannerWarning = await clamdStartupWarning(clamdAddressFromEnvironment(process.env));
+if (scannerWarning) console.warn(`[agentbrowser] ${scannerWarning}`);
 
 // TD-BROWSER-7 Phase 2: real Safari via safaridriver, registered for
 // capability discovery. The guarded service always attaches an egress policy,

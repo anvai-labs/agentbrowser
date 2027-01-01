@@ -348,8 +348,8 @@ The safety floor is not policy and cannot be granted away by any document:
 
 - cloud metadata endpoints are blocked, including every embedded form of their addresses
   (`floor.metadata`);
-- AgentBrowser's own API port and the operator's Chrome debugging port are blocked on every
-  address of this machine (`floor.self`), so a loopback or LAN permit never lets a page drive the
+- AgentBrowser's own API port, the operator's Chrome debugging port and the TCP port of a local
+  ClamAV daemon are blocked on every address of this machine (`floor.self`), so a loopback or LAN permit never lets a page drive the
   service. The floor knows only this machine's addresses and the port it listens on. In a
   container or VM it does not recognize the host's addresses, **even on the same port**, and it
   cannot know a different published port: do not permit those addresses, or forbid that port on
