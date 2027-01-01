@@ -127,12 +127,19 @@ describe('finding tools (T10 M3)', () => {
   it('are visible only in audit/appsec/bounty modes', async () => {
     for (const mode of ['audit', 'appsec', 'bounty']) {
       const server = serverFor(mode);
+      // Hints are sent only on the structured protocol.
+      const params = { protocolVersion: '2025-06-18', capabilities: {} };
+      await server.handle(JSON.stringify({ jsonrpc: '2.0', id: 0, method: 'initialize', params }));
       const response = JSON.parse(
         await server.handle(JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list' }))
       );
       const names = response.result.tools.map((tool: { name: string }) => tool.name);
       expect(names).toContain('finding_check');
       expect(names).toContain('finding_sarif');
+      const report = response.result.tools.find(
+        (tool: { name: string }) => tool.name === 'finding_sarif'
+      );
+      expect(report.annotations).toEqual({ readOnlyHint: false, idempotentHint: false });
     }
     const qa = JSON.parse(
       await serverFor('qa').handle(JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list' }))

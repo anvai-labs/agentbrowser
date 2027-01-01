@@ -10,7 +10,7 @@ structured output contracts. An absent annotation is not a promise of read-only 
 Descriptions and annotations are hints, never authorization. Catalog presence does
 not prove a live backend, engine capability or current session grant.
 
-Catalog SHA-256 (complete descriptions and schemas): `028126f2c28c88424527f45f2c96d3dfbcd9f9254770571e1641938cd408b26d`
+Catalog SHA-256 (complete descriptions and schemas): `80dc34b4ba2d0976b34e684e1c5d62c1bec0530e90e0b496d9950259088d132a`
 
 ## unbound/qa (27 tools; 124544 result bytes)
 
@@ -126,7 +126,7 @@ Catalog SHA-256 (complete descriptions and schemas): `028126f2c28c88424527f45f2c
 | `session_status` | none | urn:agentbrowser:session-inspection:v1 | Inspect one session's metadata, sampled service-lease deadlines and available pages without refreshing idle lifetime. |
 | `snapshot` | pageId | urn:agentbrowser:page-snapshot:v1 | Read a self-contained page snapshot with current refs. |
 
-## unbound/audit (28 tools; 119754 result bytes)
+## unbound/audit (28 tools; 119756 result bytes)
 
 | Tool | Required arguments | Output contract | Purpose |
 | --- | --- | --- | --- |
@@ -159,7 +159,7 @@ Catalog SHA-256 (complete descriptions and schemas): `028126f2c28c88424527f45f2c
 | `session_status` | sessionId | urn:agentbrowser:session-inspection:v1 | Inspect one session's metadata, sampled service-lease deadlines and available pages without refreshing idle lifetime. |
 | `snapshot` | sessionId, pageId | urn:agentbrowser:page-snapshot:v1 | Read a self-contained page snapshot with current refs. |
 
-## delegated/audit (21 tools; 86705 result bytes)
+## delegated/audit (21 tools; 86707 result bytes)
 
 | Tool | Required arguments | Output contract | Purpose |
 | --- | --- | --- | --- |
@@ -185,7 +185,7 @@ Catalog SHA-256 (complete descriptions and schemas): `028126f2c28c88424527f45f2c
 | `session_status` | none | urn:agentbrowser:session-inspection:v1 | Inspect one session's metadata, sampled service-lease deadlines and available pages without refreshing idle lifetime. |
 | `snapshot` | pageId | urn:agentbrowser:page-snapshot:v1 | Read a self-contained page snapshot with current refs. |
 
-## unbound/appsec (29 tools; 127811 result bytes)
+## unbound/appsec (29 tools; 127813 result bytes)
 
 | Tool | Required arguments | Output contract | Purpose |
 | --- | --- | --- | --- |
@@ -219,7 +219,7 @@ Catalog SHA-256 (complete descriptions and schemas): `028126f2c28c88424527f45f2c
 | `session_status` | sessionId | urn:agentbrowser:session-inspection:v1 | Inspect one session's metadata, sampled service-lease deadlines and available pages without refreshing idle lifetime. |
 | `snapshot` | sessionId, pageId | urn:agentbrowser:page-snapshot:v1 | Read a self-contained page snapshot with current refs. |
 
-## delegated/appsec (22 tools; 94764 result bytes)
+## delegated/appsec (22 tools; 94766 result bytes)
 
 | Tool | Required arguments | Output contract | Purpose |
 | --- | --- | --- | --- |
@@ -246,7 +246,7 @@ Catalog SHA-256 (complete descriptions and schemas): `028126f2c28c88424527f45f2c
 | `session_status` | none | urn:agentbrowser:session-inspection:v1 | Inspect one session's metadata, sampled service-lease deadlines and available pages without refreshing idle lifetime. |
 | `snapshot` | pageId | urn:agentbrowser:page-snapshot:v1 | Read a self-contained page snapshot with current refs. |
 
-## unbound/bounty (29 tools; 127811 result bytes)
+## unbound/bounty (29 tools; 127813 result bytes)
 
 | Tool | Required arguments | Output contract | Purpose |
 | --- | --- | --- | --- |
@@ -280,7 +280,7 @@ Catalog SHA-256 (complete descriptions and schemas): `028126f2c28c88424527f45f2c
 | `session_status` | sessionId | urn:agentbrowser:session-inspection:v1 | Inspect one session's metadata, sampled service-lease deadlines and available pages without refreshing idle lifetime. |
 | `snapshot` | sessionId, pageId | urn:agentbrowser:page-snapshot:v1 | Read a self-contained page snapshot with current refs. |
 
-## delegated/bounty (22 tools; 94764 result bytes)
+## delegated/bounty (22 tools; 94766 result bytes)
 
 | Tool | Required arguments | Output contract | Purpose |
 | --- | --- | --- | --- |

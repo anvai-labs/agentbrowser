@@ -41,6 +41,13 @@ built by `.github/workflows/release.yml` (binaries + server tarballs on GitHub R
   away while a response is still arriving.
 - **Malformed Unicode can no longer disable the policy engine.** An unpaired surrogate in a policy
   question made every later decision deny until restart.
+- **The service warns when other users can read your operator keys file.** Whoever has a key can approve
+  what agents do.
+- `finding_sarif` is no longer described to MCP clients as read-only: it creates a file.
+- The Safari engine refuses session options that it cannot apply, such as `userAgent` and `locale`,
+  instead of ignoring them.
+- An engine that runs every session in a Chrome it did not launch no longer claims to support
+  `page_fetch`.
 
 ### Added
 
