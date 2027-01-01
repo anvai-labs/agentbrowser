@@ -22,6 +22,8 @@ export const EXPECTED_TOOLS = Object.freeze([
   'observe',
   'act',
   'page_fetch',
+  'download',
+  'download_collect',
   'extract',
   'html',
   'pdf',
@@ -41,9 +43,16 @@ export const EXPECTED_DELEGATED_TOOLS = Object.freeze([
   // management tools (new and deprecated alias) drop for the same reason.
   ...EXPECTED_TOOLS.filter(
     (name) =>
-      !['create', 'session_create', 'close', 'session_close', 'cookies', 'cookie_handoff'].includes(
-        name
-      )
+      ![
+        'create',
+        'session_create',
+        'close',
+        'session_close',
+        'cookies',
+        'cookie_handoff',
+        'download',
+        'download_collect',
+      ].includes(name)
   ),
   'operation',
 ]);
