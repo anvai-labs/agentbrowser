@@ -904,7 +904,7 @@ class FakePage implements EnginePage {
   }
 
   async *events(): AsyncIterable<EngineEvent> {
-    for (;;) {
+    while (true) {
       while (this.eventQueue.length > 0) {
         yield this.eventQueue.shift() as EngineEvent;
       }
@@ -1030,7 +1030,7 @@ class FakePage implements EnginePage {
   /** Emulated `selectorVisible` primitive: polls the revealSelector registry. */
   async waitForSelector(selector: string, options: { timeoutMs?: number } = {}): Promise<void> {
     const deadline = Date.now() + (options.timeoutMs ?? 5000);
-    for (;;) {
+    while (true) {
       if (this.revealedSelectors.has(selector)) return;
       if (Date.now() >= deadline) {
         throw new Error(

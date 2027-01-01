@@ -7,11 +7,7 @@
 import type { RawJournalNamespace } from './journal-types.js';
 
 export type JournalChildMutationKind =
-  | 'reserveIntent'
-  | 'markDispatch'
-  | 'commitTerminal'
-  | 'lookup'
-  | 'findByOperation';
+  'reserveIntent' | 'markDispatch' | 'commitTerminal' | 'lookup' | 'findByOperation';
 
 /** Child-to-parent broadcast sent once the store is acquired and the loop is live. */
 export interface JournalChildReady {

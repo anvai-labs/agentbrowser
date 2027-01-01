@@ -3773,7 +3773,7 @@ class PlaywrightSession implements EngineSession {
       const deadline = Date.now() + 10_000;
       // Drain: every DISPATCHED request must settle. Parked (frozen) ones are
       // excluded — they have not touched the network and cannot race the write.
-      for (;;) {
+      while (true) {
         let dispatched = 0;
         for (const request of inFlight) if (!admission.parked.has(request)) dispatched += 1;
         if (dispatched === 0) break;
@@ -7503,7 +7503,7 @@ class PlaywrightPage implements EnginePage {
   }
 
   async *events(): AsyncIterable<EngineEvent> {
-    for (;;) {
+    while (true) {
       while (this.eventQueue.length > 0) {
         yield this.eventQueue.shift() as EngineEvent;
       }

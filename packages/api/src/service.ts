@@ -2495,7 +2495,7 @@ export class AgentBrowserService {
         }
         // Gate 3: network quiescence, bounded; a refusal changes nothing.
         const deadline = Date.now() + (request.quiescenceTimeoutMs ?? 5000);
-        for (;;) {
+        while (true) {
           current();
           if ((await engineSession.inFlightRequests()) === 0) break;
           if (Date.now() >= deadline) {
@@ -5093,7 +5093,7 @@ export class AgentBrowserService {
     }
     const boundedWaitMs = waitMs ?? 5000;
     const deadline = Date.now() + boundedWaitMs;
-    for (;;) {
+    while (true) {
       const raw = await page.enginePage.observe({});
       const hit = raw.elements.some(
         (element) => typeof element.name === 'string' && element.name.includes(label)
@@ -6881,7 +6881,7 @@ export class AgentBrowserService {
       const regex = this.compileUrlPattern(wait.pattern ?? '');
       const start = Date.now();
       let url = '';
-      for (;;) {
+      while (true) {
         url = (await enginePage.getUrl?.()) ?? '';
         if (regex.test(url)) {
           return 'urlPattern';
@@ -6926,7 +6926,7 @@ export class AgentBrowserService {
       const required = wait.count ?? 1;
       const start = Date.now();
       let observed = 0;
-      for (;;) {
+      while (true) {
         try {
           const raw = await enginePage.observe({ mode: 'interactive' });
           observed = raw.elements.length;

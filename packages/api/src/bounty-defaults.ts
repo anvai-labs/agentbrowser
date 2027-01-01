@@ -47,7 +47,7 @@ export function bountyPacing(base: RequestPolicy): { policy: RequestPolicy; stop
     await base.checkRequest(request);
     const enqueued = Date.now();
     const turn = queue.then(async () => {
-      for (;;) {
+      while (true) {
         if (abort.signal.aborted) throw refuse();
         const now = Date.now();
         admitted = admitted.filter((at) => at > now - 1000);

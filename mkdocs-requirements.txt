@@ -1,6 +1,6 @@
 # Pinned docs toolchain — mirrors the CI docs workflow; bump both together.
 mkdocs==1.6.1
-mkdocs-material==9.8.0
-mkdocs-git-revision-date-localized-plugin==1.6.2
-pymdown-extensions==12.3
-Pygments==2.21.0
+mkdocs-material==9.8.3
+mkdocs-git-revision-date-localized-plugin==1.8.1
+pymdown-extensions==14.1
+Pygments==2.21.1

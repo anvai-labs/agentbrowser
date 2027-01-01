@@ -68,11 +68,7 @@ export type JournalNoWriteReason =
   | 'poisoned'
   | 'unavailable';
 export type JournalConflictReason =
-  | 'identity'
-  | 'revision'
-  | 'missing_intent'
-  | 'operation_terminal'
-  | 'terminal_facts';
+  'identity' | 'revision' | 'missing_intent' | 'operation_terminal' | 'terminal_facts';
 export type JournalUncertainReason = 'io' | 'wait_expired' | 'invalid_response';
 export type JournalMutationOutcome =
   | {

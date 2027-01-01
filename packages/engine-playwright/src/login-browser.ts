@@ -808,7 +808,7 @@ export class LoginBrowser {
 
   private async acquireProfileLock(): Promise<void> {
     const deadline = Date.now() + LOCK_TIMEOUT_MS;
-    for (;;) {
+    while (true) {
       try {
         const mine = `${process.pid}:${randomUUID()}`;
         await writeFile(this.lockPath(), mine, { flag: 'wx', mode: 0o600 });
@@ -902,7 +902,7 @@ export class LoginBrowser {
     // That only happens while confirming a real conflict, where a correct
     // refusal matters more than a fast one.
     const deadline = Date.now() + LOCK_TIMEOUT_MS;
-    for (;;) {
+    while (true) {
       if (state.state !== 'live') {
         // Second opinion before acting on "not live".
         const confirmed = await inspect();

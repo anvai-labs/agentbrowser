@@ -68,8 +68,7 @@ function assertReceiptId(operationId: string): void {
 }
 
 export type ApplicationResult<T = unknown> =
-  | { status: 'read' | 'committed'; value: T }
-  | { status: 'rejected'; reason: string };
+  { status: 'read' | 'committed'; value: T } | { status: 'rejected'; reason: string };
 
 export interface ApplicationOperation {
   readonly mode: 'read' | 'write';
