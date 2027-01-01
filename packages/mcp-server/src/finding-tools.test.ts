@@ -133,6 +133,10 @@ describe('finding tools (T10 M3)', () => {
       const names = response.result.tools.map((tool: { name: string }) => tool.name);
       expect(names).toContain('finding_check');
       expect(names).toContain('finding_sarif');
+      const report = response.result.tools.find(
+        (tool: { name: string }) => tool.name === 'finding_sarif'
+      );
+      expect(report.annotations).toEqual({ readOnlyHint: false, idempotentHint: false });
     }
     const qa = JSON.parse(
       await serverFor('qa').handle(JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list' }))

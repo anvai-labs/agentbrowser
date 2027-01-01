@@ -108,7 +108,13 @@ const OBSERVE_SCRIPT = `
 `;
 
 /** Refused rather than ignored; `headless` is reported through `alwaysHeaded`. */
-const UNSUPPORTED_OPTIONS = ['userAgent', 'locale', 'timezoneId'] as const;
+const UNSUPPORTED_OPTIONS = [
+  'userAgent',
+  'locale',
+  'timezoneId',
+  'snapshotTimeoutMs',
+  'requestRecorder',
+] as const;
 
 export class SafaridriverEngine implements BrowserEngine {
   readonly name = 'safari';

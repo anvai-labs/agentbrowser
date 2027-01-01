@@ -225,7 +225,7 @@ describe('AgentBrowser MCP server', () => {
         download: { readOnlyHint: false, idempotentHint: false },
         download_collect: { readOnlyHint: false, idempotentHint: false },
         finding_check: { readOnlyHint: true, idempotentHint: true },
-        finding_sarif: { readOnlyHint: true, idempotentHint: true },
+        finding_sarif: { readOnlyHint: false, idempotentHint: false },
         autofill: { readOnlyHint: false, idempotentHint: false },
         plan: { readOnlyHint: false, idempotentHint: false },
       };

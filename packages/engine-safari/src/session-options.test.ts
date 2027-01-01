@@ -4,6 +4,7 @@ import { SafaridriverEngine } from './index.js';
 it.each([
   [{ userAgent: 'x' }, 'userAgent'],
   [{ locale: 'fr-CA', timezoneId: 'UTC' }, 'locale, timezoneId'],
+  [{ snapshotTimeoutMs: 9000 }, 'snapshotTimeoutMs'],
   [{ allowServiceWorkers: false }, 'allowServiceWorkers'],
   [{ downloadPolicy: { allow: true, maxBytes: 1 } }, 'downloadPolicy'],
 ])('refuses %j instead of ignoring it', async (options, named) => {
