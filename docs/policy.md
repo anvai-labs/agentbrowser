@@ -342,6 +342,17 @@ generate alongside the legacy decisions: **legacy decides**, divergences are log
 with both rule ids, and a failure in the shadow never affects the decisions. Use it to preview a
 migration. `/health` reports the authorizer's health as a boolean only.
 
+## What a refused agent is told
+
+Blocked navigations, redirects and downloads name the `rule` that decided, over REST, MCP and the CLI.
+For a blocked address there is also a fixed sentence, `remedy`: who can allow it, and with which
+setting, or that nothing can. MCP errors also say whether the same call is worth repeating
+(`retryable`).
+
+For destinations the rule is the check that refused, such as `blockLoopback` or `requestForbidden`,
+not the id of your `forbid`; use `policy check` to find that. Other refusals name your rule's id,
+and an `@internal` rule shows only as `operator.policy`.
+
 ## The floor
 
 The safety floor is not policy and cannot be granted away by any document:

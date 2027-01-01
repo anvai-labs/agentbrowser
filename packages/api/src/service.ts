@@ -31,6 +31,7 @@ import {
   parseFetchAction,
   parseScopeBudgetTopup,
   parseViewportCapture,
+  refusalFacts,
   sessionLeaseRemainingMs,
   validateEventReplaySelector,
   validateScopeAssetAmendment,
@@ -5298,6 +5299,7 @@ export class AgentBrowserService {
           // code stays the service-level ProtocolErrorCode above.
           const detail = navigationFailureDetailFromParts({
             reason,
+            ...(reason === 'egress_policy' ? { refusal: refusalFacts(navigation) } : {}),
             ...(scope !== undefined ? { scope } : {}),
             ...(navigation.scopeDenials ? { scopeDenials: navigation.scopeDenials } : {}),
           });
@@ -5555,6 +5557,7 @@ export class AgentBrowserService {
         ...(result.status === 'blocked' && isScopeDenialCode(result.scope)
           ? { scope: result.scope }
           : {}),
+        ...(result.status === 'blocked' ? refusalFacts(result) : {}),
       });
     });
   }

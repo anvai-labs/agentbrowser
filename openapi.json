@@ -14886,6 +14886,12 @@
                     "type": "string"
                   }
                 ]
+              },
+              "rule": {
+                "type": "string"
+              },
+              "remedy": {
+                "type": "string"
               }
             }
           },
@@ -15881,6 +15887,12 @@
                 "type": "string"
               }
             ]
+          },
+          "rule": {
+            "type": "string"
+          },
+          "remedy": {
+            "type": "string"
           }
         }
       },

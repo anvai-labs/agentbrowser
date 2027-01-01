@@ -684,6 +684,19 @@ describe('AgentBrowser CLI', () => {
       expect(err.join('\n')).not.toContain('chrome-error');
     });
 
+    it('says which operator setting would allow a blocked address', async () => {
+      sessions.navigate.mockRejectedValueOnce(
+        Object.assign(new Error('x'), {
+          code: 'POLICY_DENIED',
+          details: { reason: 'egress_policy', rule: 'blockLoopback' },
+        })
+      );
+      expect(await run('navigate', 'ses_1', 'pg_1', 'http://localhost:3000/')).toBe(1);
+      expect(err.join('\n')).toMatch(
+        /^POLICY_DENIED: Navigation failed: egress_policy\n.*request\.loopback/
+      );
+    });
+
     it('keeps ordinary navigation errors on the existing human error path', async () => {
       sessions.navigate.mockRejectedValueOnce(
         Object.assign(new Error('PAGE_NOT_FOUND: Page is missing'), { code: 'PAGE_NOT_FOUND' })

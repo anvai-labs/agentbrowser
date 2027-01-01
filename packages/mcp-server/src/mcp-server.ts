@@ -63,6 +63,7 @@ import {
   parseObservationRequest,
   parsePlanSteps,
   parseScreenshotRequest,
+  refusalFacts,
   ScopeToolResultSchema,
   ScreenshotRequestSchema,
   SessionClosedResultSchema,
@@ -1960,7 +1961,12 @@ export function buildMcpServer(deps: McpDependencies): McpServer {
             const operationId = (err as { details?: { operationId?: unknown } }).details
               ?.operationId;
             // T10 M2: a bounded engagement-scope sub-code is safe structured detail.
-            const scope = (err as { details?: { scope?: unknown } }).details?.scope;
+            const facts = (err as { details?: { scope?: unknown } }).details;
+            const scope = facts?.scope;
+            const details = {
+              ...(isScopeDenialCode(scope) ? { scope } : {}),
+              ...refusalFacts(facts),
+            };
             return ok(
               message.id,
               errorResult(
@@ -1969,9 +1975,13 @@ export function buildMcpServer(deps: McpDependencies): McpServer {
                   ? {
                       code,
                       message: formatErrorForUser(err),
+                      // A stale ref needs a new observation first, not the same call again.
+                      retryable:
+                        code !== 'STALE_TARGET' &&
+                        (err as { retryable?: unknown }).retryable === true,
                       ...(typeof operationId === 'string' ? { operationId } : {}),
                       // Same place as navigate's refusal: error.details.scope.
-                      ...(isScopeDenialCode(scope) ? { details: { scope } } : {}),
+                      ...(Object.keys(details).length > 0 ? { details } : {}),
                     }
                   : undefined,
                 protocolVersion === STRUCTURED_PROTOCOL_VERSION
@@ -2037,8 +2047,9 @@ function errorResult(
   structuredError?: {
     code: string;
     message: string;
+    retryable: boolean;
     operationId?: string;
-    details?: { scope: string };
+    details?: { scope?: string; rule?: string; remedy?: string };
   },
   structuredProtocol = false
 ) {
@@ -2064,12 +2075,14 @@ function formatToolError(error: unknown, delegated: boolean): string {
       ? `\nReconcile under current authorization with ${delegated ? 'operation' : 'SDK/REST operation status'}: ${JSON.stringify({ operationId })}`
       : '';
   const terminal = formatSessionTerminalFailure(error);
+  const { remedy } = refusalFacts((error as { details?: unknown } | null)?.details);
   return (
     formatErrorForUser(
       error,
       'The element ref is stale. Call observe to get fresh refs at the current revision, then act on the new ref. Do not retry the old one.'
     ) +
     (terminal ? `\n${terminal}` : '') +
+    (remedy !== undefined ? `\n${remedy}` : '') +
     suffix
   );
 }
@@ -2095,6 +2108,7 @@ const TOOL_ERROR_ENVELOPE = {
       properties: {
         code: { type: 'string' },
         message: { type: 'string' },
+        retryable: { type: 'boolean' },
         operationId: { type: 'string' },
       },
     },

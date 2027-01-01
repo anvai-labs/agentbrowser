@@ -175,7 +175,11 @@ it('a real Chromium non-scope redirect denial fails page creation without contac
       code: 'POLICY_DENIED',
       message: 'Navigation failed: egress_policy',
       retryable: false,
-      details: { reason: 'egress_policy' },
+      details: {
+        reason: 'egress_policy',
+        rule: 'sessionBlockedHosts',
+        remedy: expect.stringContaining('host list'),
+      },
     });
     expect(reply.body).not.toContain('private-fixture-marker');
     expect(redirects).toBe(1);

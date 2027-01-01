@@ -1,6 +1,7 @@
 import { type ApiErrorDetail, ErrorCode } from './errors.js';
 import { isScopeDenialCode } from './navigation-failure.js';
 import { CONTROL_OPERATION_ID } from './operation-id.js';
+import { refusalFacts } from './refusal.js';
 
 const codes = new Set<string>(Object.values(ErrorCode));
 
@@ -61,7 +62,7 @@ export function downloadFailureDetail(error: unknown): ApiErrorDetail {
   const details = {
     ...(isScopeDenialCode(scope) ? { scope } : {}),
     ...(typeof stage === 'string' && stages.has(stage) ? { stage } : {}),
-    ...(rule !== undefined ? { rule } : {}),
+    ...(rule !== undefined ? { rule } : refusalFacts(rawDetails)),
     ...(reason === DOWNLOAD_TRANSFER_FAILURE_REASON ? { reason } : {}),
     ...(typeof operationId === 'string' && CONTROL_OPERATION_ID.test(operationId)
       ? { operationId }

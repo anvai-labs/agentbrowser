@@ -87,6 +87,33 @@ describe('MCP downloads', () => {
     ).rejects.toThrow('saveTo');
   });
 
+  it('tells the agent the rule, the remedy and whether retrying helps', async () => {
+    const download = vi.fn().mockRejectedValue(
+      Object.assign(new Error('POLICY_DENIED: blocked'), {
+        code: 'POLICY_DENIED',
+        retryable: false,
+        details: { rule: 'blockLoopback', hostname: 'private.example' },
+      })
+    );
+    const server = buildMcpServer({
+      createClient: () => ({ sessions: { download } }) as unknown as McpClient,
+    });
+    const send = async (id: number, method: string, params: object) =>
+      JSON.parse(
+        (await server.handle(JSON.stringify({ jsonrpc: '2.0', id, method, params }))) ?? ''
+      ).result;
+    await send(1, 'initialize', { protocolVersion: '2025-06-18', capabilities: {} });
+    const call = { name: 'download', arguments: { ...session, url: 'http://localhost/' } };
+    const { content, structuredContent } = await send(2, 'tools/call', call);
+    expect(structuredContent.error).toMatchObject({
+      retryable: false,
+      details: { rule: 'blockLoopback', remedy: expect.stringContaining('request.loopback') },
+    });
+    expect(content[0].text).toContain('Retrying does not help');
+    expect(JSON.stringify([content, structuredContent])).not.toContain('private.example');
+    await server.close();
+  });
+
   it('still names the stored file when it cannot be saved locally', async () => {
     const collectDownload = vi.fn().mockResolvedValue(stored);
     const artifact = vi.fn().mockRejectedValue(new Error('disk full'));

@@ -3,7 +3,12 @@ import { lookup } from 'node:dns/promises';
 import { BlockList, isIP, Socket } from 'node:net';
 import { EngineError, type ProtocolErrorCode, type RequestPolicy } from '@agentbrowser/engine';
 import type { DestinationPolicy } from '@agentbrowser/policy';
-import { ErrorCode, isScopeDenialCode, type ScopeDenialCode } from '@agentbrowser/protocol';
+import {
+  ErrorCode,
+  isScopeDenialCode,
+  refusalRule,
+  type ScopeDenialCode,
+} from '@agentbrowser/protocol';
 
 // Internal TCP ownership primitive. Intentionally not re-exported by api/index.
 // No browser, HTTP, TLS, redirects, proxy or session integration lives here.
@@ -39,12 +44,14 @@ function error(
   code: ProtocolErrorCode,
   stage: Stage,
   reason: string,
-  scope?: ScopeDenialCode
+  scope?: ScopeDenialCode,
+  refusal: { rule?: string } = {}
 ): EngineError {
   return new EngineError(code, 'Connection failed', false, {
     stage,
     reason,
     ...(scope !== undefined ? { scope } : {}),
+    ...refusal,
   });
 }
 
@@ -61,7 +68,8 @@ function safeFailure(cause: unknown, stage: Stage, reason: string): EngineError 
     typeof code === 'string' && codes.has(code) ? (code as ProtocolErrorCode) : 'INTERNAL',
     stage,
     reason,
-    isScopeDenialCode(scope) ? scope : undefined
+    isScopeDenialCode(scope) ? scope : undefined,
+    refusalRule(candidate?.details)
   );
 }
 

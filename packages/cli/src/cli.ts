@@ -100,6 +100,7 @@ import {
   parsePlanSteps,
   parseScreenshotRequest,
   REF_PATTERN,
+  refusalFacts,
   ScreenshotRequestSchema,
   TestCaseEvaluationInputSchema,
   TestCaseEvaluationReportSchema,
@@ -525,16 +526,17 @@ export function buildCli(deps: CliDependencies): Cli {
        */
       const emitTypedFailure = (
         ctx: CommandContext,
-        detail: { code: string; message: string },
+        detail: { code: string; message: string; details?: Record<string, unknown> },
         pretty: boolean
       ) => {
         exitCode = 1;
+        const { remedy } = refusalFacts(detail.details);
         deps.err(
           ctx.json
             ? pretty
               ? JSON.stringify({ error: detail }, null, 2)
               : JSON.stringify({ error: detail })
-            : `${detail.code}: ${detail.message}`
+            : `${detail.code}: ${detail.message}${remedy !== undefined ? `\n${remedy}` : ''}`
         );
       };
 
@@ -4891,5 +4893,6 @@ function formatError(error: unknown): string {
     'The element ref is stale. Run observe again to get fresh refs at the current revision, then act on the new ref. Do not retry the old one.'
   );
   const terminal = formatSessionTerminalFailure(error);
-  return terminal ? `${base}\n${terminal}` : base;
+  const { remedy } = refusalFacts((error as { details?: unknown } | null)?.details);
+  return [base, terminal, remedy].filter((line) => line !== undefined).join('\n');
 }
