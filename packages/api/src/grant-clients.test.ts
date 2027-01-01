@@ -1,19 +1,15 @@
 /** ADR-036 as people use it: the agent asks over MCP, the operator answers from the command line. */
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
-import type { AddressInfo } from 'node:net';
+import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { FakeEngine } from '@agentbrowser/testkit';
 import { Ajv } from 'ajv';
 import type { FastifyInstance } from 'fastify';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { buildCapturedCli } from '../../cli/src/test-support/captured-cli.js';
 import { buildTools } from '../../mcp-server/src/mcp-server.js';
 import { AgentBrowserClient, type ClientOptions } from '../../sdk-typescript/src/client.js';
-import { startServer } from './server.js';
+import { AGENT, OPERATOR, startApprovalsServer } from './test-support/approvals-server.js';
 
-const AGENT = 'api-key-aaaaaaaaaaaa';
-const OPERATOR = 'operator-key-aaaaaaaaaa';
 let dir = '';
 let app: FastifyInstance;
 let agent: AgentBrowserClient;
@@ -22,13 +18,7 @@ let baseUrl = '';
 
 beforeEach(async () => {
   dir = await mkdtemp(join(tmpdir(), 'grant-clients-'));
-  await writeFile(join(dir, 'keys'), `${OPERATOR}:acme\n`, { mode: 0o600 });
-  vi.stubEnv('AGENTBROWSER_API_KEYS', `${AGENT}:acme`);
-  vi.stubEnv('AGENTBROWSER_OPERATOR_KEYS_FILE', join(dir, 'keys'));
-  vi.stubEnv('AGENTBROWSER_GRANTS_FILE', join(dir, 'grants'));
-  vi.stubEnv('AGENTBROWSER_APPROVAL_POLICY', JSON.stringify({ unknownRisk: 'required' }));
-  app = await startServer({ engine: new FakeEngine(), port: 0 });
-  baseUrl = `http://127.0.0.1:${(app.server.address() as AddressInfo).port}`;
+  ({ app, baseUrl } = await startApprovalsServer(dir));
   agent = new AgentBrowserClient({ baseUrl, apiKey: AGENT });
   operator = new AgentBrowserClient({ baseUrl, apiKey: OPERATOR });
 });

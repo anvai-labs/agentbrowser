@@ -54,7 +54,7 @@ built by `.github/workflows/release.yml` (binaries + server tarballs on GitHub R
 - **You can approve an agent's actions yourself.** Set `AGENTBROWSER_GRANTS_FILE`, and an action that needs
   approval waits for a decision made with your operator key. Without it, nothing changes: the agent can still
   confirm by sending back a token. See "Approving actions yourself" in `docs/operations.md`.
-  Answer from the command line with `approvals list`, `allow`, `deny`, `granted` and `revoke`. Agents wait with
+  Answer in your browser at `/operator/approvals`, or from the command line with `approvals list`, `allow`, `deny`, `granted` and `revoke`. Agents wait with
   the MCP tool `approval_status`, `approvals wait` or `client.grants`.
 - **Agents can ask for a local address.** With `AGENTBROWSER_PROFILE=local`, opening `localhost:3000` or an
   address on your network asks you first, instead of failing. You open one host and port, for that session or

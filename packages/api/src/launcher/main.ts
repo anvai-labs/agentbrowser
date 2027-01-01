@@ -126,6 +126,18 @@ if (process.env.AGENTBROWSER_SKIP_BROWSER_INSTALL !== '1') {
   }
 }
 
+// Listening before the server starts: a signal in between would end this launcher at once.
+let signals = 0;
+const stop = () => {
+  signals += 1;
+  if (signals === 1) child.stdin?.end();
+  else child.kill();
+};
+const stopSignals: NodeJS.Signals[] = ['SIGINT', 'SIGTERM', 'SIGHUP'];
+// Ctrl-Break / console close on Windows.
+if (process.platform === 'win32') stopSignals.push('SIGBREAK');
+for (const signal of stopSignals) process.on(signal, stop);
+
 const child = spawn(node, [serverEntry(root)], {
   cwd: server,
   env,
@@ -139,17 +151,6 @@ child.on('error', (error) =>
   fail(`agentbrowser-server: could not start ${node}: ${error.message}`)
 );
 child.on('exit', (code, signal) => process.exit(code ?? (signal ? 1 : 0)));
-
-let signals = 0;
-const stop = () => {
-  signals += 1;
-  if (signals === 1) child.stdin?.end();
-  else child.kill();
-};
-const stopSignals: NodeJS.Signals[] = ['SIGINT', 'SIGTERM', 'SIGHUP'];
-// Ctrl-Break / console close on Windows.
-if (process.platform === 'win32') stopSignals.push('SIGBREAK');
-for (const signal of stopSignals) process.on(signal, stop);
 
 // A supervisor may hold *our* stdin as its lifeline too (Windows has no
 // deliverable SIGTERM): with the same opt-in the server honours, EOF on the

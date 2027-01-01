@@ -208,7 +208,7 @@ const hash = (text: string) => createHash('sha256').update(text).digest('base64'
 export const operatorCsp = `default-src 'none'; script-src 'sha256-${hash(script)}'; style-src 'sha256-${hash(style)}'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'`;
 export const operatorHtml = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>AgentBrowser control</title><style>${style}</style></head><body>
 <h1>Human and agent control</h1>
-<p>This panel controls a browser running on the service host. Session expiry still applies. Use HTTPS or a trusted loopback connection.</p>
+<p>This panel controls a browser running on the service host. Session expiry still applies. Use HTTPS or a trusted loopback connection. Actions waiting for your approval are at <a href="/operator/approvals" target="_blank">Approvals</a>.</p>
 <label for="key">Operator key</label><input id="key" type="password" autocomplete="off"><button id="connect">Connect</button><button id="forget">Forget credentials</button>
 <label for="url">Starting URL (optional)</label><input id="url" type="url" placeholder="https://example.com"><button id="create">Create headed session</button>
 <label for="session">Session ID</label><input id="session" autocomplete="off"><button id="attach">Attach</button>
