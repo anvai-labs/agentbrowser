@@ -40,6 +40,7 @@ import type {
   ScreenshotRequest,
 } from '@agentbrowser/engine';
 import {
+  childEnvironment,
   classifyNavigationFailure,
   EngineError,
   NATIVE_FORM_EVIDENCE_LIMITS,
@@ -2289,6 +2290,7 @@ export class PlaywrightChromiumEngine implements BrowserEngine {
     const sandbox = this.chromiumSandbox;
     const launching = launcher.launch({
       headless,
+      env: childEnvironment(),
       ...(sandbox !== undefined ? { chromiumSandbox: sandbox } : {}),
       // Headed sessions exist for human-in-the-loop flows (logins, SSO, Cloudflare
       // turnstiles). Playwright's bundled build + navigator.webdriver=true make

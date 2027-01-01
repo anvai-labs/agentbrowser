@@ -205,6 +205,28 @@ text is refused until the agent names an observed element. A denial holds for 15
 - **Keep the operator key away from the agent.** An agent that can run commands under your own account can
   read any file that you can read, both keys included.
 
+#### Starting with the `local` profile
+
+On your own machine, `AGENTBROWSER_PROFILE=local` is the only setting you need. If you set none of
+`AGENTBROWSER_API_KEYS`, `AGENTBROWSER_OPERATOR_KEYS_FILE` and `AGENTBROWSER_GRANTS_FILE`, the first start makes
+two different keys and a file for your decisions, readable only by you, and prints where they are:
+
+| File in `~/.local/state/agentbrowser/operator` | For |
+| --- | --- |
+| `agent.key` | Agents. Give the MCP server `AGENTBROWSER_API_KEY_FILE`, and the CLI `--api-key-file`. |
+| `operator.key` | You only. Give the CLI the file with `--operator-key-file`. At `/operator/approvals`, enter the part before the colon. |
+| `grants` | Your decisions. |
+
+- `XDG_STATE_HOME` moves the folder; on Windows it is under `%LOCALAPPDATA%`. Key files cannot be read by clients
+  on Windows yet: use `AGENTBROWSER_API_KEY` there.
+- Later starts use the same files. To change a key, stop the service, remove its file and start again.
+  Addresses that you opened with `--always` stay open. If the operator key may have been stolen, also look at
+  `approvals granted` and take back what you did not approve.
+- If you set any of the three settings yourself, or run in hosted mode, nothing is made and all of them are
+  yours to set.
+- **An agent that can run programs as your user can read both keys,** and so approve its own requests. Separate
+  keys protect you only from agents that reach AgentBrowser through MCP or the API.
+
 #### Letting agents ask for local addresses
 
 Sessions cannot reach this machine or the local network unless a rule allows it. With
@@ -475,6 +497,7 @@ and `ClientOptions.apiKey`; the SDK does not read these environment variables.
 | `AGENTBROWSER_POLICY_FILE` | service entrypoint | **Policy-bearing**: load a Cedar policy document and make it every operator decision (approvals, egress exceptions, capabilities, limits). Start from the [secure starter policy](policy.md#start-here-the-secure-starter-policy). Combining it with any policy-bearing variable (`ALLOW_LOOPBACK`, `ALLOWED_CIDRS`, `APPROVAL_POLICY`, `MAX_RESPONSE_BYTES`) or embedder option is a startup refusal naming every conflict. See [policy](policy.md). |
 | `AGENTBROWSER_POLICY_SHADOW` | service entrypoint | **Policy-bearing**: `1` evaluates the document this environment would generate alongside the legacy decisions — legacy decides, divergences warn with both rule ids. Preview a migration without changing behavior. See [policy — shadow mode](policy.md#shadow-mode). |
 | `AGENTBROWSER_API_KEY` | MCP server, CLI | The bearer key sent to the service; CLI `--api-key` takes precedence. |
+| `AGENTBROWSER_API_KEY_FILE` | MCP server | A file holding that key, readable only by its owner. Use instead of `AGENTBROWSER_API_KEY`; not on Windows. |
 | `AGENTBROWSER_BASE_URL` | MCP server | Service location; default `http://localhost:5709`. The CLI uses `--base-url`, not this variable. |
 | `AGENTBROWSER_LOG_LEVEL` | service | `debug`, `info` (default), `warn` or `error`, case-insensitive. Unknown values print a warning and use `info`. `warn` drops successful-operation lines; `error` also drops failed operations, including policy and approval denials, so alert on the `errors_total` metric rather than on logs at that level. Logs are structured JSON, scrubbed of registered secrets. |
 | `AGENTBROWSER_SHUTDOWN_ON_STDIN_EOF` | service entrypoint | `1` = shut down cleanly (closing all sessions and browsers) when stdin closes. Opt-in lifeline for a supervising launcher: if the launcher is killed, the OS closes the pipe and the server still exits instead of orphaning Chromium. Leave unset under service managers that give the server an empty stdin (it would stop immediately). |
@@ -495,7 +518,7 @@ and `ClientOptions.apiKey`; the SDK does not read these environment variables.
 | `AGENTBROWSER_CHROMIUM_ARGS` | service (Playwright engine) | **Security-relevant** (ADR-024 §4: trusted operator input that changes what the browser may do). Extra Chromium launch flags, space-separated, appended to **headed chromium launches only** — an engine-level escape hatch for Chromium policies the page stack cannot override (e.g. Local Network Access enforcement against a LAN-hosted console). Apart from the sandbox setting, the headless pool keeps stock launch defaults by design, firefox/webkit launches never receive the flags, and CDP attachment (operator attach or `cdpEndpoint`) cannot apply launch flags at all — the service logs a warning at engine construction if the variable is set in those cases. |
 | `AGENTBROWSER_LOGIN_BROWSER` | service entrypoint | **Trusted operator configuration** (ADR-025): `1` enables the operator login browser and adds the WebRTC IP-handling flag to the shared headless pool's launches. Requires `AGENTBROWSER_OPERATOR_KEYS_FILE` (startup refuses otherwise); hosted deployments refuse the open route. See [use your login safely](use-your-login-safely.md). |
 | `AGENTBROWSER_OPERATOR_KEYS_FILE` | service | **Trusted operator configuration** (ADR-025): a file of `key:tenant` lines authenticating the human operator on operator routes only (login browser, non-act approvals, leases). Exactly one tenant, no overlap with API keys, and API keys must be configured — violations abort startup. The key is never an environment variable value; only its file path is. Keep the file readable by you alone (`chmod 600`); the service warns at startup when it is not. |
-| `AGENTBROWSER_PROFILE` | service | Optional, **trusted operator configuration**: `local` lets agents ask you to open loopback and private addresses that no rule covers. See [letting agents ask for local addresses](#letting-agents-ask-for-local-addresses). Requires `AGENTBROWSER_GRANTS_FILE`. |
+| `AGENTBROWSER_PROFILE` | service | Optional, **trusted operator configuration**: `local` lets agents ask you to open loopback and private addresses that no rule covers. See [letting agents ask for local addresses](#letting-agents-ask-for-local-addresses). Makes the keys and the grants file itself if you set none: see [starting with the `local` profile](#starting-with-the-local-profile). |
 | `AGENTBROWSER_GRANTS_FILE` | service | Optional, **trusted operator configuration** (ADR-036): the absolute path of a file that records human decisions. Setting it means that an action needing approval is decided with an operator key, not by the agent. See [approving actions yourself](#approving-actions-yourself). Requires `AGENTBROWSER_OPERATOR_KEYS_FILE`. The service creates the file readable by you alone, and refuses to start if it is damaged, shared with other users, or in use by another server. Its folder must exist and be on a local disk. Needs Node.js 22.13 or later. |
 | `AGENTBROWSER_JOURNAL_DIR` | service | **Trusted operator configuration** (T5 C4b): an existing, private (`0700`), local directory for the durable operation journal's SQLite store. Set together with the other required variables below (`_ANCHOR_DIR`, `_KEY_FILE`, `_RESTORE_GENERATION`, `_ACCEPT_UNTIL`) or not at all; a partial set aborts startup. Without them, durable application execution is not offered and nothing changes. |
 | `AGENTBROWSER_JOURNAL_ANCHOR_DIR` | service | **Trusted operator configuration**: a separate existing, private, local directory for the journal's commit anchor. A layout the store refuses aborts startup; follow the [operator reconciliation procedure](spec/design/t5-operator-reconciliation.md), never edit the files. |

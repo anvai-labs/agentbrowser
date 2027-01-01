@@ -61,6 +61,10 @@ built by `.github/workflows/release.yml` (binaries + server tarballs on GitHub R
 - **Agents can ask for a local address.** With `AGENTBROWSER_PROFILE=local`, opening `localhost:3000` or an
   address on your network asks you first, instead of failing. You open one host and port, for that session or
   for all of them. A web page cannot ask, and a rule that forbids the address still wins.
+- **One setting to start on your own machine.** With `AGENTBROWSER_PROFILE=local` and no keys configured, the
+  first start makes separate keys for the agent and for you. The MCP server can read its key from
+  `AGENTBROWSER_API_KEY_FILE`.
+- **Browsers no longer inherit AgentBrowser's own settings,** such as API keys, as environment variables.
 - **Downloads can be scanned with ClamAV.** Set `AGENTBROWSER_CLAMD` to a running `clamd` socket;
   only a clean answer lets an agent use a file, and a stopped scanner refuses every download. Without
   it the service warns at startup that downloads are not scanned.

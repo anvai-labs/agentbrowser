@@ -1,8 +1,8 @@
 import { chmodSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { readApiKeyFile } from '@agentbrowser/sdk-typescript';
 import { expect, it, vi } from 'vitest';
-import { readApiKeyFile } from './api-key-file.js';
 import { buildCli, type CliClient } from './cli.js';
 
 it.skipIf(process.platform === 'win32')(

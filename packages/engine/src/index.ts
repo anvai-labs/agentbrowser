@@ -2,6 +2,7 @@
  * Engine package exports
  */
 
+export * from './child-environment.js';
 export * from './errors.js';
 export * from './handoff.js';
 export * from './native-form-evidence.js';

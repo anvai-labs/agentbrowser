@@ -133,8 +133,14 @@ it('reads its settings from the environment', () => {
       AGENTBROWSER_POLICY_FILE: '/etc/p.json',
       AGENTBROWSER_JOURNAL_DIR: '',
       AGENTBROWSER_HOME: '/opt/ab',
+      LOCALAPPDATA: '/state',
+      XDG_STATE_HOME: '/state',
     })
-  ).toEqual([join('/opt/ab', 'login-profile'), '/etc/p.json']);
+  ).toEqual([
+    join('/opt/ab', 'login-profile'),
+    join('/state', 'agentbrowser', 'operator'),
+    '/etc/p.json',
+  ]);
 });
 
 it('refuses a protected upload from act, a batch and a plan before the engine sees it', async () => {
