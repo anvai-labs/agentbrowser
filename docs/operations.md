@@ -175,6 +175,9 @@ wanted the action can send the token back. That is a confirmation step, not huma
    agentbrowser --operator-key-file ~/operator.key approvals list
    agentbrowser --operator-key-file ~/operator.key approvals allow REQUEST_ID   # or: deny
    ```
+   Or open `/operator/approvals` on the service in your own browser and enter the operator key. The page keeps
+   the key in memory only, and its tab title shows how many actions are
+   waiting. In a background tab, the browser may update that only about once a minute.
 3. The agent waits with the MCP tool `approval_status`, `client.grants.request(id, { waitMs })` or
    `agentbrowser approvals wait REQUEST_ID`, then sends the same action again. In a controlled session it
    uses a new operation id, and a delegated credential cannot wait: it retries.
