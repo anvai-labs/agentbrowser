@@ -712,7 +712,8 @@ stopped daemon, and an unknown reply all refuse the file. AgentBrowser does not 
 update ClamAV.
 
 - **Keep signatures current** with `freshclam`. The service warns at startup when `clamd` does not
-  answer or its signatures are more than 7 days old. It does not check again later.
+  answer or its signatures are more than 7 days old. It does not check again later. Some packages of
+  ClamAV 1.5 and later, such as Ubuntu's, need `EnableVersionCommand yes` in `clamd.conf` for this.
 - **Turn on two alerts in `clamd.conf`.** By default ClamAV reports encrypted archives, and files
   over its scan limits, as clean: set `AlertEncrypted yes` and `AlertExceedsMax yes`.
 - **Know what ClamAV still passes.** It answers `OK` for a damaged archive it cannot open, and for

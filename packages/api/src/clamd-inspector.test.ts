@@ -168,6 +168,7 @@ it('tells the operator at startup when files are not scanned properly', async ()
   expect(await warn()).toContain('not scanned');
   expect(await warn({ host: '127.0.0.1', port: 1 })).toContain('does not answer');
   expect(await warn(await answering('ClamAV 1.4.1'))).toContain('how old');
+  expect(await warn(await answering('COMMAND UNAVAILABLE'))).toContain('EnableVersionCommand');
   expect(await warn(await answering('ClamAV 1/2/Fri Jan  1 09:15:00 2027'))).toContain('8 days');
   expect(await warn(await answering('ClamAV 1/2/Sat Jan  9 09:15:00 2027'))).toBeUndefined();
 });

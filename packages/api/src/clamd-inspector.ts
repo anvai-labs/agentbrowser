@@ -83,7 +83,7 @@ export async function clamdStartupWarning(
   }
   const built = signatureDate(version);
   if (built === undefined)
-    return 'The ClamAV daemon does not say how old its signatures are. Check that freshclam runs.';
+    return 'The ClamAV daemon does not say how old its signatures are. Set EnableVersionCommand yes in clamd.conf, and check that freshclam runs.';
   const days = (now - built.getTime()) / 86_400_000;
   return days > STALE_DAYS
     ? `The ClamAV signatures are ${Math.floor(days)} days old. Check that freshclam runs.`
