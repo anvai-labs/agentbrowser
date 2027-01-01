@@ -127,6 +127,9 @@ describe('finding tools (T10 M3)', () => {
   it('are visible only in audit/appsec/bounty modes', async () => {
     for (const mode of ['audit', 'appsec', 'bounty']) {
       const server = serverFor(mode);
+      // Hints are sent only on the structured protocol.
+      const params = { protocolVersion: '2025-06-18', capabilities: {} };
+      await server.handle(JSON.stringify({ jsonrpc: '2.0', id: 0, method: 'initialize', params }));
       const response = JSON.parse(
         await server.handle(JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list' }))
       );
