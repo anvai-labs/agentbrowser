@@ -1,6 +1,6 @@
 # ADR-036: Grants, Roles and a Pending Queue for Human Approval
 
-**Status:** Accepted (2027-01-01); nothing is implemented
+**Status:** Accepted (2027-01-01); the decision rule and its records exist in `packages/grants`, and nothing uses them yet
 **Related:** [ADR-007](007-approval-tokens-side-effects.md) (approval tokens),
 [ADR-024](024-server-policy-engine-cedar.md) (policy decisions),
 [ADR-025](025-operator-cookie-handoff.md) (operator credential, leases),
@@ -52,8 +52,8 @@ a token: returning it proves nothing. The approver decides with their own creden
 then retries or waits with a bounded long poll.
 
 A **grant** records the subject, the action, the resource (host and port, or an action fingerprint),
-the maximum uses, the expiry, the policy it was decided under, and who decided. Its reach is *once*,
-*this session*, or *always*.
+the expiry, the policy it was decided under, and who decided. Its reach is *once*, *this session*, or
+*always*. A denial answers the same question for 15 minutes in that session; a new session may ask again.
 
 - **A one-time action grant** is consumed atomically when the action is dispatched.
 - **A one-time destination grant** is reserved atomically by one agent navigation. It covers that
@@ -78,6 +78,11 @@ Grants are not bound to a delegation epoch, so a handoff does not strand a pendi
 Decisions and *always* grants go to an append-only file that only the owner can read, replayed at
 start. Everything else is in memory and ends with the process. A corrupt file stops startup rather
 than being skipped. This file is the one record of who authorized what.
+
+Limits: lines removed whole, or one valid value changed to another, are not noticed. File permissions
+are checked, access control lists are not. Each server needs its own file, because a revocation in one
+server does not reach another that is already running; the change that first opens this file at startup
+must refuse a second server. An expiry follows the system clock.
 
 ### 6. Surfaces
 

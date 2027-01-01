@@ -43,7 +43,8 @@ describe('resolveAccess', () => {
     );
   });
 
-  it('asks when a layer answers something unknown', () => {
-    expect(resolveAccess(['allow', 'maybe' as Verdict], () => false)).toBe('ask');
+  it('denies when a layer answers something unknown, or nothing', () => {
+    for (const layers of [['ask', 'DENY' as Verdict], new Array<Verdict>(2)])
+      expect(resolveAccess(layers, () => true)).toBe('deny');
   });
 });

@@ -88,7 +88,7 @@ describe('GrantService requests', () => {
     expect(service.listGrants('two')).toEqual([]);
     expect(code(() => service.getRequest('two', id))).toBe('NOT_FOUND');
     expect(code(() => service.decide('two', id, { outcome: 'deny' }, 'eve'))).toBe('NOT_FOUND');
-    expect(code(() => service.revoke('two', grant?.id ?? ''))).toBe('NOT_FOUND');
+    expect(code(() => service.revoke('two', grant?.id ?? '', 'vera'))).toBe('NOT_FOUND');
     expect(service.take({ ...click, tenant: 'two' })).toBeUndefined();
   });
 
@@ -100,6 +100,31 @@ describe('GrantService requests', () => {
       'NOT_FOUND'
     );
     expect(service.request(site).id).not.toBe(id);
+  });
+
+  it('keeps an answer for a full period after the decision', () => {
+    const service = create({ requestTtlMs: 100 });
+    const denied = service.request(site).id;
+    const approved = service.request(click).id;
+    now += 99;
+    service.decide('one', denied, { outcome: 'deny' }, 'vera');
+    service.decide('one', approved, { outcome: 'approve', reach: 'session' }, 'vera');
+    now += 99;
+    expect(service.request(site)).toMatchObject({ id: denied, status: 'denied' });
+    expect(service.getRequest('one', approved).status).toBe('approved');
+    now += 1;
+    expect(service.request(site).status).toBe('pending');
+  });
+
+  it('does not let one tenant use up the room of another', () => {
+    const service = create({ maxRequestsPerTenant: 2 });
+    const other = { ...site, tenant: 'two', sessionId: 't1' };
+    const answered = service.request(other).id;
+    approve(service, other, 'session');
+    for (const sessionId of ['s1', 's2']) service.request({ ...site, sessionId });
+    expect(code(() => service.request({ ...site, sessionId: 's3' }))).toBe('QUOTA_EXCEEDED');
+    expect(service.getRequest('two', answered).status).toBe('approved');
+    expect(service.request({ ...other, sessionId: 't2' }).status).toBe('pending');
   });
 
   it('limits one session without blocking another', () => {
@@ -173,14 +198,14 @@ describe('GrantService grants', () => {
     approve(service, site, 'once');
     const lasting = approve(service, site, 'session');
     expect(service.take(site)?.id).toBe(lasting?.id);
-    service.revoke('one', lasting?.id ?? '');
+    service.revoke('one', lasting?.id ?? '', 'vera');
     expect(service.take(site)?.reach).toBe('once');
   });
 
   it('ends on revocation, expiry and session close', () => {
     const service = create();
     const revoked = approve(service, site, 'session');
-    service.revoke('one', revoked?.id ?? '');
+    service.revoke('one', revoked?.id ?? '', 'vera');
     expect(service.take(site)).toBeUndefined();
     approve(service, site, 'session', 50);
     now += 50;

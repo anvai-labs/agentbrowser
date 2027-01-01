@@ -35,14 +35,43 @@ export type GrantDecision =
   | { readonly outcome: 'deny' }
   | { readonly outcome: 'approve'; readonly reach: GrantReach; readonly expiresInMs?: number };
 
-export type GrantErrorCode = 'NOT_FOUND' | 'ALREADY_DECIDED' | 'INVALID' | 'QUOTA_EXCEEDED';
+/** What a human decided, in the order it happened. */
+export type GrantRecord =
+  | { readonly type: 'approved'; readonly requestId: string; readonly grant: Grant }
+  | {
+      readonly type: 'denied';
+      readonly requestId: string;
+      readonly subject: AccessSubject;
+      readonly decidedBy: string;
+      readonly at: number;
+    }
+  | {
+      readonly type: 'revoked';
+      readonly grantId: string;
+      readonly tenant: string;
+      readonly decidedBy: string;
+      readonly at: number;
+    };
+
+/** Returns only once the record is durable, and throws if it is not. */
+export interface GrantJournal {
+  append(record: GrantRecord): void;
+}
+
+export type GrantErrorCode =
+  | 'NOT_FOUND'
+  | 'ALREADY_DECIDED'
+  | 'INVALID'
+  | 'QUOTA_EXCEEDED'
+  | 'NOT_RECORDED';
 
 export class GrantError extends Error {
   constructor(
     readonly code: GrantErrorCode,
-    message: string
+    message: string,
+    options?: ErrorOptions
   ) {
-    super(message);
+    super(message, options);
     this.name = 'GrantError';
   }
 }
@@ -51,14 +80,24 @@ export interface GrantServiceOptions {
   readonly now: () => number;
   /** Ids name a record. They carry no authority, but must not repeat. */
   readonly newId: () => string;
+  /** Without one, every decision ends with the process. */
+  readonly journal?: GrantJournal;
+  /** `always` grants from an earlier run, as `replayGrants` returns them. */
+  readonly restored?: readonly Grant[];
   readonly requestTtlMs?: number;
   readonly maxGrantTtlMs?: number;
   readonly maxOpenPerSession?: number;
+  readonly maxRequestsPerTenant?: number;
+  /** Protects memory, whatever the number of tenants. */
   readonly maxRequests?: number;
   readonly maxGrants?: number;
 }
 
 const DAY_MS = 24 * 60 * 60 * 1000;
+const MAX_TEXT = 1024;
+
+const isText = (value: unknown): value is string =>
+  typeof value === 'string' && value !== '' && value.length <= MAX_TEXT;
 
 const resourceKey = (resource: GrantResource): readonly unknown[] =>
   resource.kind === 'destination' ? [resource.host, resource.port] : [resource.fingerprint];
@@ -75,19 +114,34 @@ const accessKey = (subject: AccessSubject): string =>
 const requestKey = (subject: AccessSubject): string =>
   JSON.stringify([accessKey(subject), subject.sessionId, subject.chain]);
 
-function copySubject(input: AccessSubject): AccessSubject {
+function copyResource(input: GrantResource): GrantResource {
+  if (input.kind === 'action') {
+    const { kind, fingerprint } = input;
+    if (!isText(fingerprint)) throw new GrantError('INVALID', 'A fingerprint is required');
+    return { kind, fingerprint };
+  }
+  if (input.kind !== 'destination') throw new GrantError('INVALID', 'Unknown resource');
+  const { kind, host, port } = input;
+  // One spelling per host: a second spelling must never look like another destination.
+  if (!isText(host) || host !== host.toLowerCase().replace(/\.$/, ''))
+    throw new GrantError('INVALID', 'The host must be in canonical form');
+  if (!Number.isInteger(port) || port < 1 || port > 65_535)
+    throw new GrantError('INVALID', 'The port must be between 1 and 65535');
+  return { kind, host, port };
+}
+
+/** A checked copy, so that neither the caller nor a damaged file can change or widen it. */
+export function copySubject(input: AccessSubject): AccessSubject {
   const { tenant, sessionId, action, chain } = input;
-  if (![tenant, sessionId, action, chain].every((value) => typeof value === 'string' && value))
+  if (![tenant, sessionId, action, chain].every(isText))
     throw new GrantError('INVALID', 'Tenant, session, action and policy chain are required');
-  const resource: GrantResource = { ...input.resource };
-  if (resource.kind === 'destination') {
-    // One spelling per host: a second spelling must never look like another destination.
-    if (!resource.host || resource.host !== resource.host.toLowerCase().replace(/\.$/, ''))
-      throw new GrantError('INVALID', 'The host must be in canonical form');
-    if (!Number.isInteger(resource.port) || resource.port < 1 || resource.port > 65_535)
-      throw new GrantError('INVALID', 'The port must be between 1 and 65535');
-  } else if (!resource.fingerprint) throw new GrantError('INVALID', 'A fingerprint is required');
-  return { tenant, sessionId, action, chain, resource: Object.freeze(resource) };
+  return {
+    tenant,
+    sessionId,
+    action,
+    chain,
+    resource: Object.freeze(copyResource(input.resource)),
+  };
 }
 
 /**
@@ -100,14 +154,20 @@ export class GrantService {
   /** Undecided and denied requests, so that asking again neither repeats nor reopens one. */
   private readonly openRequests = new Map<string, string>();
   private readonly grants = new Map<string, Grant>();
-  private readonly options: Required<GrantServiceOptions>;
+  /** Ended here, but not yet in the journal: revoking again retries the record. */
+  private readonly unrecorded = new Map<string, Grant>();
+  private readonly journal: GrantJournal | undefined;
+  private readonly options: Required<Omit<GrantServiceOptions, 'journal' | 'restored'>>;
 
-  constructor(options: GrantServiceOptions) {
+  constructor({ journal, restored = [], ...options }: GrantServiceOptions) {
+    this.journal = journal;
+    for (const grant of restored) this.grants.set(grant.id, grant);
     this.options = {
       requestTtlMs: 15 * 60 * 1000,
       maxGrantTtlMs: DAY_MS,
       maxOpenPerSession: 20,
-      maxRequests: 1000,
+      maxRequestsPerTenant: 1000,
+      maxRequests: 10_000,
       maxGrants: 1000,
       ...options,
     };
@@ -126,7 +186,10 @@ export class GrantService {
     );
     if (open.length >= this.options.maxOpenPerSession)
       throw new GrantError('QUOTA_EXCEEDED', 'This session has too many open requests');
-    if (this.requests.size >= this.options.maxRequests && !this.dropOldestApproved())
+    const full =
+      this.requests.size >= this.options.maxRequests ||
+      this.listRequests(subject.tenant).length >= this.options.maxRequestsPerTenant;
+    if (full && !this.dropOldestApproved(subject.tenant))
       throw new GrantError('QUOTA_EXCEEDED', 'There are too many open requests');
 
     const now = this.options.now();
@@ -164,14 +227,18 @@ export class GrantService {
     const request = this.getRequest(tenant, id);
     if (request.status !== 'pending')
       throw new GrantError('ALREADY_DECIDED', 'This request was already decided');
+    if (!isText(decidedBy)) throw new GrantError('INVALID', 'A decision records who made it');
     if (decision.outcome === 'deny') {
-      this.requests.set(id, Object.freeze({ ...request, status: 'denied' }));
+      const at = this.options.now();
+      this.record({ type: 'denied', requestId: id, subject: copySubject(request), decidedBy, at });
+      this.settle(request, 'denied');
       return undefined;
     }
     if (decision.outcome !== 'approve') throw new GrantError('INVALID', 'Unknown decision');
     const grant = this.grantFor(request, decision, decidedBy);
+    this.record({ type: 'approved', requestId: id, grant });
     this.grants.set(grant.id, grant);
-    this.requests.set(id, Object.freeze({ ...request, status: 'approved' }));
+    this.settle(request, 'approved');
     // Once the grant is used up or expires, asking again is a new question.
     this.openRequests.delete(requestKey(request));
     return grant;
@@ -200,11 +267,19 @@ export class GrantService {
     return [...this.grants.values()].filter((grant) => grant.tenant === tenant);
   }
 
-  revoke(tenant: string, id: string): Grant {
+  /** Ends a grant at once, even when that cannot be recorded. */
+  revoke(tenant: string, id: string, decidedBy: string): Grant {
+    if (!isText(decidedBy)) throw new GrantError('INVALID', 'A decision records who made it');
     this.dropExpired();
-    const grant = this.grants.get(id);
+    const grant = this.grants.get(id) ?? this.unrecorded.get(id);
     if (grant?.tenant !== tenant) throw new GrantError('NOT_FOUND', 'No such grant');
     this.grants.delete(id);
+    this.unrecorded.set(id, grant);
+    this.record(
+      { type: 'revoked', grantId: id, tenant, decidedBy, at: this.options.now() },
+      'The grant has ended, but until that is saved a restart could bring it back'
+    );
+    this.unrecorded.delete(id);
     return grant;
   }
 
@@ -216,13 +291,27 @@ export class GrantService {
       if (grant.sessionId === sessionId && grant.reach !== 'always') this.grants.delete(grant.id);
   }
 
+  /** The answer stays for a full period: a denial holds, and a waiting agent can read it. */
+  private settle(request: GrantRequest, status: 'approved' | 'denied'): void {
+    const expiresAt = this.options.now() + this.options.requestTtlMs;
+    this.requests.set(request.id, Object.freeze({ ...request, status, expiresAt }));
+  }
+
+  /** Written first: what is not on record does not take effect. */
+  private record(record: GrantRecord, problem = 'The decision could not be saved'): void {
+    try {
+      this.journal?.append(record);
+    } catch (cause) {
+      throw new GrantError('NOT_RECORDED', problem, { cause });
+    }
+  }
+
   private grantFor(
     request: GrantRequest,
     decision: Extract<GrantDecision, { outcome: 'approve' }>,
     decidedBy: string
   ): Grant {
     const { reach, expiresInMs } = decision;
-    if (!decidedBy) throw new GrantError('INVALID', 'A grant records who decided');
     if (!['once', 'session', 'always'].includes(reach))
       throw new GrantError('INVALID', 'Unknown reach');
     if (reach === 'always' && request.resource.kind === 'action')
@@ -266,9 +355,9 @@ export class GrantService {
   }
 
   /** Approved requests are kept only so that a waiting agent can read the answer. */
-  private dropOldestApproved(): boolean {
+  private dropOldestApproved(tenant: string): boolean {
     for (const request of this.requests.values())
-      if (request.status === 'approved') {
+      if (request.tenant === tenant && request.status === 'approved') {
         this.dropRequest(request);
         return true;
       }

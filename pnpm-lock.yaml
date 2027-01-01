@@ -47,6 +47,9 @@ importers:
       '@agentbrowser/extraction':
         specifier: workspace:^
         version: link:../extraction
+      '@agentbrowser/grants':
+        specifier: workspace:*
+        version: link:../grants
       '@agentbrowser/policy':
         specifier: workspace:^
         version: link:../policy
