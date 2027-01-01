@@ -81,8 +81,8 @@ than being skipped. This file is the one record of who authorized what.
 
 Limits: lines removed whole, or one valid value changed to another, are not noticed. File permissions
 are checked, access control lists are not. Each server needs its own file, because a revocation in one
-server does not reach another that is already running. A lock refuses a second server on the same
-computer, but cannot see one on another computer or in another container. An expiry follows the system clock.
+server does not reach another that is already running. An operating system lock refuses a
+second server on the same computer. It may not work on a shared network folder. An expiry follows the system clock.
 
 ### 6. Surfaces
 

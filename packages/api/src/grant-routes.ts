@@ -111,6 +111,8 @@ export function registerGrantRoutes(
     } finally {
       waiting--;
     }
+    // An idle connection would hold up the shutdown that ended this wait.
+    if (closing) reply.header('connection', 'close');
     return viewRequest(found);
   });
 

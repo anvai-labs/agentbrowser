@@ -138,7 +138,7 @@ class FileJournal implements GrantJournal {
 export async function openGrantFile(path: string): Promise<GrantFile> {
   if (!isAbsolute(path)) throw new Error('The grant file needs an absolute path');
   // The lock is beside the file, under its real folder: one file has one lock.
-  const unlock = lockFile(join(realpathSync(dirname(path)), basename(path)));
+  const unlock = await lockFile(join(realpathSync(dirname(path)), basename(path)));
   try {
     const file = await openLocked(path);
     return {

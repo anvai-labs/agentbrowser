@@ -1,4 +1,6 @@
-import { existsSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
+import { spawn } from 'node:child_process';
+import { once } from 'node:events';
+import { mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, expect, it } from 'vitest';
@@ -6,43 +8,49 @@ import { lockFile } from './file-lock.js';
 
 let folder = '';
 let file = '';
-let lock = '';
 beforeEach(() => {
   folder = mkdtempSync(join(tmpdir(), 'file-lock-'));
   file = join(folder, 'grants');
-  lock = `${file}.lock`;
 });
 afterEach(() => rmSync(folder, { recursive: true, force: true }));
 
-it('is held until released, and releases only once', () => {
-  const release = lockFile(file);
-  expect(() => lockFile(file)).toThrow(/Another AgentBrowser server/);
+it('is held until released, and a second release does nothing', async () => {
+  const release = await lockFile(file);
+  await expect(lockFile(file)).rejects.toThrow(/Another AgentBrowser server/);
   release();
-  const again = lockFile(file);
+  const again = await lockFile(file);
   release();
-  expect(existsSync(lock)).toBe(true);
+  await expect(lockFile(file)).rejects.toThrow(/Another AgentBrowser server/);
   again();
-  expect(existsSync(lock)).toBe(false);
+  (await lockFile(file))();
 });
 
-it('respects a running process', () => {
-  writeFileSync(lock, `${process.ppid} other`);
-  expect(() => lockFile(file)).toThrow(/Another AgentBrowser server/);
-  expect(existsSync(lock)).toBe(true);
+it('respects another process, and is free as soon as that process is killed', async () => {
+  const holder = spawn(process.execPath, [
+    '-e',
+    `const { DatabaseSync } = require('node:sqlite');
+     globalThis.lock = new DatabaseSync(process.argv[1]);
+     lock.exec('BEGIN EXCLUSIVE');
+     console.log('held');
+     setInterval(() => {}, 1000);`,
+    `${file}.lock`,
+  ]);
+  try {
+    await once(holder.stdout, 'data');
+    await expect(lockFile(file)).rejects.toThrow(/Another AgentBrowser server/);
+  } finally {
+    holder.kill('SIGKILL');
+  }
+  await once(holder, 'exit');
+  (await lockFile(file))();
 });
 
-it('takes over what a crash left behind', () => {
-  // No such process; our own number, as in a restarted container; and before the last boot.
-  writeFileSync(lock, '2147483646 gone');
-  lockFile(file)();
-  writeFileSync(lock, `${process.pid} earlier`);
-  lockFile(file)();
-  writeFileSync(lock, `${process.ppid} earlier`);
-  utimesSync(lock, 1, 1);
-  lockFile(file)();
+it('explains a lock file it cannot use', async () => {
+  writeFileSync(`${file}.lock`, 'not a database, and long enough to be read as one'.repeat(9));
+  await expect(lockFile(file)).rejects.toThrow(/Cannot lock/);
 });
 
-it('leaves a lock it cannot read alone', () => {
-  writeFileSync(lock, '');
-  expect(() => lockFile(file)).toThrow(/delete/);
+it.skipIf(process.platform === 'win32')('does not follow a link', async () => {
+  symlinkSync(join(folder, 'elsewhere'), `${file}.lock`);
+  await expect(lockFile(file)).rejects.toThrow();
 });

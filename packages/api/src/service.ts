@@ -8567,22 +8567,29 @@ export class AgentBrowserService {
     }
 
     if (this.grants) {
-      const { facts, pageText } = describeAction({
+      // Found only when the action runs, so the human would approve something nobody has seen.
+      if (request.target !== undefined && element === undefined)
+        throw new ServiceError(
+          'INVALID_REQUEST',
+          'This action needs the operator to approve it, so it must name an element they can be shown: observe the page and send its ref.',
+          false,
+          { effect: risk }
+        );
+      const summary = describeAction({
         action: request.action,
         effect: risk,
         url: currentUrl,
         parameters: { ...decoded.value },
         element,
+        redact: (text) => this.secretManager.redactScoped(text, sessionId),
+        isSecret: (value) => this.secretManager.isReference(value),
       });
       const grant = actionGrant(this.grants, {
         tenant: this.coordinator.inspect(sessionId)?.context.metadata.tenantId ?? '',
         sessionId,
         chain: this.policyVersion ?? 'legacy',
         fingerprint: this.approvalGate.fingerprint(approvalRequest),
-        summary: {
-          facts: this.secretManager.redact(facts),
-          ...(pageText !== undefined ? { pageText: this.secretManager.redact(pageText) } : {}),
-        },
+        summary,
         refuse: (code, message, details) => {
           if (span) this.tracer?.addEvent(span, 'approval.required', { effect: risk, ref });
           return new ServiceError(code, message, false, {

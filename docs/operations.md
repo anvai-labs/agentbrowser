@@ -171,14 +171,19 @@ wanted the action can send the token back. That is a confirmation step, not huma
 1. The agent's action answers `APPROVAL_REQUIRED` with a `requestId`. The id gives no authority.
 2. You see the question at `GET /v1/grant-requests` and answer it at
    `POST /v1/grant-requests/{id}/decision` with `{ "decision": "approve" }` or `{ "decision": "deny" }`.
-3. The agent waits with `GET /v1/grant-requests/{id}?waitMs=30000`, then sends the same action again.
+3. The agent waits with `GET /v1/grant-requests/{id}?waitMs=30000`, then sends the same action again. In a
+   controlled session it uses a new operation id, and a delegated credential cannot wait: it retries.
 
-An approval covers that exact action on that exact state of the page, once, for 15 minutes. If the page
-changes first, the agent must ask again. A denial holds for 15 minutes in that session. `GET /v1/grants`
+An approval covers one action, once, for 15 minutes. It ends earlier if the address, the element's role,
+name or value, or the page revision AgentBrowser observed changes. **Other changes are not noticed:** a page
+can alter an amount after you approve the button that sends it, and a key press goes to whatever has the
+focus by then. Deny when a page you do not trust could do that. An action that finds its element by nearby
+text is refused until the agent names an observed element. A denial holds for 15 minutes in that session. `GET /v1/grants`
 lists approvals not yet used, and `DELETE /v1/grants/{id}` ends one.
 
 - **What you are shown.** `summary.facts` comes from AgentBrowser. `summary.pageText` was written by the
-  page and may be false. Typed text, request bodies and address parameters are described, not shown.
+  page and may be false. The address is that of the whole page, even when the element is in an embedded frame.
+  Typed text, request bodies and address parameters are described, not shown.
   If you need to see them, use a delegated session with `policy.approval.review: "operator"`. Its
   reviews also need the operator key while this setting is on.
 - **Which actions ask** is still decided by your approval rules. Without rules for it, an action whose
@@ -187,7 +192,7 @@ lists approvals not yet used, and `DELETE /v1/grants/{id}` ends one.
 - **Keep the operator key away from the agent.** An agent that can run commands under your own account can
   read any file that you can read, both keys included.
 
-## Durable application writes (T5 C4b)
+#### Durable application writes (T5 C4b)
 
 With the `AGENTBROWSER_JOURNAL_*` variables configured (see [Configuration](#configuration)),
 an application write that requests `executionRequirement: "durable"` is journaled in the qualified
@@ -455,7 +460,7 @@ and `ClientOptions.apiKey`; the SDK does not read these environment variables.
 | `AGENTBROWSER_CHROMIUM_ARGS` | service (Playwright engine) | **Security-relevant** (ADR-024 §4: trusted operator input that changes what the browser may do). Extra Chromium launch flags, space-separated, appended to **headed chromium launches only** — an engine-level escape hatch for Chromium policies the page stack cannot override (e.g. Local Network Access enforcement against a LAN-hosted console). Apart from the sandbox setting, the headless pool keeps stock launch defaults by design, firefox/webkit launches never receive the flags, and CDP attachment (operator attach or `cdpEndpoint`) cannot apply launch flags at all — the service logs a warning at engine construction if the variable is set in those cases. |
 | `AGENTBROWSER_LOGIN_BROWSER` | service entrypoint | **Trusted operator configuration** (ADR-025): `1` enables the operator login browser and adds the WebRTC IP-handling flag to the shared headless pool's launches. Requires `AGENTBROWSER_OPERATOR_KEYS_FILE` (startup refuses otherwise); hosted deployments refuse the open route. See [use your login safely](use-your-login-safely.md). |
 | `AGENTBROWSER_OPERATOR_KEYS_FILE` | service | **Trusted operator configuration** (ADR-025): a file of `key:tenant` lines authenticating the human operator on operator routes only (login browser, non-act approvals, leases). Exactly one tenant, no overlap with API keys, and API keys must be configured — violations abort startup. The key is never an environment variable value; only its file path is. Keep the file readable by you alone (`chmod 600`); the service warns at startup when it is not. |
-| `AGENTBROWSER_GRANTS_FILE` | service | Optional, **trusted operator configuration** (ADR-036): the absolute path of a file that records human decisions. Setting it means that an action needing approval is decided with an operator key, not by the agent. See [approving actions yourself](#approving-actions-yourself). Requires `AGENTBROWSER_OPERATOR_KEYS_FILE`. The service creates the file readable by you alone, and refuses to start if it is damaged, shared with other users, or in use by another server. Its folder must exist. |
+| `AGENTBROWSER_GRANTS_FILE` | service | Optional, **trusted operator configuration** (ADR-036): the absolute path of a file that records human decisions. Setting it means that an action needing approval is decided with an operator key, not by the agent. See [approving actions yourself](#approving-actions-yourself). Requires `AGENTBROWSER_OPERATOR_KEYS_FILE`. The service creates the file readable by you alone, and refuses to start if it is damaged, shared with other users, or in use by another server. Its folder must exist and be on a local disk. Needs Node.js 22.13 or later. |
 | `AGENTBROWSER_JOURNAL_DIR` | service | **Trusted operator configuration** (T5 C4b): an existing, private (`0700`), local directory for the durable operation journal's SQLite store. Set together with the other required variables below (`_ANCHOR_DIR`, `_KEY_FILE`, `_RESTORE_GENERATION`, `_ACCEPT_UNTIL`) or not at all; a partial set aborts startup. Without them, durable application execution is not offered and nothing changes. |
 | `AGENTBROWSER_JOURNAL_ANCHOR_DIR` | service | **Trusted operator configuration**: a separate existing, private, local directory for the journal's commit anchor. A layout the store refuses aborts startup; follow the [operator reconciliation procedure](spec/design/t5-operator-reconciliation.md), never edit the files. |
 | `AGENTBROWSER_JOURNAL_KEY_FILE` | service | **Trusted operator configuration**: a file holding one `keyId:hex` line, the 32–64 byte journal fingerprint key, readable by its owner only (`chmod 600`; startup refuses otherwise on POSIX). The key is never an environment-variable value; only its file path is. Replacing the key under the same id is refused by the store. |

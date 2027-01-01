@@ -1,17 +1,22 @@
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { setTimeout as sleep } from 'node:timers/promises';
+import type { SecretManager } from '@agentbrowser/core';
 import { GrantListSchema, GrantRequestListSchema } from '@agentbrowser/protocol';
 import { FakeEngine } from '@agentbrowser/testkit';
 import { Ajv } from 'ajv';
 import type { FastifyInstance } from 'fastify';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { startServer } from './server.js';
+import type { AgentBrowserService } from './service.js';
 
 const AGENT = 'api-key-aaaaaaaaaaaa';
 const OPERATOR = 'operator-key-aaaaaaaaaa';
 let dir = '';
 let app: FastifyInstance;
+let engine: FakeEngine;
 const saved: Record<string, string | undefined> = {};
 
 async function start(overrides: Record<string, string | undefined> = {}) {
@@ -28,7 +33,8 @@ async function start(overrides: Record<string, string | undefined> = {}) {
     else process.env[key] = value;
   }
   try {
-    return await startServer({ engine: new FakeEngine(), port: 0 });
+    engine = new FakeEngine();
+    return await startServer({ engine, port: 0 });
   } finally {
     for (const [key, value] of Object.entries(saved))
       if (value === undefined) delete process.env[key];
@@ -50,9 +56,13 @@ async function call(key: string, method: 'GET' | 'POST' | 'DELETE', url: string,
 async function pendingAction() {
   const { sessionId } = (await call(AGENT, 'POST', '/sessions', {})).body;
   const { pageId } = (await call(AGENT, 'POST', `/sessions/${sessionId}/pages`, {})).body;
-  const act = (key = 'Enter') =>
-    call(AGENT, 'POST', `/sessions/${sessionId}/pages/${pageId}/act`, { action: 'press', key });
-  return { sessionId: sessionId as string, act };
+  const act = (key = 'Enter', more: object = {}) =>
+    call(AGENT, 'POST', `/sessions/${sessionId}/pages/${pageId}/act`, {
+      action: 'press',
+      key,
+      ...more,
+    });
+  return { sessionId: sessionId as string, pageId: pageId as string, act };
 }
 const approve = (id: string, more: object = {}) =>
   call(OPERATOR, 'POST', `/grant-requests/${id}/decision`, { decision: 'approve', ...more });
@@ -96,6 +106,7 @@ describe('an action that a human decides', () => {
     // Another action does not use it.
     expect((await act('Tab')).status).toBe(403);
     expect((await act()).status).toBe(200);
+    expect((await call(OPERATOR, 'GET', '/grants')).body.grants).toEqual([]);
     expect((await act()).body.error.details.requestId).not.toBe(id);
     expect(await readFile(join(dir, 'grants'), 'utf8')).not.toContain(OPERATOR);
   });
@@ -115,15 +126,59 @@ describe('an action that a human decides', () => {
     expect((await act('Tab')).body.error.code).toBe('APPROVAL_REQUIRED');
   });
 
-  it('does not accept a made-up approval token', async () => {
+  it('runs once when the same approved action is sent many times at once', async () => {
     app = await start();
-    const { sessionId } = await pendingAction();
-    const { pageId } = (await call(AGENT, 'POST', `/sessions/${sessionId}/pages`, {})).body;
-    const url = `/sessions/${sessionId}/pages/${pageId}/act`;
-    const id = (await call(AGENT, 'POST', url, { action: 'press', key: 'a' })).body.error.details
-      .requestId;
-    const replay = { action: 'press', key: 'a', approvalToken: id };
-    expect((await call(AGENT, 'POST', url, replay)).body.error.code).toBe('APPROVAL_REQUIRED');
+    const { act } = await pendingAction();
+    await approve((await act()).body.error.details.requestId);
+    const results = await Promise.all([act(), act(), act(), act()]);
+    expect(results.filter(({ status }) => status === 200)).toHaveLength(1);
+  });
+
+  it('gives an approval token no meaning', async () => {
+    app = await start();
+    const { service } = app as unknown as { service: AgentBrowserService };
+    const make = vi.spyOn(service.approvalGate, 'generateApprovalToken');
+    const { act } = await pendingAction();
+    const { requestId } = (await act()).body.error.details;
+    for (const approvalToken of [requestId, 'tok_made-up'])
+      expect((await act('Enter', { approvalToken })).body.error).toMatchObject({
+        code: 'APPROVAL_REQUIRED',
+        details: { requestId },
+      });
+    expect(make).not.toHaveBeenCalled();
+  });
+
+  it('needs an element that the operator can be shown', async () => {
+    app = await start();
+    const { act } = await pendingAction();
+    const refused = await act('Enter', { action: 'click', target: { nearText: 'Invoice 7' } });
+    expect(refused).toMatchObject({ status: 400, body: { error: { code: 'INVALID_REQUEST' } } });
+    expect((await call(OPERATOR, 'GET', '/grant-requests')).body.requests).toEqual([]);
+  });
+
+  it('names the request when a plan stops at the action', async () => {
+    app = await start();
+    const { sessionId, pageId } = await pendingAction();
+    const plan = await call(AGENT, 'POST', `/sessions/${sessionId}/pages/${pageId}/plan`, {
+      actions: [{ action: 'press', key: 'Enter' }],
+    });
+    const { requests } = (await call(OPERATOR, 'GET', '/grant-requests')).body;
+    expect(JSON.stringify(plan.body)).toContain(requests[0].id);
+  });
+
+  it("hides a session's own secrets from the question", async () => {
+    app = await start();
+    const { act, sessionId, pageId } = await pendingAction();
+    const { service } = app as unknown as { service: AgentBrowserService };
+    (service as unknown as { secretManager: SecretManager }).secretManager.registerSessionSecret(
+      sessionId,
+      'only-this-session'
+    );
+    const page = engine.getFakePage(engine.getSessionIds()[0] ?? '', pageId);
+    await page?.navigate({ url: 'https://shop.example/only-this-session' });
+    await act();
+    const { summary } = (await call(OPERATOR, 'GET', '/grant-requests')).body.requests[0];
+    expect(summary.facts).toContain('https://shop.example/***');
   });
 
   it('ends with its session', async () => {
@@ -163,6 +218,21 @@ describe('who may do what', () => {
     expect((await waiting).body.status).toBe('approved');
     for (const wait of ['-1', '30001', 'x', '1e3'])
       expect((await call(AGENT, 'GET', `/grant-requests/${id}?waitMs=${wait}`)).status).toBe(400);
+  });
+
+  it('lets a waiting agent delay neither shutdown nor its own answer', async () => {
+    app = await start();
+    const { act } = await pendingAction();
+    const id = (await act()).body.error.details.requestId;
+    const { port } = app.server.address() as AddressInfo;
+    const waiting = fetch(`http://127.0.0.1:${port}/v1/grant-requests/${id}?waitMs=30000`, {
+      headers: { authorization: `Bearer ${AGENT}` },
+    });
+    await sleep(300);
+    const began = Date.now();
+    await app.close();
+    expect(Date.now() - began).toBeLessThan(1500);
+    expect((await waiting).status).toBe(200);
   });
 
   it('refuses decisions it cannot take literally', async () => {
@@ -208,6 +278,7 @@ describe('sessions whose actions are reviewed', () => {
       });
     const approvalToken = (await act()).body.error.details.tokenId;
     const url = `/sessions/${sessionId}/approvals/${approvalToken}`;
+    expect((await call(AGENT, 'GET', url)).status).toBe(403);
     expect((await controlled(AGENT, 'POST', url, { decision: 'approve' })).status).toBe(403);
     expect((await act({ approvalToken })).status).toBe(403);
     expect(await controlled(OPERATOR, 'POST', url, { decision: 'approve' })).toMatchObject({
