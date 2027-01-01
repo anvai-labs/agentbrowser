@@ -336,6 +336,21 @@ export class GrantService {
       if (grant.sessionId === sessionId && grant.reach !== 'always') this.endGrant(grant.id);
   }
 
+  /**
+   * What a person allowed was for the account that the session had then. Ends those approvals and
+   * open questions, and returns how many. Addresses do not depend on the account, and denials stay.
+   */
+  signInChanged(sessionId: string): number {
+    this.dropExpired();
+    const mine = ({ sessionId: id, resource }: AccessSubject) =>
+      id === sessionId && resource.kind !== 'destination';
+    const open = [...this.requests.values()].filter((r) => mine(r) && r.status === 'pending');
+    for (const request of open) this.dropRequest(request);
+    const given = [...this.grants.values()].filter(mine);
+    for (const grant of given) this.endGrant(grant.id);
+    return open.length + given.length;
+  }
+
   /** The answer stays for a full period: a denial holds, and a waiting agent can read it. */
   private settle(request: GrantRequest, status: 'approved' | 'denied'): void {
     const expiresAt = this.options.now() + this.options.requestTtlMs;

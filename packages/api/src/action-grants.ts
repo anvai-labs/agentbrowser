@@ -11,6 +11,8 @@ export interface ActionToDescribe {
   readonly url: string;
   readonly parameters: Readonly<Record<string, unknown>>;
   readonly element?: { readonly role?: string; readonly name?: string } | undefined;
+  /** The session holds the operator's own sign-in. */
+  readonly asOperator?: boolean;
   /** Removes registered secrets. Applied before anything is shortened. */
   readonly redact: (text: string) => string;
   /** Whether a value names a stored secret that will be used in its place. */
@@ -104,7 +106,8 @@ export function describeAction(input: ActionToDescribe): GrantSummary {
   if (action === 'press' && target === undefined)
     details.push('goes to whatever has the focus at that moment');
   if (given.at !== undefined) details.push('hits whatever is there at that moment');
-  const facts = [`${action} (${effect}) on ${place(url, redact)}`, details.join(', ')];
+  const who = input.asOperator ? ', signed in as you' : '';
+  const facts = [`${action} (${effect}) on ${place(url, redact)}${who}`, details.join(', ')];
   const pageText = clip(
     plain(redact([element?.role, element?.name].filter(Boolean).join(' '))),
     200

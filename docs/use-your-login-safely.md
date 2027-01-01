@@ -56,6 +56,7 @@ A marked session (`credentialSource: "operator"` in its view) fails closed:
 
 - **High-risk actions** (transactions, external messages, account-security, destructive) always
   need an `act.reviewed` decision — no rule or lease can allow them through.
+  With `AGENTBROWSER_GRANTS_FILE` set, you give it [like any other approval](operations.md#approving-actions-yourself).
 - **Unknown-effect actions** need the same decision, **unless your lease covers the page's host**
   — within the lease they run, one count per action, until its expiry or count. `read`/
   `write-local` classification rules keep routine controls routine.
