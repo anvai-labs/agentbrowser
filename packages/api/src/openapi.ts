@@ -103,6 +103,13 @@ const errorResponse = (description: string) => ({
 });
 
 const NOT_FOUND = errorResponse('The session or page does not exist.');
+const SAVE_TO = {
+  type: 'string',
+  minLength: 1,
+  description:
+    "An existing folder on the service's machine, inside AGENTBROWSER_DOWNLOAD_ROOTS, to save a copy in. " +
+    'An existing file is never replaced; savedPath in the answer is where the copy is.',
+};
 const INVALID_REQUEST = errorResponse('The request was malformed or failed validation.');
 const INTERNAL = errorResponse('An unexpected server error occurred.');
 
@@ -1595,6 +1602,7 @@ export function buildOpenApiDocument(options: { serverUrl?: string } = {}): obje
               properties: {
                 url: { type: 'string', format: 'uri' },
                 filename: { type: 'string' },
+                saveTo: SAVE_TO,
               },
             }),
           },
@@ -1605,7 +1613,7 @@ export function buildOpenApiDocument(options: { serverUrl?: string } = {}): obje
             },
             '400': INVALID_REQUEST,
             '403': errorResponse(
-              'Downloads are disabled for this session, or the target was denied by policy.'
+              'Downloads are disabled for this session, or the target or the folder was denied by policy.'
             ),
             '404': NOT_FOUND,
             '500': INTERNAL,
@@ -1636,6 +1644,10 @@ export function buildOpenApiDocument(options: { serverUrl?: string } = {}): obje
               schema: { type: 'string' },
             },
           ],
+          requestBody: {
+            required: false,
+            content: json({ type: 'object', properties: { saveTo: SAVE_TO } }),
+          },
           responses: {
             '200': {
               description: 'The stored artifact metadata.',
@@ -1643,7 +1655,7 @@ export function buildOpenApiDocument(options: { serverUrl?: string } = {}): obje
             },
             '400': INVALID_REQUEST,
             '403': errorResponse(
-              'Downloads are disabled for this session, or the target was denied by policy.'
+              'Downloads are disabled for this session, or the target or the folder was denied by policy.'
             ),
             '404': NOT_FOUND,
             '500': INTERNAL,

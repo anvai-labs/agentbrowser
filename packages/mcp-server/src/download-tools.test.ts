@@ -66,7 +66,25 @@ describe('MCP downloads', () => {
       scan: 'clean',
       untrustedContent: true,
     });
-    expect(sessions.collectDownload).toHaveBeenCalledWith('ses_1', 'pg_1', 'dl_1');
+    expect(sessions.collectDownload).toHaveBeenCalledWith('ses_1', 'pg_1', 'dl_1', {});
+  });
+
+  it('passes on the folder to save into and says where the file is', async () => {
+    const { sessions, call } = setup();
+    sessions.collectDownload.mockResolvedValue({ ...stored, savedPath: '/inbox/invoice.pdf' });
+    const saveTo = '/inbox';
+    expect(
+      await call('download_collect', { ...session, downloadId: 'dl_1', saveTo })
+    ).toMatchObject({ savedPath: '/inbox/invoice.pdf' });
+    expect(sessions.collectDownload).toHaveBeenCalledWith('ses_1', 'pg_1', 'dl_1', { saveTo });
+    await call('download', { ...session, url: 'https://example.com/a', saveTo });
+    expect(sessions.download).toHaveBeenCalledWith('ses_1', 'pg_1', {
+      url: 'https://example.com/a',
+      saveTo,
+    });
+    await expect(
+      call('download', { ...session, url: 'https://a.example', saveTo: 1 })
+    ).rejects.toThrow('saveTo');
   });
 
   it('still names the stored file when it cannot be saved locally', async () => {

@@ -1,5 +1,8 @@
+import { mkdtemp, readdir, readFile, realpath, rm } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { PlaywrightChromiumEngine } from '@agentbrowser/engine-playwright';
 import { AgentBrowserClient } from '@agentbrowser/sdk-typescript';
 import { afterEach, expect, it, vi } from 'vitest';
@@ -14,8 +17,13 @@ afterEach(async () => {
 
 it('lets an MCP agent click a download link, find the file and collect it', async () => {
   vi.stubEnv('AGENTBROWSER_ALLOW_LOOPBACK', '1');
+  const inbox = await realpath(await mkdtemp(join(tmpdir(), 'ab-inbox-')));
+  cleanups.push(() => rm(inbox, { recursive: true, force: true }));
+  vi.stubEnv('AGENTBROWSER_DOWNLOAD_ROOTS', inbox);
+  let requests = 0;
   const site = createServer((request, response) => {
     if (request.url === '/report') {
+      requests++;
       response.setHeader('content-disposition', `attachment; filename="${'r'.repeat(6000)}"`);
       response.end('a,b\n1,2\n');
     } else response.setHeader('content-type', 'text/html').end('<a href="/report">Get report</a>');
@@ -55,7 +63,11 @@ it('lets an MCP agent click a download link, find the file and collect it', asyn
     },
     { timeout: 10_000 }
   );
-  const file: { artifactId: string } = await call('download_collect', { ...page, downloadId });
+  const file: { artifactId: string } = await call('download_collect', {
+    ...page,
+    downloadId,
+    saveTo: inbox,
+  });
   expect(file).toMatchObject({ filename: 'r'.repeat(255), scan: 'clean', sizeBytes: 8 });
   const { content }: { content: string } = await call('artifact', {
     sessionId: page.sessionId,
@@ -64,6 +76,8 @@ it('lets an MCP agent click a download link, find the file and collect it', asyn
   });
   expect(Buffer.from(content, 'base64').toString()).toBe('a,b\n1,2\n');
 
+  expect(file).toMatchObject({ savedPath: join(inbox, 'r'.repeat(200)) });
+
   const direct = await call('download', { ...page, url: `${url}/report`, filename: 'r.csv' });
   expect(direct).toMatchObject({ filename: 'r.csv', scan: 'clean', sizeBytes: 8 });
   expect(direct).toMatchObject({ contentType: 'text/csv' });
@@ -71,4 +85,20 @@ it('lets an MCP agent click a download link, find the file and collect it', asyn
   const posing = await call('download', { ...page, url: `${url}/report`, filename: 'r.pdf' });
   expect(posing).toMatchObject({ warnings: [expect.stringContaining('does not match')] });
   expect(inspect).toHaveBeenCalledTimes(3);
+
+  const saving = (saveTo: string) =>
+    call('download', { ...page, url: `${url}/report`, filename: '../r.csv', saveTo });
+  for (const copy of ['_r.csv', '_r (1).csv']) {
+    expect(await saving(inbox)).toMatchObject({ savedPath: join(inbox, copy) });
+    expect(await readFile(join(inbox, copy), 'utf8')).toBe('a,b\n1,2\n');
+  }
+  const before = requests;
+  await expect(saving(tmpdir())).rejects.toMatchObject({
+    code: 'POLICY_DENIED',
+    details: { rule: 'operator.download-roots' },
+  });
+  expect(requests).toBe(before);
+  inspect.mockResolvedValueOnce({ verdict: 'infected' } as never);
+  await expect(saving(inbox)).rejects.toMatchObject({ code: 'DOWNLOAD_BLOCKED' });
+  expect(await readdir(inbox)).toHaveLength(3);
 });

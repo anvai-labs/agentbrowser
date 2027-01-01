@@ -1135,6 +1135,8 @@ export interface ArtifactRef {
   tenantId?: string;
   warnings?: string[];
   scan?: 'none' | 'clean';
+  /** Downloads only: where the service saved a copy on its own machine, when asked to. */
+  savedPath?: string;
 }
 
 /**

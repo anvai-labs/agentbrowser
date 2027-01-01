@@ -1181,7 +1181,7 @@ export class SessionsClient {
   async download(
     sessionId: string,
     pageId: string,
-    request: { url: string; filename?: string }
+    request: { url: string; filename?: string; saveTo?: string }
   ): Promise<ArtifactRef> {
     return this.http.requestJson(`/v1/sessions/${sessionId}/pages/${pageId}/download`, {
       method: 'POST',
@@ -1192,15 +1192,17 @@ export class SessionsClient {
   /**
    * Collect an intercepted download by ID (preferred) or unique filename.
    * IDs come from download events; ambiguous filenames fail. Returns the stored artifact.
+   * `saveTo` is a folder on the service's machine that its operator allows.
    */
   async collectDownload(
     sessionId: string,
     pageId: string,
-    downloadIdOrFilename: string
+    downloadIdOrFilename: string,
+    options: { saveTo?: string } = {}
   ): Promise<ArtifactRef> {
     return this.http.requestJson(
       `/v1/sessions/${sessionId}/pages/${pageId}/downloads/${encodeURIComponent(downloadIdOrFilename)}`,
-      { method: 'POST' }
+      { method: 'POST', ...(options.saveTo !== undefined ? { body: options } : {}) }
     );
   }
 }

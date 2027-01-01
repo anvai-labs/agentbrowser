@@ -14,6 +14,7 @@ import {
   profileHintFromEnvironment,
 } from './cdp-startup.js';
 import { clamdAddressFromEnvironment, clamdInspector } from './clamd-inspector.js';
+import { type DownloadFolder, downloadFolderFromEnvironment } from './download-folder.js';
 import {
   cdpAttachAdmission,
   FLOOR_DELEGATED_REQUIRES_OPERATOR,
@@ -144,6 +145,7 @@ declare module 'fastify' {
 export interface ServerOptions extends OperatorCdpAdmissionOptions {
   /** Which local files an agent may attach; default: from AGENTBROWSER_UPLOAD_ROOTS. */
   uploadGuard?: UploadGuard;
+  downloadFolder?: DownloadFolder;
   /** Maximum compact JSON extraction response bytes; defaults to 1 MiB. */
   extractMaxBytes?: number;
   /**
@@ -740,6 +742,12 @@ export async function buildServer(options: ServerOptions = {}): Promise<FastifyI
           process.env,
           journalHistory.map(({ keyFile }) => keyFile)
         ),
+      downloadFolder:
+        options.downloadFolder ??
+        downloadFolderFromEnvironment(
+          process.env,
+          journalHistory.map(({ keyFile }) => keyFile)
+        ),
       extractMaxBytes,
       engine,
       ...(artifactStore !== undefined ? { artifactStore } : {}),
@@ -882,6 +890,14 @@ export async function buildServer(options: ServerOptions = {}): Promise<FastifyI
   function requireBody(body: unknown): asserts body is Record<string, unknown> {
     if (body === undefined || body === null || typeof body !== 'object')
       throw new ServiceError('INVALID_REQUEST', 'A JSON request body is required');
+  }
+
+  function saveToOf(body: unknown): { saveTo?: string } {
+    const saveTo = (body as { saveTo?: unknown } | null | undefined)?.saveTo;
+    if (saveTo === undefined) return {};
+    if (typeof saveTo !== 'string' || saveTo === '')
+      throw new ServiceError('INVALID_REQUEST', 'saveTo must name a folder');
+    return { saveTo };
   }
 
   /**
@@ -2862,6 +2878,7 @@ export async function buildServer(options: ServerOptions = {}): Promise<FastifyI
         requireBody(body);
 
         const { url, filename } = body as { url?: string; filename?: string };
+        const saveTo = saveToOf(body);
         if (typeof url !== 'string' || url.length === 0) {
           return responseStatus(400, {
             error: {
@@ -2885,6 +2902,7 @@ export async function buildServer(options: ServerOptions = {}): Promise<FastifyI
         const artifact = await service.download(sessionId, pageId, {
           url,
           ...(filename !== undefined ? { filename } : {}),
+          ...saveTo,
         });
         return responseDraft(artifact);
       });
@@ -2928,7 +2946,12 @@ export async function buildServer(options: ServerOptions = {}): Promise<FastifyI
         const { sessionId, pageId, filename } = params(request, 'sessionId', 'pageId', 'filename');
         requireOwnership(sessionId, tenantOf(request));
 
-        const artifact = await service.collectDownload(sessionId, pageId, filename);
+        const artifact = await service.collectDownload(
+          sessionId,
+          pageId,
+          filename,
+          saveToOf(request.body)
+        );
         return responseDraft(artifact);
       });
 

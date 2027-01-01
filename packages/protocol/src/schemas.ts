@@ -1297,6 +1297,8 @@ export const ArtifactRefSchema = Type.Object({
   warnings: Type.Optional(Type.Array(Type.String())),
   /** Downloads only: `none` when no scanner is configured, `clean` when every one passed it. */
   scan: Type.Optional(Type.Union([Type.Literal('none'), Type.Literal('clean')])),
+  /** Downloads only: where the service saved a copy on its own machine, when asked to. */
+  savedPath: Type.Optional(Type.String()),
 });
 
 export const ActionResultSchema = Type.Object({

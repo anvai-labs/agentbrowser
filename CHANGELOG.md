@@ -53,6 +53,10 @@ built by `.github/workflows/release.yml` (binaries + server tarballs on GitHub R
 - **A download's type comes from its content.** `contentType` is read from the file's first bytes
   where they tell, instead of from its name or the website. `warnings` says when the name does not
   match the content, or when the file is a known kind of program.
+- **Downloads can be saved to folders you choose.** Set `AGENTBROWSER_DOWNLOAD_ROOTS`, and agents can
+  pass `saveTo` (CLI: `--save-to`) to keep a file there. Nothing is replaced, and files are private,
+  not executable, and marked as downloaded on macOS and Windows. Without the setting, nothing is
+  saved outside the artifact store.
 - **Your own program can check downloads.** `AGENTBROWSER_DOWNLOAD_HOOK` names a program that gets every
   downloaded file on standard input and accepts or refuses it by exit code. It runs without a shell and
   never sees the service's keys.

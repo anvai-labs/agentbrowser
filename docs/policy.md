@@ -359,6 +359,8 @@ The safety floor is not policy and cannot be granted away by any document:
 - uploads never include AgentBrowser's own key, policy, journal, engagement or login-profile files,
   or `/proc`, `/sys` and `/dev` (`floor.upload`); `AGENTBROWSER_UPLOAD_ROOTS` narrows uploads
   further (`operator.upload-roots`);
+- downloads are saved to disk only inside `AGENTBROWSER_DOWNLOAD_ROOTS`, and never into those same
+  places (`operator.download-roots`);
 - the fixed Cephalon refusals — CDP attach admission, delegated-operator and operator-only
   routes — carry their own `floor.*` rule ids (`floor.cdp.*`, `floor.delegated.operator`);
 - a spend-exhausted engagement scope denies under its own scope ids.

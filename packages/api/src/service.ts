@@ -37,6 +37,7 @@ import {
   validateSessionRequest,
 } from '@agentbrowser/protocol';
 import { applyBountyDefaults, bountyPacing } from './bounty-defaults.js';
+import { createDownloadFolder, type DownloadFolder } from './download-folder.js';
 import { ENGAGEMENT_ID, EngagementLedger, engagementPath } from './engagement-ledger.js';
 import { evidenceLifetime } from './evidence-lifetime.js';
 import { evidenceOrigins, evidenceStateDigest, filterEvidenceState } from './evidence-state.js';
@@ -253,6 +254,9 @@ export class ServiceError extends Error {
     this.name = 'ServiceError';
   }
 }
+
+/** A stored download, and where a copy was saved when the caller asked for one. */
+type DownloadReceipt = ArtifactMetadata & { savedPath?: string };
 
 interface ArtifactLabels {
   filename?: string;
@@ -649,6 +653,8 @@ export interface ServiceDependencies {
   ownPorts?: () => ReadonlySet<number>;
   /** Which local files an agent may attach to a page. */
   uploadGuard?: UploadGuard;
+  /** Unset: downloads cannot be saved to folders. */
+  downloadFolder?: DownloadFolder;
   /** Operator-owned checks every downloaded file must pass, in order. */
   downloadInspectors?: readonly DownloadInspector[];
   approvalGate?: ApprovalGate;
@@ -917,6 +923,7 @@ export class AgentBrowserService {
   private readonly networkPolicy: NetworkPolicy;
   private readonly ownPorts: () => ReadonlySet<number>;
   private readonly uploadGuard: UploadGuard;
+  private readonly downloadFolder: DownloadFolder;
   private readonly downloadInspection: DownloadInspection;
   private readonly sessionPolicyFactory:
     | ((tenantId: string | undefined) => { networkPolicy: NetworkPolicy; clear: () => void })
@@ -1163,6 +1170,8 @@ export class AgentBrowserService {
     // cloud metadata endpoints are blocked unless a policy is injected.
     const noPorts: ReadonlySet<number> = new Set();
     this.ownPorts = deps.ownPorts ?? (() => noPorts);
+    this.downloadFolder =
+      deps.downloadFolder ?? createDownloadFolder({ roots: [], protectedPaths: [] });
     this.uploadGuard = deps.uploadGuard ?? createUploadGuard({ protectedPaths: [] });
     this.networkPolicy =
       deps.networkPolicy ??
@@ -6860,8 +6869,8 @@ export class AgentBrowserService {
   async download(
     sessionId: string,
     pageId: string,
-    request: { url: string; filename?: string }
-  ): Promise<ArtifactMetadata> {
+    request: { url: string; filename?: string; saveTo?: string }
+  ): Promise<DownloadReceipt> {
     return this.traced('download.fetch', { sessionId, pageId }, async () => {
       this.requirePage(sessionId, pageId);
       this.coordinator.updateActivity(sessionId);
@@ -6875,6 +6884,7 @@ export class AgentBrowserService {
         );
       }
 
+      await this.admitSaving(request.saveTo);
       const owner = this.requireSession(sessionId);
       const transport = this.downloads.get(sessionId);
       if (!transport)
@@ -6895,11 +6905,8 @@ export class AgentBrowserService {
           );
         }
 
-        const type = fileTypeOf({
-          bytes,
-          filename: request.filename ?? nameInUrl(request.url),
-          declared,
-        });
+        const name = request.filename ?? nameInUrl(request.url);
+        const type = fileTypeOf({ bytes, filename: name, declared });
         const scan = await this.inspectDownload(sessionId, slot, {
           bytes,
           contentType: type.contentType,
@@ -6907,7 +6914,8 @@ export class AgentBrowserService {
           ...(request.filename !== undefined ? { filename: request.filename } : {}),
         });
         this.requirePage(sessionId, pageId);
-        return this.storeDownload(sessionId, type, bytes, request.filename, scan);
+        const stored = this.storeDownload(sessionId, type, bytes, request.filename, scan);
+        return this.saveDownload(stored, name, bytes, request.saveTo);
       });
     });
   }
@@ -6920,8 +6928,9 @@ export class AgentBrowserService {
   async collectDownload(
     sessionId: string,
     pageId: string,
-    filename: string
-  ): Promise<ArtifactMetadata> {
+    filename: string,
+    options: { saveTo?: string } = {}
+  ): Promise<DownloadReceipt> {
     return this.traced('download.collect', { sessionId, pageId, filename }, async () => {
       this.refuseExportIfMarked(sessionId);
       const page = this.requirePage(sessionId, pageId);
@@ -6930,6 +6939,7 @@ export class AgentBrowserService {
       const policy = this.sessionDownloadPolicy.get(sessionId);
       if (!policy?.allowDownloads)
         throw new ServiceError('DOWNLOAD_BLOCKED', 'Downloads are disabled for this session');
+      await this.admitSaving(options.saveTo);
       // Reserved before the file is taken, because taking it consumes it.
       return this.withInspection(sessionId, async (slot) => {
         const captured = await this.requireSession(sessionId).engineSession.takeDownload?.(
@@ -6960,9 +6970,42 @@ export class AgentBrowserService {
         // A cookie handoff or a close can land while the scanner works.
         this.refuseExportIfMarked(sessionId);
         this.requirePage(sessionId, pageId);
-        return this.storeDownload(sessionId, type, bytes, capturedFilename, scan);
+        const stored = this.storeDownload(sessionId, type, bytes, capturedFilename, scan);
+        return this.saveDownload(stored, capturedFilename, bytes, options.saveTo);
       });
     });
+  }
+
+  /** Before anything is fetched or consumed. */
+  private async admitSaving(directory: string | undefined): Promise<void> {
+    if (directory === undefined || (await this.downloadFolder.admit(directory)) !== undefined)
+      return;
+    const rule = 'operator.download-roots';
+    throw new ServiceError('POLICY_DENIED', DOWNLOAD_REFUSALS[rule], false, { rule });
+  }
+
+  /** The artifact exists by now and may not be collectable again, so a failure is only a warning. */
+  private async saveDownload(
+    stored: ArtifactMetadata,
+    filename: string,
+    bytes: Uint8Array,
+    directory: string | undefined
+  ): Promise<DownloadReceipt> {
+    if (directory === undefined) return stored;
+    const warn = (warning: string) => ({ warnings: [...(stored.warnings ?? []), warning] });
+    try {
+      const { path, marked } = await this.downloadFolder.save(directory, filename, bytes);
+      return {
+        ...stored,
+        savedPath: path,
+        ...(marked ? {} : warn('The saved file could not be marked as coming from the internet.')),
+      };
+    } catch {
+      return {
+        ...stored,
+        ...warn('The file was not saved to the folder. It is stored as this artifact.'),
+      };
+    }
   }
 
   private storeDownload(
