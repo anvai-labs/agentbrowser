@@ -309,7 +309,7 @@ it('asks for each new session with service workers, and keeps an approval that w
 it('asks in sessions that an agent made with a scope or in bounty mode too', async () => {
   for (const options of [
     { policy: { scope: { allowedHosts: ['example.com'] } } },
-    { mode: 'bounty' as const },
+    { mode: 'bounty' as const, headless: true },
   ]) {
     const { sessionId } = await local.agent.sessions.create(options);
     expect((await refused(local.agent.sessions.cookies(sessionId))).code).toBe('APPROVAL_REQUIRED');
