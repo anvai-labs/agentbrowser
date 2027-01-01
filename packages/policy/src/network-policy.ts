@@ -66,6 +66,11 @@ export interface EgressExceptions {
    * destination the blocks above admit. Absent: no operator rule can refuse one.
    */
   allowRequest?(context: EgressExceptionContext): boolean;
+  /**
+   * Whether a loopback or private destination is refused only because no rule speaks
+   * about it, and not because one forbids it. Absent: assume that it is forbidden.
+   */
+  unruled?(context: EgressExceptionContext): boolean;
 }
 
 /** What a resolved address was looked up for. */
@@ -466,6 +471,16 @@ export class NetworkPolicy {
     });
     Object.freeze(snapshot.options);
     return snapshot;
+  }
+
+  /** A copy of these rules that one session owns, with its own way to answer exceptions. */
+  withExceptions(change: (current: EgressExceptions) => EgressExceptions): NetworkPolicy {
+    const copy = this.snapshot();
+    if (copy === this) throw new Error('A session needs its own copy of the network policy');
+    const exceptions = change(copy.exceptions);
+    copy.customExceptions = exceptions;
+    copy.exceptions = exceptions;
+    return copy;
   }
 
   /** Explicit trusted opt-in; custom rules require their own conservative adapter. */

@@ -40,6 +40,7 @@ import {
 } from '@agentbrowser/protocol';
 import { actionGrant, describeAction } from './action-grants.js';
 import { applyBountyDefaults, bountyPacing } from './bounty-defaults.js';
+import { DestinationAccess } from './destination-access.js';
 import { createDownloadFolder, type DownloadFolder } from './download-folder.js';
 import { ENGAGEMENT_ID, EngagementLedger, engagementPath } from './engagement-ledger.js';
 import { evidenceLifetime } from './evidence-lifetime.js';
@@ -664,6 +665,8 @@ export interface ServiceDependencies {
   approvalGate?: ApprovalGate;
   /** ADR-036: a human decides actions that need approval; without it the caller's token does. */
   grants?: GrantService;
+  /** Ask the operator about loopback and private addresses that no policy rule covers. */
+  askDestinations?: boolean;
   /** Secret registry; values are redacted from every service output. */
   secretManager?: SecretManager;
   /** Operator startup opt-in: disable the loopback block for local-machine
@@ -938,6 +941,8 @@ export class AgentBrowserService {
   private readonly tenantsConfigured: boolean;
   private readonly approvalGate: ApprovalGate;
   private readonly grants: GrantService | undefined;
+  private readonly askDestinations: boolean;
+  private readonly destinationAccess = new Map<string, DestinationAccess>();
   private readonly secretManager: SecretManager;
   private readonly artifacts: ArtifactStore;
   private readonly downloader: ServiceDependencies['downloader'];
@@ -1199,6 +1204,7 @@ export class AgentBrowserService {
         ...(deps.logger !== undefined ? { logger: deps.logger } : {}),
       });
     this.grants = deps.grants;
+    this.askDestinations = deps.askDestinations === true;
     // An empty registry redacts nothing; a populated one is enforced at every
     // output boundary (observations, error messages, error details).
     this.secretManager = deps.secretManager ?? new SecretManager();
@@ -1294,6 +1300,7 @@ export class AgentBrowserService {
     this.requestHistory.delete(sessionId);
     this.sessionDownloadPolicy.delete(sessionId);
     this.sessionPolicies.delete(sessionId);
+    this.destinationAccess.delete(sessionId);
     const ledger = this.sessionLedgers.get(sessionId);
     if (ledger !== undefined) {
       this.sessionLedgers.delete(sessionId);
@@ -2753,13 +2760,26 @@ export class AgentBrowserService {
       // Snapshot before awaiting engine creation; all session consumers share it.
       // With a policy file loaded (TD-15 phase 4), each session's policy is
       // the floor plus the tenant-bound authorizer's exceptions, memoized.
+      let recordOwnerId: string | undefined;
       const policyBuild = this.sessionPolicyFactory?.(request.tenantId);
       const sessionDisposer = policyBuild?.clear;
-      const basePolicy = policyBuild
+      const sharedPolicy = policyBuild
         ? policyBuild.networkPolicy
         : request.allowDownloads
           ? this.networkPolicy.snapshot()
           : this.networkPolicy;
+      const access =
+        // A scope or bounty session keeps to the rules it was given.
+        this.grants && this.askDestinations && !request.scope && request.mode !== 'bounty'
+          ? new DestinationAccess(this.grants, {
+              tenant: request.tenantId ?? '',
+              sessionId: () => recordOwnerId,
+              chain: this.policyVersion ?? 'legacy',
+            })
+          : undefined;
+      const basePolicy = access
+        ? sharedPolicy.withExceptions((exceptions) => access.exceptions(exceptions))
+        : sharedPolicy;
       const engineRequest: EngineSessionOptions & { engine: 'auto' } = { engine: 'auto' };
       if (request.cdpAttach === true) engineRequest.cdpAttach = true;
       engineRequest.downloadPolicy = {
@@ -2810,7 +2830,6 @@ export class AgentBrowserService {
           { rule: 'scope.trace.engine' }
         );
       let traceSessionId: string | undefined;
-      let recordOwnerId: string | undefined;
       let recordOwnerContext: SessionContext | undefined;
       let recordRedactor: ((input: unknown) => unknown) | undefined;
       let disposeSecrets: (() => void) | undefined;
@@ -3054,6 +3073,7 @@ export class AgentBrowserService {
           maxDownloadBytes: request.maxDownloadBytes ?? 10 * 1024 * 1024,
         });
         this.sessionPolicies.set(session.sessionId, sessionPolicy);
+        if (access) this.destinationAccess.set(session.sessionId, access);
         traceSessionId = session.sessionId;
         if (request.scope || request.trace !== undefined)
           this.scopeTraceModes.set(session.sessionId, traceMode);
@@ -5451,7 +5471,7 @@ export class AgentBrowserService {
         this.secretManager.redact({ hostname }),
         span
       );
-      try {
+      const checkPolicy = async () => {
         const policy = this.sessionPolicies.get(sessionId);
         if (!policy) throw new ServiceError('SESSION_NOT_FOUND', 'Session policy is unavailable');
         // An engagement-scope policy offers a non-spending preflight: the
@@ -5469,6 +5489,9 @@ export class AgentBrowserService {
         } else {
           await policy.checkRequest({ hostname, url });
         }
+      };
+      try {
+        await checkPolicy();
         if (policySpan) {
           this.tracer?.endSpan(policySpan, { allowed: true });
         }
@@ -5510,6 +5533,15 @@ export class AgentBrowserService {
             pageId,
           });
         }
+        await this.destinationAccess
+          .get(sessionId)
+          ?.ask(
+            error,
+            url,
+            checkPolicy,
+            (code, message, details) =>
+              new ServiceError(code, message, false, { ...details, review: 'operator' })
+          );
         throw this.mapError(error);
       }
 

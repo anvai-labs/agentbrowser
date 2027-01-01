@@ -58,6 +58,9 @@ built by `.github/workflows/release.yml` (binaries + server tarballs on GitHub R
   confirm by sending back a token. See "Approving actions yourself" in `docs/operations.md`.
   Answer in your browser at `/operator/approvals`, or from the command line with `approvals list`, `allow`, `deny`, `granted` and `revoke`. Agents wait with
   the MCP tool `approval_status`, `approvals wait` or `client.grants`.
+- **Agents can ask for a local address.** With `AGENTBROWSER_PROFILE=local`, opening `localhost:3000` or an
+  address on your network asks you first, instead of failing. You open one host and port, for that session or
+  for all of them. A web page cannot ask, and a rule that forbids the address still wins.
 - **Downloads can be scanned with ClamAV.** Set `AGENTBROWSER_CLAMD` to a running `clamd` socket;
   only a clean answer lets an agent use a file, and a stopped scanner refuses every download. Without
   it the service warns at startup that downloads are not scanned.

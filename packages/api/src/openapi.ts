@@ -250,7 +250,7 @@ const grantPaths = {
     post: grantOperation(
       'decideGrantRequest',
       'Approve or deny a request',
-      'Operator key only. An approval is for one time unless it says otherwise, and an approved action is always for one time.',
+      'Operator key only. An approved action runs once. An approved address stays open for the session, or for every later session with reach `always`.',
       {
         type: 'object',
         required: ['request'],
