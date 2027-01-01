@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { ApprovalGate, SecretManager } from '@agentbrowser/core';
 import { FakeEngine } from '@agentbrowser/testkit';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { buildServer } from './server.js';
 import { AgentBrowserService, type ServiceDependencies } from './service.js';
 
@@ -710,4 +710,24 @@ describe('review round 1: domain matching, canonicalization, races, binding', ()
     expect(refusal.code).toBe('ENGINE_UNSUPPORTED');
     expect(f.service.getSession(f.sessionId)?.credentialSource).toBeUndefined();
   });
+});
+
+it('does not honour an operator decision after it expired', async () => {
+  const f = await handoffFixture();
+  f.login.state.cookies = [cookie()];
+  const attempt = (approvalToken?: string) =>
+    refused(
+      f.service.handoffCookies(f.sessionId, {
+        domains: ['example.com'],
+        ...(approvalToken === undefined ? {} : { approvalToken }),
+      })
+    );
+  const { tokenId } = (await attempt()).details as { tokenId: string };
+  await f.service.decideNonActApproval(f.sessionId, tokenId, 'approve');
+  const clock = vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 300_001);
+  try {
+    expect((await attempt(tokenId)).code).toBe('APPROVAL_REQUIRED');
+  } finally {
+    clock.mockRestore();
+  }
 });

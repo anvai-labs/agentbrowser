@@ -643,7 +643,9 @@ it('bounds inaccessible pending reviews through the existing approval quota', as
   const f = await fixture({ publicProvider: true, maxTokens: 2 });
   await f.service.applicationReview(f.sessionId, operator, reviewBody(f));
   await f.service.applicationReview(f.sessionId, operator, reviewBody(f));
-  await expect(f.service.applicationReview(f.sessionId, operator, reviewBody(f))).rejects.toThrow();
+  await expect(
+    f.service.applicationReview(f.sessionId, operator, reviewBody(f))
+  ).rejects.toMatchObject({ code: 'QUOTA_EXCEEDED', details: { maxTokens: 2 } });
   expect(f.owner.submissionCount()).toBe(0);
   expect(f.service.authority.get(f.sessionId)?.operation('public-submit')).toBeUndefined();
 });
