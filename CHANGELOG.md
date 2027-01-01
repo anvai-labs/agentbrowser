@@ -54,6 +54,8 @@ built by `.github/workflows/release.yml` (binaries + server tarballs on GitHub R
 - **You can approve an agent's actions yourself.** Set `AGENTBROWSER_GRANTS_FILE`, and an action that needs
   approval waits for a decision made with your operator key. Without it, nothing changes: the agent can still
   confirm by sending back a token. See "Approving actions yourself" in `docs/operations.md`.
+  Answer from the command line with `approvals list`, `allow`, `deny`, `granted` and `revoke`. Agents wait with
+  the MCP tool `approval_status`, `approvals wait` or `client.grants`.
 - **Downloads can be scanned with ClamAV.** Set `AGENTBROWSER_CLAMD` to a running `clamd` socket;
   only a clean answer lets an agent use a file, and a stopped scanner refuses every download. Without
   it the service warns at startup that downloads are not scanned.

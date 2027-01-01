@@ -227,6 +227,7 @@ describe('MCP output schemas validate real results (T0 M2)', () => {
     expect(tools.get('pdf')?.outputSchema).toBe(tools.get('screenshot')?.outputSchema);
     const ids = Object.fromEntries(
       [
+        'approval_status',
         'create',
         'page_create',
         'pages',
@@ -241,6 +242,7 @@ describe('MCP output schemas validate real results (T0 M2)', () => {
       ].map((name) => [name, (tools.get(name)?.outputSchema as { $id?: string } | undefined)?.$id])
     );
     expect(ids).toEqual({
+      approval_status: 'urn:agentbrowser:grant-request:v1',
       create: 'urn:agentbrowser:session-created:v1',
       page_create: 'urn:agentbrowser:page:v1',
       pages: 'urn:agentbrowser:page-list:v1',

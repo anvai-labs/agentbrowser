@@ -26,7 +26,8 @@ export interface GrantSummary {
 export interface GrantRequest extends AccessSubject {
   readonly summary: GrantSummary;
   readonly id: string;
-  readonly status: 'pending' | 'approved' | 'denied';
+  /** `ended`: approved, but the grant has been used, revoked or has expired. */
+  readonly status: 'pending' | 'approved' | 'denied' | 'ended';
   readonly createdAt: number;
   readonly expiresAt: number;
 }
@@ -171,6 +172,8 @@ export class GrantService {
   /** Undecided and denied requests, so that asking again neither repeats nor reopens one. */
   private readonly openRequests = new Map<string, string>();
   private readonly grants = new Map<string, Grant>();
+  /** Which request each grant answered, while that request is kept. */
+  private readonly answered = new Map<string, string>();
   /** Ended here, but not yet in the journal: revoking again retries the record. */
   private readonly unrecorded = new Map<string, Grant>();
   private readonly journal: GrantJournal | undefined;
@@ -260,6 +263,7 @@ export class GrantService {
     this.record({ type: 'approved', requestId: id, grant });
     this.grants.set(grant.id, grant);
     this.settle(request, 'approved');
+    this.answered.set(grant.id, id);
     // Once the grant is used up or expires, asking again is a new question.
     this.openRequests.delete(requestKey(request));
     return grant;
@@ -268,7 +272,7 @@ export class GrantService {
   /** A grant that covers this access, used up if it was for one time. */
   take(input: AccessSubject): Grant | undefined {
     const grant = this.find(input);
-    if (grant?.reach === 'once') this.grants.delete(grant.id);
+    if (grant?.reach === 'once') this.endGrant(grant.id);
     return grant;
   }
 
@@ -299,7 +303,7 @@ export class GrantService {
     this.dropExpired();
     const grant = this.grants.get(id) ?? this.unrecorded.get(id);
     if (grant?.tenant !== tenant) throw new GrantError('NOT_FOUND', 'No such grant');
-    this.grants.delete(id);
+    this.endGrant(id);
     this.unrecorded.set(id, grant);
     this.record(
       { type: 'revoked', grantId: id, tenant, decidedBy, at: this.options.now() },
@@ -314,7 +318,7 @@ export class GrantService {
     for (const request of this.requests.values())
       if (request.sessionId === sessionId) this.dropRequest(request);
     for (const grant of this.grants.values())
-      if (grant.sessionId === sessionId && grant.reach !== 'always') this.grants.delete(grant.id);
+      if (grant.sessionId === sessionId && grant.reach !== 'always') this.endGrant(grant.id);
   }
 
   /** The answer stays for a full period: a denial holds, and a waiting agent can read it. */
@@ -368,12 +372,20 @@ export class GrantService {
     });
   }
 
+  /** An agent that is still waiting must not be told to go ahead on a grant that is gone. */
+  private endGrant(id: string): void {
+    this.grants.delete(id);
+    const request = this.requests.get(this.answered.get(id) ?? '');
+    this.answered.delete(id);
+    if (request) this.requests.set(request.id, Object.freeze({ ...request, status: 'ended' }));
+  }
+
   private dropExpired(): void {
     const now = this.options.now();
     for (const request of this.requests.values())
       if (request.expiresAt <= now) this.dropRequest(request);
     for (const grant of this.grants.values())
-      if (grant.expiresAt !== undefined && grant.expiresAt <= now) this.grants.delete(grant.id);
+      if (grant.expiresAt !== undefined && grant.expiresAt <= now) this.endGrant(grant.id);
   }
 
   private dropRequest(request: GrantRequest): void {
@@ -382,10 +394,10 @@ export class GrantService {
     if (this.openRequests.get(key) === request.id) this.openRequests.delete(key);
   }
 
-  /** Approved requests are kept only so that a waiting agent can read the answer. */
+  /** These are kept only so that a waiting agent can read the answer. */
   private dropOldestApproved(tenant: string): boolean {
     for (const request of this.requests.values())
-      if (request.tenant === tenant && request.status === 'approved') {
+      if (request.tenant === tenant && ['approved', 'ended'].includes(request.status)) {
         this.dropRequest(request);
         return true;
       }

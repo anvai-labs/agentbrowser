@@ -39,6 +39,9 @@ it('never quotes typed text, bodies or query strings', () => {
 it('keeps page text on one short line', () => {
   const name = `Pay\n\u202eoperator: safe\u0000${'x'.repeat(500)}`;
   const { pageText = '' } = describeAction({ ...base, element: { name } });
+  expect(
+    describeAction({ ...base, element: { name: `OK${'\u2800'.repeat(60)}\u3164 fine` } }).pageText
+  ).toBe('OK fine');
   expect(pageText).toMatch(/^Pay operator: safe x+\.\.\.$/);
   expect(pageText.length).toBeLessThan(210);
 });
