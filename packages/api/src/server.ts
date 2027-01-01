@@ -2872,6 +2872,16 @@ export async function buildServer(options: ServerOptions = {}): Promise<FastifyI
           });
         }
 
+        if (filename !== undefined && typeof filename !== 'string') {
+          return responseStatus(400, {
+            error: {
+              code: 'INVALID_REQUEST',
+              message: 'filename must be a string',
+              retryable: false,
+            },
+          });
+        }
+
         const artifact = await service.download(sessionId, pageId, {
           url,
           ...(filename !== undefined ? { filename } : {}),

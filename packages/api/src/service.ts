@@ -40,6 +40,7 @@ import { applyBountyDefaults, bountyPacing } from './bounty-defaults.js';
 import { ENGAGEMENT_ID, EngagementLedger, engagementPath } from './engagement-ledger.js';
 import { evidenceLifetime } from './evidence-lifetime.js';
 import { evidenceOrigins, evidenceStateDigest, filterEvidenceState } from './evidence-state.js';
+import { type FileType, fileTypeOf, nameInUrl } from './file-type.js';
 import {
   attachRequestHasOptions,
   type CdpAttachAdmission,
@@ -257,6 +258,8 @@ interface ArtifactLabels {
   filename?: string;
   sessionId?: string;
   coordinates?: import('@agentbrowser/protocol').ViewportCapture;
+  /** For the agent; never text from the page or the file. */
+  warnings?: string[];
 }
 
 /** A full approval gate is a limit the caller can act on, not an internal fault. */
@@ -6877,7 +6880,7 @@ export class AgentBrowserService {
       if (!transport)
         throw new ServiceError('SESSION_NOT_FOUND', 'Session download owner is unavailable');
       return this.withInspection(sessionId, async (slot) => {
-        const { bytes, contentType } = await transport.download(request.url, {
+        const { bytes, contentType: declared } = await transport.download(request.url, {
           maxBytes: policy.maxDownloadBytes,
         });
         owner.signal.throwIfAborted();
@@ -6892,14 +6895,19 @@ export class AgentBrowserService {
           );
         }
 
+        const type = fileTypeOf({
+          bytes,
+          filename: request.filename ?? nameInUrl(request.url),
+          declared,
+        });
         const scan = await this.inspectDownload(sessionId, slot, {
           bytes,
-          contentType,
+          contentType: type.contentType,
           sourceOrigin: new URL(request.url).origin,
           ...(request.filename !== undefined ? { filename: request.filename } : {}),
         });
         this.requirePage(sessionId, pageId);
-        return this.storeDownload(sessionId, contentType, bytes, request.filename, scan);
+        return this.storeDownload(sessionId, type, bytes, request.filename, scan);
       });
     });
   }
@@ -6943,28 +6951,23 @@ export class AgentBrowserService {
           );
         const capturedFilename = captured?.filename ?? filename;
 
-        const contentType = capturedFilename.endsWith('.csv')
-          ? 'text/csv'
-          : capturedFilename.endsWith('.json')
-            ? 'application/json'
-            : 'application/octet-stream';
-
+        const type = fileTypeOf({ bytes, filename: capturedFilename });
         const scan = await this.inspectDownload(sessionId, slot, {
           bytes,
-          contentType,
+          contentType: type.contentType,
           filename: capturedFilename,
         });
         // A cookie handoff or a close can land while the scanner works.
         this.refuseExportIfMarked(sessionId);
         this.requirePage(sessionId, pageId);
-        return this.storeDownload(sessionId, contentType, bytes, capturedFilename, scan);
+        return this.storeDownload(sessionId, type, bytes, capturedFilename, scan);
       });
     });
   }
 
   private storeDownload(
     sessionId: string,
-    contentType: string,
+    { contentType, warnings }: FileType,
     bytes: Uint8Array,
     filename: string | undefined,
     scan: DownloadScan
@@ -6974,6 +6977,7 @@ export class AgentBrowserService {
         ...(filename !== undefined ? { filename } : {}),
         sessionId,
         scan,
+        ...(warnings.length > 0 ? { warnings: [...warnings] } : {}),
       });
     } catch (error) {
       const code = (error as { code?: string }).code;
