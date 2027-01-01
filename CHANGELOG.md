@@ -39,6 +39,11 @@ built by `.github/workflows/release.yml` (binaries + server tarballs on GitHub R
 
 ### Added
 
+- **Every downloaded file passes one inspection point** before an agent can reference it. Embedders
+  can supply `downloadInspectors`; anything but a clean verdict, including a scanner that fails or
+  hangs, refuses the file and names the rule, in the CLI too. Results carry `scan`: `none` or
+  `clean`. A clean scan means no known threat matched, not that the file is safe. Responses an agent
+  reads with `page_fetch` are not files and are not inspected.
 - **Sessions are kept off AgentBrowser itself** (`floor.self`): its API port and the operator's
   Chrome debugging port are refused on every address of this machine, whatever a policy allows.
   Sessions attached to the operator's Chrome are checked only on the navigations an agent asks for.

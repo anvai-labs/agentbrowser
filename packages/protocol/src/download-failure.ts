@@ -25,6 +25,19 @@ const stages = new Set<string>(DOWNLOAD_TRANSFER_STAGES);
 /** The bounded reason a transport-stage failure carries; owned here for the same reason. */
 export const DOWNLOAD_TRANSFER_FAILURE_REASON = 'transferFailed' as const;
 
+/** Why an inspected file was refused. Fixed text: nothing from the file or the scanner is in it. */
+export const DOWNLOAD_REFUSALS = Object.freeze({
+  'download.infected': 'The scanner found a threat in this file, so it was discarded.',
+  'download.unscannable': 'The scanner could not fully check this file, so it was discarded.',
+  'download.scanner-unavailable':
+    'The download scanner did not answer in time, so the file was discarded. Ask the operator to check it, then start the download again.',
+  'download.scanner-busy':
+    'Too many downloads are being checked. Wait for one to finish, then try again.',
+} as const);
+export type DownloadRefusalRule = keyof typeof DOWNLOAD_REFUSALS;
+const isRefusalRule = (rule: unknown): rule is DownloadRefusalRule =>
+  typeof rule === 'string' && Object.hasOwn(DOWNLOAD_REFUSALS, rule);
+
 /** Download client errors never echo URLs, filenames, adapter prose or arbitrary details. */
 export function downloadFailureDetail(error: unknown): ApiErrorDetail {
   const candidate =
@@ -41,9 +54,12 @@ export function downloadFailureDetail(error: unknown): ApiErrorDetail {
   const stage = source?.stage;
   const reason = source?.reason;
   const operationId = source?.operationId;
+  const rawRule = source?.rule;
+  const rule = isRefusalRule(rawRule) ? rawRule : undefined;
   const details = {
     ...(isScopeDenialCode(scope) ? { scope } : {}),
     ...(typeof stage === 'string' && stages.has(stage) ? { stage } : {}),
+    ...(rule !== undefined ? { rule } : {}),
     ...(reason === DOWNLOAD_TRANSFER_FAILURE_REASON ? { reason } : {}),
     ...(typeof operationId === 'string' && CONTROL_OPERATION_ID.test(operationId)
       ? { operationId }
@@ -51,8 +67,11 @@ export function downloadFailureDetail(error: unknown): ApiErrorDetail {
   };
   return {
     code: typeof code === 'string' && codes.has(code) ? (code as ErrorCode) : ErrorCode.INTERNAL,
-    message: `Download failed${isScopeDenialCode(scope) ? ` (${scope})` : ''}`,
-    retryable: false,
+    message:
+      rule !== undefined
+        ? DOWNLOAD_REFUSALS[rule]
+        : `Download failed${isScopeDenialCode(scope) ? ` (${scope})` : ''}`,
+    retryable: rule === 'download.scanner-busy',
     ...(Object.keys(details).length > 0 ? { details } : {}),
   };
 }

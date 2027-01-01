@@ -90,3 +90,20 @@ it('reads allowlisted values once before projection', () => {
   });
   expect(JSON.stringify(result)).not.toContain('private');
 });
+
+it('says why an inspected file was refused, in fixed words only', () => {
+  const refused = (rule: string) =>
+    downloadFailureDetail({
+      code: 'DOWNLOAD_BLOCKED',
+      message: 'scanner prose',
+      details: { rule, finding: 'file-influenced text' },
+    });
+  expect(refused('download.infected')).toEqual({
+    code: 'DOWNLOAD_BLOCKED',
+    message: 'The scanner found a threat in this file, so it was discarded.',
+    retryable: false,
+    details: { rule: 'download.infected' },
+  });
+  expect(refused('download.scanner-busy').retryable).toBe(true);
+  expect(refused('toString')).toMatchObject({ message: 'Download failed' });
+});

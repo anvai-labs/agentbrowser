@@ -1134,6 +1134,7 @@ export interface ArtifactRef {
   sessionId?: string;
   tenantId?: string;
   warnings?: string[];
+  scan?: 'none' | 'clean';
 }
 
 /**
