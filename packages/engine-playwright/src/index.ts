@@ -40,6 +40,7 @@ import type {
   ScreenshotRequest,
 } from '@agentbrowser/engine';
 import {
+  childEnvironment,
   classifyNavigationFailure,
   EngineError,
   NATIVE_FORM_EVIDENCE_LIMITS,
@@ -1783,6 +1784,8 @@ function browserVersion(browser: Browser): string | undefined {
 export type { LoginBrowserOptions, LoginCookie, ReadLoginCookiesResult } from './login-browser.js';
 export { LoginBrowser, LoginBrowserError } from './login-browser.js';
 
+/** 'null' for pages and files that belong to no site. */
+const originOf = (url: string): string => (URL.canParse(url) ? new URL(url).origin : 'null');
 const PAGE_CLOSE_TIMEOUT_MS = 5_000;
 
 export class PlaywrightChromiumEngine implements BrowserEngine {
@@ -2289,6 +2292,7 @@ export class PlaywrightChromiumEngine implements BrowserEngine {
     const sandbox = this.chromiumSandbox;
     const launching = launcher.launch({
       headless,
+      env: childEnvironment(),
       ...(sandbox !== undefined ? { chromiumSandbox: sandbox } : {}),
       // Headed sessions exist for human-in-the-loop flows (logins, SSO, Cloudflare
       // turnstiles). Playwright's bundled build + navigator.webdriver=true make
@@ -3426,7 +3430,10 @@ class PlaywrightSession implements EngineSession {
   private readonly downloads = new Map<
     string,
     {
-      entries: Map<string, { downloadId: string; filename: string; bytes: Uint8Array }>;
+      entries: Map<
+        string,
+        { downloadId: string; filename: string; bytes: Uint8Array; source: string }
+      >;
       bytes: number;
     }
   >();
@@ -3609,6 +3616,10 @@ class PlaywrightSession implements EngineSession {
         .slice(0, MAX_FILENAME_LENGTH)
         .join('');
       page.notifyDownloadCreated(filename, downloadId);
+      // Now, because the page can be somewhere else when the file is ready.
+      const madeBy = originOf(playwrightPage.url());
+      const source =
+        originOf(download.url()) === 'null' && madeBy !== 'null' ? madeBy : download.url();
       const saver = async () => {
         if (!this.downloadPolicy?.allow) {
           await download.cancel();
@@ -3630,7 +3641,7 @@ class PlaywrightSession implements EngineSession {
           held.bytes -= oldest.bytes.byteLength;
           held.entries.delete(oldest.downloadId);
         }
-        held.entries.set(downloadId, { downloadId, filename, bytes });
+        held.entries.set(downloadId, { downloadId, filename, bytes, source });
         held.bytes += bytes.byteLength;
         page.notifyDownloadFinished(filename, downloadId);
       };
@@ -3849,7 +3860,22 @@ class PlaywrightSession implements EngineSession {
   }
 
   /** Bytes of a completed in-page download (by suggested filename). */
+  findDownload(pageId: string, id: string) {
+    const entry = this.heldDownload(pageId, id)?.entry;
+    return entry && { downloadId: entry.downloadId, source: entry.source };
+  }
+
   async takeDownload(pageId: string, id: string) {
+    const found = this.heldDownload(pageId, id);
+    if (!found) return undefined;
+    const { held, entry } = found;
+    held.entries.delete(entry.downloadId);
+    held.bytes -= entry.bytes.byteLength;
+    const { source: _source, ...download } = entry;
+    return download;
+  }
+
+  private heldDownload(pageId: string, id: string) {
     const held = this.downloads.get(pageId);
     if (!held) return undefined;
     const direct = held.entries.get(id);
@@ -3862,10 +3888,7 @@ class PlaywrightSession implements EngineSession {
         'Ambiguous download filename; collect by downloadId'
       );
     const entry = matches[0];
-    if (!entry) return undefined;
-    held.entries.delete(entry.downloadId);
-    held.bytes -= entry.bytes.byteLength;
-    return entry;
+    return entry && { held, entry };
   }
 
   /** Legacy adapter helper; the service uses the typed consuming port. */
@@ -6954,6 +6977,15 @@ class PlaywrightPage implements EnginePage {
         result,
       };
     }
+    const assertOrigin = () => {
+      if (action.onOrigin === undefined || originOf(this.page.url()) === action.onOrigin) return;
+      throw new EngineError(
+        'POLICY_DENIED',
+        'The page went to another site, so the rest of this action was not done. Observe again.',
+        false
+      );
+    };
+    assertOrigin();
     onDispatch();
     // Execute action based on type. Targeted actions go through the ref
     // store, addressing elements semantically; selectors never appear.
@@ -7224,11 +7256,8 @@ class PlaywrightPage implements EnginePage {
         let delivered = 0;
         try {
           for (let i = 0; i < count; i += 1) {
-            if (locator) {
-              await locator.press(String(action.key));
-            } else {
-              await this.page.keyboard.press(String(action.key));
-            }
+            assertOrigin();
+            await (locator ?? this.page.keyboard).press(String(action.key));
             delivered += 1;
           }
         } finally {
@@ -7290,7 +7319,12 @@ class PlaywrightPage implements EnginePage {
             await locator.evaluate(sensitiveFillProbe, false).catch(() => {});
             await locator.focus();
           }
-          await this.page.keyboard.type(text, { delay });
+          if (action.onOrigin === undefined) await this.page.keyboard.type(text, { delay });
+          else
+            for (const character of text) {
+              assertOrigin();
+              await this.page.keyboard.type(character, { delay });
+            }
         } finally {
           this.bumpRevision();
         }

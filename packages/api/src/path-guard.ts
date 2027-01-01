@@ -9,6 +9,7 @@
  */
 import { realpath, stat } from 'node:fs/promises';
 import { delimiter, dirname, isAbsolute } from 'node:path';
+import { localFolder } from './local-setup.js';
 import { loginProfileDirectory } from './login-browser-service.js';
 
 /** Settings that name a file or directory holding keys, policy, history or a browser profile. */
@@ -37,8 +38,10 @@ export function rootsFromEnvironment(env: NodeJS.ProcessEnv, name: string): stri
 }
 
 export function protectedPathsFromEnvironment(env: NodeJS.ProcessEnv): string[] {
+  const keys = localFolder(env);
   return [
     loginProfileDirectory(env),
+    ...(keys ? [keys] : []),
     ...PROTECTED_SETTINGS.flatMap((name) => env[name]?.trim() || []),
   ];
 }

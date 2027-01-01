@@ -4,6 +4,7 @@ import {
   type Grant,
   GrantError,
   type GrantRecord,
+  reachesOf,
 } from './grant-service.js';
 
 /**
@@ -25,12 +26,11 @@ function checkedGrant(input: Grant): Grant {
   requireAll(
     isText(id),
     isText(decidedBy),
-    ['once', 'session', 'always'].includes(reach),
     Number.isFinite(createdAt),
     expiresAt === undefined ? reach === 'always' : Number.isFinite(expiresAt)
   );
   const subject = copySubject(input);
-  requireAll(reach === 'once' || subject.resource.kind === 'destination');
+  requireAll(reachesOf(subject.resource).includes(reach));
   return Object.freeze({
     ...subject,
     summary: copySummary(input.summary),

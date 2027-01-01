@@ -1,3 +1,4 @@
+import { childEnvironment } from '@agentbrowser/engine';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { PlaywrightChromiumEngine } from './index.js';
 
@@ -66,7 +67,11 @@ describe('bounded launch diagnostics', () => {
     const session = await engine({ preferBundled: true }).createSession({ headless: true });
 
     expect(mocks.access).not.toHaveBeenCalled();
-    expect(mocks.launch).toHaveBeenCalledWith({ headless: true, chromiumSandbox: true });
+    expect(mocks.launch).toHaveBeenCalledWith({
+      headless: true,
+      chromiumSandbox: true,
+      env: childEnvironment(),
+    });
     expect(host.newContext).toHaveBeenCalledWith(
       expect.objectContaining({ viewport: { width: 1280, height: 720 } })
     );

@@ -38,6 +38,7 @@ import { buildEngagementSarif, checkEngagementFindings } from '@agentbrowser/eng
 import {
   DELIVERED_OBSERVATION_INCLUDES,
   DELIVERED_PROJECTION_FIELDS,
+  type GrantDecisionBody,
   type GrantRequestView,
   MAX_GRANT_WAIT_MS,
   MAX_PROBE_BODY_BYTES,
@@ -102,6 +103,7 @@ import {
   parsePlanSteps,
   parseScreenshotRequest,
   REF_PATTERN,
+  readApiKeyFile,
   refusalFacts,
   ScreenshotRequestSchema,
   TestCaseEvaluationInputSchema,
@@ -113,7 +115,6 @@ import {
   validateWireAction,
 } from '@agentbrowser/sdk-typescript';
 import { Command, type Option } from 'commander';
-import { readApiKeyFile } from './api-key-file.js';
 import { isCredentialSafeSeedError, readCookieFile, writeCookieFile } from './cookie-file.js';
 import {
   createJsonArgumentReader,
@@ -3395,7 +3396,7 @@ export function buildCli(deps: CliDependencies): Cli {
       const approvals = program
         .command('approvals')
         .description(
-          'actions waiting for a human (server setting AGENTBROWSER_GRANTS_FILE): list, allow, deny and revoke with a human-operator key'
+          'questions waiting for a human (server setting AGENTBROWSER_GRANTS_FILE): list, allow, deny and revoke with a human-operator key'
         );
       const grantsOf = (client: CliClient) => {
         if (!client.grants) throw new UsageError('Client does not support human approvals');
@@ -3425,7 +3426,7 @@ export function buildCli(deps: CliDependencies): Cli {
 
       approvals
         .command('list')
-        .description('actions waiting for your decision')
+        .description('questions waiting for your decision')
         .option('--all', 'include the ones already answered', false)
         .action(
           action(async (ctx, options: { all: boolean }) => {
@@ -3442,26 +3443,45 @@ export function buildCli(deps: CliDependencies): Cli {
             );
           })
         );
-      for (const [name, decision, description] of [
-        ['allow', 'approve', 'let one waiting action run, once'],
-        ['deny', 'deny', 'refuse one waiting action'],
-      ] as const)
-        approvals
-          .command(`${name} <requestId>`)
-          .description(description)
-          .action(
-            action(async (ctx, requestId: string) => {
-              const result = await (await operatorGrants()).decide(requestId, { decision });
-              ctx.emit(result, () => [
-                `${result.request.status}: ${result.request.id}`,
-                ...question(result.request),
-                ...(result.grant ? [`to take it back: approvals revoke ${result.grant.id}`] : []),
-              ]);
+      const decide = (name: string, description: string) =>
+        approvals.command(`${name} <requestId>`).description(description);
+      const decided = async (
+        ctx: CommandContext,
+        requestId: string,
+        decision: GrantDecisionBody
+      ) => {
+        const result = await (await operatorGrants()).decide(requestId, decision);
+        ctx.emit(result, () => [
+          `${result.request.status}: ${result.request.id}`,
+          ...question(result.request),
+          ...(result.grant
+            ? [`${result.grant.reach}. To take it back: approvals revoke ${result.grant.id}`]
+            : []),
+        ]);
+      };
+      decide(
+        'allow',
+        'let an action run once, or allow an address or a use of a site for the session'
+      )
+        .option(
+          '--always',
+          'open the address in every session of this tenant, now and later',
+          false
+        )
+        .action(
+          action((ctx, requestId: string, { always }: { always: boolean }) =>
+            decided(ctx, requestId, {
+              decision: 'approve',
+              ...(always ? { reach: 'always' as const } : {}),
             })
-          );
+          )
+        );
+      decide('deny', 'refuse what was asked').action(
+        action((ctx, requestId: string) => decided(ctx, requestId, { decision: 'deny' }))
+      );
       approvals
         .command('granted')
-        .description('approvals that are not used yet')
+        .description('approvals that are in force')
         .action(
           action(async (ctx) => {
             const grants = await (await operatorGrants()).list();
@@ -3477,7 +3497,7 @@ export function buildCli(deps: CliDependencies): Cli {
         );
       approvals
         .command('revoke <grantId>')
-        .description('take back an approval that is not used yet')
+        .description('take back an approval')
         .action(
           action(async (ctx, grantId: string) => {
             const grant = await (await operatorGrants()).revoke(grantId);
@@ -3507,8 +3527,8 @@ export function buildCli(deps: CliDependencies): Cli {
             if (request.status !== 'approved') exitCode = 1;
             ctx.emit(request, () => [
               {
-                approved: `approved: ${request.id}. Send the same action again`,
-                denied: `denied: ${request.id}. Do not send the action again`,
+                approved: `approved: ${request.id}. Send the same request again`,
+                denied: `denied: ${request.id}. Do not send it again`,
                 ended: `ended: ${request.id}. The approval was already used, taken back or expired`,
               }[request.status as 'approved' | 'denied' | 'ended'],
             ]);

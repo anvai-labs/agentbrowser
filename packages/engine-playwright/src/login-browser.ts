@@ -3,6 +3,7 @@ import { existsSync, statSync } from 'node:fs';
 import { mkdir, readFile, readlink, rm, stat, writeFile } from 'node:fs/promises';
 import { hostname } from 'node:os';
 import { join } from 'node:path';
+import { childEnvironment } from '@agentbrowser/engine';
 import { type BrowserContext, chromium } from 'playwright';
 import {
   type ChromeBinaryPreference,
@@ -276,6 +277,7 @@ export class LoginBrowser {
     try {
       this.context = await chromium.launchPersistentContext(this.options.profileDir, {
         headless,
+        env: childEnvironment(),
         chromiumSandbox: this.chromiumSandbox,
         args,
         ignoreDefaultArgs: [...LOGIN_BROWSER_DISABLE_FLAGS],
@@ -1018,6 +1020,7 @@ async function probeChromeVersion(
     // slow under launchd — exactly the wrong place for a tight budget.
     browser = await chromium.launch({
       headless: true,
+      env: childEnvironment(),
       chromiumSandbox,
       executablePath,
       timeout: timeoutMs,

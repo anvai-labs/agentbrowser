@@ -1,6 +1,12 @@
 /** The operator's side of ADR-036: see, decide and revoke. Agents may only look and wait. */
 import { setTimeout as sleep } from 'node:timers/promises';
-import { type Grant, GrantError, type GrantRequest, type GrantService } from '@agentbrowser/grants';
+import {
+  type Grant,
+  GrantError,
+  type GrantRequest,
+  type GrantService,
+  reachesOf,
+} from '@agentbrowser/grants';
 import {
   type GrantRequestView,
   type GrantView,
@@ -131,7 +137,7 @@ export function registerGrantRoutes(
           ? { outcome: 'deny' }
           : {
               outcome: 'approve',
-              reach: value.reach ?? 'once',
+              reach: value.reach ?? usualReach(tenant, id),
               ...(value.expiresInMs !== undefined ? { expiresInMs: value.expiresInMs } : {}),
             },
         approver
@@ -142,6 +148,10 @@ export function registerGrantRoutes(
       ...(grant ? { grant: viewGrant(grant) } : {}),
     };
   });
+
+  /** The shortest one that is possible. */
+  const usualReach = (tenant: string, id: string) =>
+    reachesOf(grantsFor().getRequest(tenant, id).resource)[0];
 
   app.get('/grants', open, async (request) => ({
     grants: grantsFor().listGrants(approverOf(request).tenant).map(viewGrant),

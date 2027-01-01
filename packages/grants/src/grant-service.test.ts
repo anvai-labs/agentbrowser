@@ -75,7 +75,7 @@ describe('GrantService requests', () => {
 
   it('is decided once', () => {
     const service = create();
-    const { id } = service.request(site, says);
+    const { id } = service.request(click, says);
     service.decide('one', id, { outcome: 'approve', reach: 'once' }, 'vera');
     expect(code(() => service.decide('one', id, { outcome: 'deny' }, 'vera'))).toBe(
       'ALREADY_DECIDED'
@@ -157,10 +157,11 @@ describe('GrantService requests', () => {
 describe('GrantService grants', () => {
   it('gives a one-time grant exactly once', () => {
     const service = create();
-    approve(service, site, 'once');
-    expect(service.take(site)).toMatchObject({ reach: 'once', decidedBy: 'vera' });
-    expect(service.take(site)).toBeUndefined();
-    expect(service.request(site, says).status).toBe('pending');
+    approve(service, click, 'once');
+    expect(service.take(click)).toMatchObject({ reach: 'once', decidedBy: 'vera' });
+    expect(service.take(click)).toBeUndefined();
+    expect(service.request(click, says).status).toBe('pending');
+    expect(code(() => approve(service, site, 'once'))).toBe('INVALID');
   });
 
   it('stops calling a request approved once its grant has ended', () => {
@@ -224,15 +225,6 @@ describe('GrantService grants', () => {
     expect(service.take({ ...site, chain: 'p2' })).toBeDefined();
   });
 
-  it('does not spend a one-time grant while a lasting one covers the access', () => {
-    const service = create();
-    approve(service, site, 'once');
-    const lasting = approve(service, site, 'session');
-    expect(service.take(site)?.id).toBe(lasting?.id);
-    service.revoke('one', lasting?.id ?? '', 'vera');
-    expect(service.take(site)?.reach).toBe('once');
-  });
-
   it('ends on revocation, expiry and session close', () => {
     const service = create();
     const revoked = approve(service, site, 'session');
@@ -245,6 +237,30 @@ describe('GrantService grants', () => {
     service.closeSession('s1');
     expect(service.take(site)).toBeUndefined();
     expect(service.listRequests('one')).toEqual([]);
+  });
+
+  it('ends what was asked and answered under another sign-in, and keeps addresses and denials', () => {
+    const service = create();
+    approve(service, site, 'session');
+    const used = approve(service, click, 'once');
+    const open = service.request(
+      { ...click, resource: { kind: 'action', fingerprint: 'f2' } },
+      says
+    );
+    const denied = service.request(
+      { ...click, resource: { kind: 'action', fingerprint: 'f3' } },
+      says
+    );
+    service.decide('one', denied.id, { outcome: 'deny' }, 'vera');
+    const other = approve(service, { ...click, sessionId: 's2' }, 'once');
+
+    expect(service.signInChanged('s1')).toBe(2);
+    expect(service.listGrants('one').map(({ id }) => id)).not.toContain(used?.id);
+    expect(service.listGrants('one').map(({ id }) => id)).toContain(other?.id);
+    expect(service.find(site)).toBeDefined();
+    expect(code(() => service.getRequest('one', open.id))).toBe('NOT_FOUND');
+    expect(service.getRequest('one', denied.id).status).toBe('denied');
+    expect(service.signInChanged('s1')).toBe(0);
   });
 
   it('refuses decisions that it could not keep', () => {

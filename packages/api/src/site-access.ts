@@ -1,0 +1,147 @@
+/**
+ * ADR-036, `local` profile: what one session may do after the operator said yes once.
+ * Sites are origins that the service read from the browser or the request, never page text.
+ */
+import { createHash } from 'node:crypto';
+import type {
+  AccessSubject,
+  GrantResource,
+  GrantService,
+  GrantSummary,
+} from '@agentbrowser/grants';
+import { clip, plain } from './action-grants.js';
+import { askOperator, type Refusal } from './ask-operator.js';
+
+export interface SessionOwner {
+  readonly tenant: string;
+  readonly sessionId: string;
+  readonly chain: string;
+}
+
+/** Not a session: a new one has no id to ask about before it exists. */
+const NEW_SESSION = 'new session';
+const ALL_SITES = 'all sites';
+
+const siteOf = (url: string): string => {
+  const { origin, protocol } = new URL(url);
+  // Blank and generated pages have no site. They are not the same as any real one.
+  return origin === 'null' ? protocol : origin;
+};
+
+const listed = (names: readonly string[], shown: number): string =>
+  [
+    ...names.slice(0, shown).map((name) => clip(plain(name), 60)),
+    ...(names.length > shown ? [`${names.length - shown} more`] : []),
+  ].join(', ');
+
+export class SiteAccess {
+  constructor(
+    private readonly grants: GrantService,
+    private readonly owner: SessionOwner,
+    private readonly refuse: Refusal,
+    private signedIn: boolean
+  ) {}
+
+  /** A password was, or may have been, typed. It can sign in to other sites too. */
+  noteSignIn(): void {
+    this.signedIn = true;
+  }
+
+  change(url: string): void {
+    if (!this.signedIn) return;
+    const site = siteOf(url);
+    this.need('change', site, {
+      facts: `click, type and change things on ${site}, where this session may be signed in`,
+    });
+  }
+
+  upload(url: string, files: readonly string[]): void {
+    const site = siteOf(url);
+    const names = files.map((file) => file.split(/[\\/]/).at(-1) ?? '');
+    this.need('upload', site, {
+      facts: `attach files to pages of ${site}: now ${listed(names, 3)}, later any file that it may read`,
+    });
+  }
+
+  download(url: string): void {
+    const site = siteOf(url);
+    this.need('download', site, { facts: `download files from ${site}` });
+  }
+
+  /** Asked for each program, by its content. */
+  program(bytes: Uint8Array, name: string): void {
+    const fingerprint = createHash('sha256').update(bytes).digest('hex');
+    const subject = this.subject('download.program', { kind: 'action', fingerprint });
+    if (this.grants.take(subject)) return;
+    const pageText = clip(plain(name), 200);
+    this.ask(subject, 'this program', 'download it again', {
+      facts: `keep a downloaded program: ${bytes.byteLength} bytes, SHA-256 ${fingerprint}`,
+      ...(pageText ? { pageText } : {}),
+    });
+  }
+
+  exportCookies(domains: readonly string[]): void {
+    const names = [...new Set(domains)].sort();
+    this.need('cookie.export', ALL_SITES, {
+      facts: `read all cookies of this session, which can sign in as you: now for ${listed(names, 8) || 'no site'}`,
+    });
+  }
+
+  private need(action: string, site: string, summary: GrantSummary): void {
+    const subject = this.subject(action, { kind: 'site', site });
+    if (!this.grants.find(subject))
+      this.ask(subject, 'this', 'send only this request or step again', summary);
+  }
+
+  private subject(action: string, resource: GrantResource): AccessSubject {
+    return { ...this.owner, action, resource };
+  }
+
+  private ask(subject: AccessSubject, what: string, again: string, summary: GrantSummary): never {
+    return askOperator(this.grants, subject, { summary, what, again, refuse: this.refuse });
+  }
+}
+
+/** Service workers can only be allowed when a session is made, so each new session asks. */
+const MODIFIERS = /^(?:(?:Shift|Control|ControlOrMeta|Alt|Meta)\+)*/;
+const TYPES_NOTHING =
+  /^(?:Tab|Enter|Escape|Space| |Backspace|Delete|Home|End|Page(?:Up|Down)|Arrow\w+|F\d+|Shift|Control|ControlOrMeta|Alt|Meta|CapsLock)$/;
+const SHORTCUT = /^(?:Control|ControlOrMeta|Meta)\+(?:Key)?[acxyz]$/i;
+
+/** Pressing it may put text in a field. Every key that is not known to be harmless may. */
+export const mayType = (key: string): boolean =>
+  !SHORTCUT.test(key) && !TYPES_NOTHING.test(key.replace(MODIFIERS, ''));
+
+/** Cookies were given to the session, or a person uses or used its browser. */
+export const mayArriveSignedIn = (request: {
+  readonly cookies?: readonly unknown[] | undefined;
+  readonly cdpAttach?: boolean | undefined;
+  readonly controlMode?: string | undefined;
+}): boolean =>
+  (request.cookies?.length ?? 0) > 0 ||
+  request.cdpAttach === true ||
+  request.controlMode === 'delegated';
+
+export function serviceWorkers(
+  grants: GrantService,
+  owner: Omit<SessionOwner, 'sessionId'>,
+  refuse: Refusal,
+  /** `take` uses the approval up. Call it once the session exists. */
+  how: 'find' | 'take'
+): void {
+  const subject: AccessSubject = {
+    ...owner,
+    sessionId: NEW_SESSION,
+    action: 'serviceWorkers',
+    resource: { kind: 'action', fingerprint: 'service workers' },
+  };
+  if (grants[how](subject)) return;
+  askOperator(grants, subject, {
+    summary: {
+      facts: 'open one new session in which sites may run service workers, outside some checks',
+    },
+    what: 'service workers',
+    again: 'create the session again',
+    refuse,
+  });
+}

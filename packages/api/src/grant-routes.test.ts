@@ -134,6 +134,19 @@ describe('an action that a human decides', () => {
     expect(results.filter(({ status }) => status === 200)).toHaveLength(1);
   });
 
+  it('decides each action in a session that holds the operator’s own sign-in', async () => {
+    app = await start({ AGENTBROWSER_APPROVAL_POLICY: undefined });
+    const { sessionId, act } = await pendingAction();
+    expect((await act()).status).toBe(200);
+    const { service } = app as unknown as { service: AgentBrowserService };
+    service.markOperatorCredentialSource(sessionId);
+    const { code, details } = (await act()).body.error;
+    expect({ code, tokenId: details.tokenId }).toEqual({ code: 'APPROVAL_REQUIRED' });
+    await approve(details.requestId);
+    expect((await act()).status).toBe(200);
+    expect((await act()).body.error.code).toBe('APPROVAL_REQUIRED');
+  });
+
   it('gives an approval token no meaning', async () => {
     app = await start();
     const { service } = app as unknown as { service: AgentBrowserService };

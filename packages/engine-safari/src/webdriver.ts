@@ -9,7 +9,7 @@
  */
 
 import { type ChildProcess, spawn } from 'node:child_process';
-import { EngineError, type ProtocolErrorCode } from '@agentbrowser/engine';
+import { childEnvironment, EngineError, type ProtocolErrorCode } from '@agentbrowser/engine';
 
 const DRIVER_CODES: Record<string, ProtocolErrorCode> = {
   'NO SUCH ELEMENT': 'TARGET_NOT_FOUND',
@@ -151,6 +151,7 @@ export class SafaridriverProcess {
   static async start(timeoutMs = 15_000): Promise<SafaridriverProcess> {
     const port = 49152 + Math.floor(Math.random() * 8_000);
     const proc = spawn('safaridriver', ['--port', String(port)], {
+      env: childEnvironment(),
       stdio: ['ignore', 'ignore', 'pipe'],
     });
     proc.stderr?.resume();

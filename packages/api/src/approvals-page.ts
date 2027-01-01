@@ -29,12 +29,12 @@ const script = `
     ended: 'Ended: used, taken back or expired', gone: 'No longer open' };
   /** Buttons work only on what the service has just confirmed. */
   function show(card, fresh) {
-    card.state.textContent = states[card.status];
+    card.state.textContent = card.lasting && card.status === 'approved' ? 'Allowed for this session' : states[card.status];
     card.root.className = card.status;
     card.allow.disabled = card.deny.disabled = !fresh || card.busy || card.status !== 'pending';
     card.back.disabled = !fresh || card.busy || !card.grant;
   }
-  const subject = ({ sessionId, action, resource }) => JSON.stringify([sessionId, action, resource.fingerprint, resource.host, resource.port]);
+  const subject = ({ sessionId, action, resource }) => JSON.stringify([sessionId, action, resource.fingerprint, resource.host, resource.port, resource.site]);
   function button(card, name, run) {
     const made = element('button', name, card.root);
     made.setAttribute('aria-describedby', card.facts.id);
@@ -52,7 +52,7 @@ const script = `
     return made;
   }
   function add(request) {
-    const card = { id: request.id, subject: subject(request), busy: false, root: document.createElement('article') };
+    const card = { id: request.id, subject: subject(request), lasting: request.resource.kind !== 'action', busy: false, root: document.createElement('article') };
     card.root.dataset.id = request.id;
     card.state = element('strong', '', card.root);
     card.state.tabIndex = -1;
@@ -66,7 +66,7 @@ const script = `
     element('small', 'Session ' + request.sessionId + ', request ' + request.id + ', asked ' + new Date(request.createdAt).toLocaleTimeString(), card.root);
     element('br', '', card.root);
     const decide = decision => () => api('/grant-requests/' + encodeURIComponent(card.id) + '/decision', 'POST', { decision });
-    card.allow = button(card, 'Allow once', decide('approve'));
+    card.allow = button(card, card.lasting ? 'Allow for this session' : 'Allow once', decide('approve'));
     card.deny = button(card, 'Deny', decide('deny'));
     card.back = button(card, 'Take back', () => api('/grants/' + encodeURIComponent(card.grant), 'DELETE'));
     // Always at the end: a question must never move while someone is about to click.
@@ -132,7 +132,7 @@ const hash = (text: string) => createHash('sha256').update(text).digest('base64'
 export const approvalsCsp = `default-src 'none'; script-src 'sha256-${hash(script)}'; style-src 'sha256-${hash(style)}'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'`;
 export const approvalsHtml = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>AgentBrowser approvals</title><style>${style}</style></head><body>
 <h1>Actions waiting for you</h1>
-<p>An approval lets one action run, once. A page you do not trust can still change after you approve, so deny when in doubt. Use HTTPS or a trusted loopback connection.</p>
+<p>“Allow once” lets one action run, once. “Allow for this session” covers every use of the kind described, until the session ends or you take it back. A page you do not trust can still change after you approve, so deny when in doubt. Use HTTPS or a trusted loopback connection.</p>
 <label for="key">Operator key</label><input id="key" type="password" autocomplete="off"><button id="connect">Connect</button><button id="forget">Forget key</button><button id="tidy">Hide answered</button>
 <p id="message" role="status"></p><h2 id="count" aria-live="polite"></h2><div id="requests"></div>
 <script>${script}</script></body></html>`;
