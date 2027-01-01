@@ -50,7 +50,7 @@ flowchart TB
 
 | Area | Decision | Rule id | Why |
 | --- | --- | --- | --- |
-| Public web | allowed | `floor.public` | Browsing is the product. `operator.public-egress` only marks the intent (`request` is not evaluated) and keeps startup from warning. |
+| Public web | allowed | `floor.public` | Browsing is the product. `operator.public-egress` only marks the intent; no permit is needed. |
 | Loopback (`127.0.0.1`, `::1`, `localhost`) | **denied** | `operator.no-loopback` | A page could reach the service itself or local admin ports (SSRF). |
 | Private networks (`10/8`, `192.168/16`, …) | **denied** | `operator.no-private` | A hostile page could pivot into your LAN or VPC. |
 | Reads, local writes, unclassified actions (click, type, press) | allowed | `operator.act.low-risk` | The normal agent loop; nothing can classify page controls generically. |
@@ -348,6 +348,14 @@ The safety floor is not policy and cannot be granted away by any document:
 
 - cloud metadata endpoints are blocked, including every embedded form of their addresses
   (`floor.metadata`);
+- AgentBrowser's own API port and the operator's Chrome debugging port are blocked on every
+  address of this machine (`floor.self`), so a loopback or LAN permit never lets a page drive the
+  service. The floor knows only this machine's addresses and the port it listens on. In a
+  container or VM it does not recognize the host's addresses, **even on the same port**, and it
+  cannot know a different published port: do not permit those addresses, or forbid that port on
+  `request` yourself. A session **attached** to your own Chrome is checked
+  by name only, and only on the navigations an agent asks for, so a public name that resolves to
+  this machine, or a redirect, can still get there;
 - the fixed Cephalon refusals — CDP attach admission, delegated-operator and operator-only
   routes — carry their own `floor.*` rule ids (`floor.cdp.*`, `floor.delegated.operator`);
 - a spend-exhausted engagement scope denies under its own scope ids.

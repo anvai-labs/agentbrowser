@@ -1,5 +1,6 @@
-import { classifyIPAddress, isMetadataHostname } from './ip-address.js';
-import { type EgressDestination, NetworkPolicyError } from './network-policy.js';
+import { canonicalHostname } from '@agentbrowser/core';
+import { classifyIPAddress, isLoopbackName, isMetadataHostname } from './ip-address.js';
+import { type EgressDestination, effectivePort, NetworkPolicyError } from './network-policy.js';
 
 /** The request-policy port (engine `RequestPolicy`), structurally. */
 export interface RequestPolicyChain {
@@ -38,25 +39,51 @@ export interface RequestPolicyChain {
   }): Promise<void>;
 }
 
-function refuse(target: string): never {
-  throw new NetworkPolicyError(
-    'POLICY_DENIED',
-    `Cloud metadata endpoints are always blocked: ${target}`,
-    false,
-    { rule: 'floor.metadata' }
-  );
+/** One unconditional refusal. `host` is a requested hostname or a resolved address. */
+export type FloorRule = (host: string, port: number | undefined) => void | Promise<void>;
+
+function refuse(rule: string, message: string): never {
+  throw new NetworkPolicyError('POLICY_DENIED', message, false, { rule });
 }
 
-function checkHost(hostname: string): void {
-  const host = hostname.toLowerCase();
-  if (isMetadataHostname(host) || classifyIPAddress(host)?.metadata) refuse(host);
+/** Cloud metadata endpoints, by name and by every embedded form of their addresses. */
+export const metadataFloor: FloorRule = (host) => {
+  if (isMetadataHostname(host) || classifyIPAddress(host)?.metadata)
+    refuse('floor.metadata', `Cloud metadata endpoints are always blocked: ${host}`);
+};
+
+/** Whether an address belongs to this machine; asked only about non-loopback addresses. */
+export type IsMachineAddress = (address: string, family: 4 | 6) => Promise<boolean>;
+
+/**
+ * This service's own ports, on every address of this machine. A page that reached
+ * them could drive the service, or the browser it controls, from the inside, so a
+ * loopback or LAN permit never covers them.
+ */
+export function selfFloor(
+  ownPorts: () => ReadonlySet<number>,
+  isMachineAddress: IsMachineAddress
+): FloorRule {
+  return async (host, port) => {
+    if (port === undefined || !ownPorts().has(port)) return;
+    if (isLoopbackName(host) || (await isThisMachine(host, isMachineAddress)))
+      refuse('floor.self', `AgentBrowser's own ports are always blocked: ${host}:${port}`);
+  };
+}
+
+async function isThisMachine(host: string, isMachineAddress: IsMachineAddress): Promise<boolean> {
+  const parsed = classifyIPAddress(host);
+  if (parsed === undefined) return false;
+  if (parsed.loopback) return true;
+  if (await isMachineAddress(parsed.address, parsed.type === 'ipv4' ? 4 : 6)) return true;
+  for (const embedded of parsed.embedded) if (await isMachineAddress(embedded, 4)) return true;
+  return false;
 }
 
 /**
- * The metadata floor (ADR-024 §1, TD-BROWSER-15 phase 0). The service wraps
- * every session's policy chain in it, so cloud metadata endpoints stay refused
- * whatever policy an embedder injects (`new NetworkPolicy({})` leaves
- * `blockMetadata` off). It checks first and then delegates; it never relaxes
+ * The floor (ADR-024 §1, TD-BROWSER-15 phase 0). The service wraps every
+ * session's policy chain in it, so its rules hold whatever policy an embedder
+ * injects (`new NetworkPolicy({})` leaves `blockMetadata` off). It checks first and then delegates; it never relaxes
  * the chain.
  *
  * Each optional gate, including the scope's budget-free `preflightCheck`, exists
@@ -64,7 +91,7 @@ function checkHost(hostname: string): void {
  * policy without a DNS gate, and the floor must not make a weaker chain look
  * stricter than it is.
  */
-export class MetadataFloorPolicy implements RequestPolicyChain {
+export class FloorPolicy implements RequestPolicyChain {
   declare readonly checkRedirectChain?: NonNullable<RequestPolicyChain['checkRedirectChain']>;
   declare readonly checkResponse?: NonNullable<RequestPolicyChain['checkResponse']>;
   declare readonly checkBodySize?: NonNullable<RequestPolicyChain['checkBodySize']>;
@@ -76,7 +103,10 @@ export class MetadataFloorPolicy implements RequestPolicyChain {
 
   declare readonly headersForRequest?: NonNullable<RequestPolicyChain['headersForRequest']>;
   declare readonly injectedHeaderNames?: NonNullable<RequestPolicyChain['injectedHeaderNames']>;
-  constructor(private readonly base: RequestPolicyChain) {
+  constructor(
+    private readonly base: RequestPolicyChain,
+    private readonly rules: readonly FloorRule[] = [metadataFloor]
+  ) {
     if (base.headersForRequest) this.headersForRequest = base.headersForRequest.bind(base);
     if (base.injectedHeaderNames) this.injectedHeaderNames = base.injectedHeaderNames.bind(base);
     if (base.requireRedirectGuard === true) this.requireRedirectGuard = true;
@@ -89,13 +119,14 @@ export class MetadataFloorPolicy implements RequestPolicyChain {
     } = base;
     if (preflightCheck) {
       this.preflightCheck = async (request) => {
-        checkHost(request.hostname);
+        await this.checkFloor(request.hostname, effectivePort(request.url));
         await preflightCheck.call(base, request);
       };
     }
     if (checkRedirectChain) {
       this.checkRedirectChain = async (requests) => {
-        for (const hop of requests) checkHost(hop.hostname ?? new URL(hop.url).hostname);
+        for (const hop of requests)
+          await this.checkFloor(hop.hostname ?? new URL(hop.url).hostname, effectivePort(hop.url));
         await checkRedirectChain.call(base, requests);
       };
     }
@@ -103,9 +134,7 @@ export class MetadataFloorPolicy implements RequestPolicyChain {
     if (checkBodySize) this.checkBodySize = (bytes) => checkBodySize.call(base, bytes);
     if (checkResolvedAddresses) {
       this.checkResolvedAddresses = async (addresses, destination) => {
-        for (const address of addresses) {
-          if (classifyIPAddress(address)?.metadata) refuse(address);
-        }
+        for (const address of addresses) await this.checkFloor(address, destination?.port);
         await checkResolvedAddresses.call(base, addresses, destination);
       };
     }
@@ -113,7 +142,12 @@ export class MetadataFloorPolicy implements RequestPolicyChain {
   }
 
   async checkRequest(request: Parameters<RequestPolicyChain['checkRequest']>[0]): Promise<void> {
-    checkHost(request.hostname);
+    await this.checkFloor(request.hostname, effectivePort(request.url));
     await this.base.checkRequest(request);
+  }
+
+  private async checkFloor(hostname: string, port: number | undefined): Promise<void> {
+    const host = canonicalHostname(hostname);
+    for (const rule of this.rules) await rule(host, port);
   }
 }

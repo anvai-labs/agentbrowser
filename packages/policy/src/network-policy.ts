@@ -7,7 +7,7 @@
 
 import { BlockList, isIP } from 'node:net';
 import { canonicalHostname, policyHost, RingBuffer, usableHost } from '@agentbrowser/core';
-import { classifyIPAddress, isMetadataHostname } from './ip-address.js';
+import { classifyIPAddress, isLoopbackName, isMetadataHostname } from './ip-address.js';
 
 export interface NetworkPolicyOptions {
   blockLoopback?: boolean;
@@ -238,7 +238,7 @@ export class NetworkPolicy {
       });
     }
 
-    const loopbackByName = hostname === 'localhost' || hostname === 'localhost.localdomain';
+    const loopbackByName = isLoopbackName(hostname);
     const context = this.exceptionContext(
       'hostname',
       hostname,

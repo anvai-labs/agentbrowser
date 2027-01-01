@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { MetadataFloorPolicy } from './floor-policy.js';
+import { FloorPolicy } from './floor-policy.js';
 import { EngagementScopePolicy, scopeConfigurationIssues } from './scope-policy.js';
 
 const marker = { header: 'X-HackerOne-Research', value: 'researcher', hostSuffix: '.wolt.com' };
@@ -50,7 +50,7 @@ describe('T10 M5 research markers', () => {
         { header: marker.header, value: marker.value, allowedHosts: ['.wolt.com'] },
       ],
     });
-    const floor = new MetadataFloorPolicy(scope);
+    const floor = new FloorPolicy(scope);
     const original = { 'X-HackerOne-Research': 'forged', accept: '*/*' };
     const bound = floor.headersForRequest!('API.WOLT.COM.', original);
     expect(bound).toEqual({ 'x-hackerone-research': 'researcher', accept: '*/*' });

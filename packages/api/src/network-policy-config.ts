@@ -92,7 +92,7 @@ export function networkPolicyFromEnvironment(
   });
   if (allowLoopback) {
     warn(
-      '[agentbrowser] AGENTBROWSER_ALLOW_LOOPBACK is set: the loopback block is DISABLED for all sessions on this server. Visited pages can now reach every loopback service — INCLUDING THIS SERVER ITSELF. In no-keys local mode that is full unauthenticated service control, including other sessions; in keyed mode the service is auth-gated but other loopback services (databases, dev daemons) are exposed. Run keyed, and only where the machine is already untrusted to the page.'
+      '[agentbrowser] AGENTBROWSER_ALLOW_LOOPBACK is set: the loopback block is DISABLED for all sessions on this server. Visited pages can now reach every other loopback service (databases, dev daemons); only this server and its attached Chrome stay blocked. Prefer a policy file that opens single ports.'
     );
   }
   if (cidrs.some((cidr) => cidr.endsWith('/0'))) {

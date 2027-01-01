@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { MetadataFloorPolicy } from './floor-policy.js';
+import { FloorPolicy } from './floor-policy.js';
 import { NetworkPolicy, SessionHostPolicy } from './network-policy.js';
 import { EngagementScopePolicy } from './scope-policy.js';
 
@@ -8,14 +8,14 @@ import { EngagementScopePolicy } from './scope-policy.js';
 
 const permissive = () => new NetworkPolicy({}); // blockMetadata off, as embedders may pass
 
-describe('MetadataFloorPolicy', () => {
+describe('FloorPolicy', () => {
   it('carries an engagement scope requirement that every redirect hop be checked', () => {
     const scope = new EngagementScopePolicy(permissive(), { allowedHosts: ['example.test'] });
     expect(scope.requireRedirectGuard).toBe(true);
-    expect(new MetadataFloorPolicy(scope).requireRedirectGuard).toBe(true);
+    expect(new FloorPolicy(scope).requireRedirectGuard).toBe(true);
     // Without a scope nothing claims the requirement, so engines keep the
     // native passthrough for body-bearing requests (ADR-006 residual).
-    expect('requireRedirectGuard' in new MetadataFloorPolicy(permissive())).toBe(false);
+    expect('requireRedirectGuard' in new FloorPolicy(permissive())).toBe(false);
   });
 
   it.each([
@@ -26,7 +26,7 @@ describe('MetadataFloorPolicy', () => {
     'http://x.metadata.goog/',
     'http://168.63.129.16/machine',
   ])('refuses %s even over a policy with metadata blocking off', async (url) => {
-    const floor = new MetadataFloorPolicy(permissive());
+    const floor = new FloorPolicy(permissive());
     const hostname = new URL(url).hostname;
     await expect(floor.checkRequest({ hostname, url })).rejects.toMatchObject({
       code: 'POLICY_DENIED',
@@ -35,7 +35,7 @@ describe('MetadataFloorPolicy', () => {
   });
 
   it('refuses a metadata address in a DNS answer, in any position', async () => {
-    const floor = new MetadataFloorPolicy(permissive());
+    const floor = new FloorPolicy(permissive());
     for (const answer of [['169.254.170.2'], ['93.184.216.34', 'fd00:ec2::23']]) {
       await expect(floor.checkResolvedAddresses(answer)).rejects.toMatchObject({
         details: { rule: 'floor.metadata' },
@@ -44,7 +44,7 @@ describe('MetadataFloorPolicy', () => {
   });
 
   it('refuses a metadata host in a redirect hop', async () => {
-    const floor = new MetadataFloorPolicy(permissive());
+    const floor = new FloorPolicy(permissive());
     await expect(
       floor.checkRedirectChain([{ url: 'http://169.254.169.254/latest/' }])
     ).rejects.toMatchObject({ details: { rule: 'floor.metadata' } });
@@ -54,7 +54,7 @@ describe('MetadataFloorPolicy', () => {
     const base = permissive();
     const spy = vi.spyOn(base, 'checkRequest');
     await expect(
-      new MetadataFloorPolicy(base).checkRequest({
+      new FloorPolicy(base).checkRequest({
         hostname: '169.254.169.254',
         url: 'http://169.254.169.254/',
       })
@@ -63,7 +63,7 @@ describe('MetadataFloorPolicy', () => {
   });
 
   it('delegates everything else to the base unchanged', async () => {
-    const floor = new MetadataFloorPolicy(
+    const floor = new FloorPolicy(
       new SessionHostPolicy(new NetworkPolicy({ blockLoopback: true }), {
         allowedHosts: ['example.com'],
       })
@@ -82,7 +82,7 @@ describe('MetadataFloorPolicy', () => {
 
   it('passes the request object through, including method and headers', async () => {
     const checkRequest = vi.fn(async () => {});
-    const floor = new MetadataFloorPolicy({ checkRequest });
+    const floor = new FloorPolicy({ checkRequest });
     const request = {
       hostname: 'example.com',
       url: 'https://example.com/',
@@ -96,13 +96,13 @@ describe('MetadataFloorPolicy', () => {
   it('exposes each optional gate only when the base has it', () => {
     // Downloads refuse a policy without a DNS gate ("strict policy"). The floor
     // must not make a weaker base look strict by adding gates of its own.
-    const bare = new MetadataFloorPolicy({ checkRequest: async () => {} });
+    const bare = new FloorPolicy({ checkRequest: async () => {} });
     expect(bare.checkResolvedAddresses).toBeUndefined();
     expect(bare.checkRedirectChain).toBeUndefined();
     expect(bare.checkResponse).toBeUndefined();
     expect(bare.checkBodySize).toBeUndefined();
 
-    const full = new MetadataFloorPolicy(permissive());
+    const full = new FloorPolicy(permissive());
     expect(typeof full.checkResolvedAddresses).toBe('function');
     expect(typeof full.checkRedirectChain).toBe('function');
     expect(typeof full.checkResponse).toBe('function');
@@ -114,7 +114,7 @@ describe('MetadataFloorPolicy', () => {
       allowedHosts: ['example.com', '169.254.169.254'],
       requestBudget: 1,
     });
-    const floor = new MetadataFloorPolicy(scope);
+    const floor = new FloorPolicy(scope);
     expect(typeof floor.preflightCheck).toBe('function');
     for (let i = 0; i < 3; i++) {
       await expect(
@@ -124,11 +124,11 @@ describe('MetadataFloorPolicy', () => {
     await expect(
       floor.preflightCheck?.({ hostname: '169.254.169.254', url: 'http://169.254.169.254/' })
     ).rejects.toMatchObject({ details: { rule: 'floor.metadata' } });
-    expect(new MetadataFloorPolicy(permissive()).preflightCheck).toBeUndefined();
+    expect(new FloorPolicy(permissive()).preflightCheck).toBeUndefined();
   });
 
   it('refuses trailing-dot and short metadata names, which the CDP lane cannot DNS-check', async () => {
-    const floor = new MetadataFloorPolicy(permissive());
+    const floor = new FloorPolicy(permissive());
     for (const url of [
       'http://metadata.google.internal./',
       'http://metadata/',
