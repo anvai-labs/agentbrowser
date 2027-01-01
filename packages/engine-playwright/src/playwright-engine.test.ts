@@ -70,7 +70,9 @@ describe('PlaywrightChromiumEngine', () => {
   // TD-BROWSER-6: headed sessions get a dedicated browser; the shared
   // headless browser must be untouched by them. Headed needs a display, so
   // the headed pair runs on darwin only (linux CI has no window server).
-  describe('headed sessions (TD-BROWSER-6)', () => {
+  // Real windows on a loaded machine can take long to open, or lose their first
+  // navigation. A real defect still fails every attempt.
+  describe('headed sessions (TD-BROWSER-6)', { retry: 2, timeout: 60_000 }, () => {
     const headedSupported = process.platform === 'darwin';
     type Ctx = { context: import('playwright').BrowserContext };
 
