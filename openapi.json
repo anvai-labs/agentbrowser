@@ -5899,6 +5899,16 @@
               }
             }
           },
+          "429": {
+            "description": "Too many downloads are being checked by the scanner.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
           "500": {
             "description": "An unexpected server error occurred.",
             "content": {
@@ -6002,6 +6012,16 @@
           },
           "409": {
             "description": "Session busy, control revoked, or operation ID conflicts. Reconcile before continuing.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many downloads are being checked by the scanner.",
             "content": {
               "application/json": {
                 "schema": {
@@ -15512,6 +15532,18 @@
                   "items": {
                     "type": "string"
                   }
+                },
+                "scan": {
+                  "anyOf": [
+                    {
+                      "const": "none",
+                      "type": "string"
+                    },
+                    {
+                      "const": "clean",
+                      "type": "string"
+                    }
+                  ]
                 }
               }
             }
@@ -16013,6 +16045,18 @@
             "items": {
               "type": "string"
             }
+          },
+          "scan": {
+            "anyOf": [
+              {
+                "const": "none",
+                "type": "string"
+              },
+              {
+                "const": "clean",
+                "type": "string"
+              }
+            ]
           }
         }
       },

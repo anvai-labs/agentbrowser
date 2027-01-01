@@ -1295,6 +1295,8 @@ export const ArtifactRefSchema = Type.Object({
   sessionId: Type.Optional(Type.String()),
   tenantId: Type.Optional(Type.String()),
   warnings: Type.Optional(Type.Array(Type.String())),
+  /** Downloads only: `none` when no scanner is configured, `clean` when every one passed it. */
+  scan: Type.Optional(Type.Union([Type.Literal('none'), Type.Literal('clean')])),
 });
 
 export const ActionResultSchema = Type.Object({

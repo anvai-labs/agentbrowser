@@ -214,6 +214,8 @@ export interface ServerOptions extends OperatorCdpAdmissionOptions {
   engines?: Record<string, BrowserEngine>;
   /** Download payload fetcher; injectable so tests never touch the network. */
   downloader?(url: string): Promise<{ bytes: Uint8Array; contentType: string }>;
+  /** Trusted embedding only: checks every downloaded file must pass, in order. */
+  downloadInspectors?: readonly import('./download-inspection.js').DownloadInspector[];
   /** Metrics registry exposed at /metrics; defaults to a fresh registry. */
   metrics?: MetricsRegistry;
   /** Span tracer; defaults to a bounded in-memory tracer (exportable per session). */
@@ -766,6 +768,7 @@ export async function buildServer(options: ServerOptions = {}): Promise<FastifyI
       ...(options.secretManager ? { secretManager: options.secretManager } : {}),
       ...(options.logger ? { logger: options.logger } : {}),
       ...(options.downloader ? { downloader: options.downloader } : {}),
+      ...(options.downloadInspectors ? { downloadInspectors: options.downloadInspectors } : {}),
       ...((options.defaultMode ?? process.env.AGENTBROWSER_MODE) === 'bounty'
         ? { defaultMode: 'bounty' as const }
         : {}),

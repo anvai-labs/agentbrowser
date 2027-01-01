@@ -28,6 +28,8 @@ export interface ArtifactMetadata {
   tenantId?: string;
   /** Honest-capability warnings attached by the producing layer. */
   warnings?: string[];
+  /** Downloads only: `none` when no scanner is configured, `clean` when every one passed it. */
+  scan?: 'none' | 'clean';
 }
 
 export interface StoredArtifact {
@@ -101,6 +103,7 @@ export class ArtifactStore {
       tenantId?: string;
       controlEpoch?: number;
       coordinates?: ViewportCapture;
+      scan?: 'none' | 'clean';
     } = {}
   ): ArtifactMetadata {
     if (bytes.length > this.maxBytes) {
@@ -135,6 +138,7 @@ export class ArtifactStore {
       ...(labels.filename !== undefined ? { filename: labels.filename } : {}),
       ...(labels.sessionId !== undefined ? { sessionId: labels.sessionId } : {}),
       ...(labels.tenantId !== undefined ? { tenantId: labels.tenantId } : {}),
+      ...(labels.scan !== undefined ? { scan: labels.scan } : {}),
     };
 
     this.entries.set(metadata.artifactId, { metadata, bytes });
