@@ -1452,7 +1452,8 @@ agentbrowser --base-url http://127.0.0.1:5710 session create --tenant local --cd
 ```
 
 The acknowledgement means **existing-profile network traffic is not contained by
-AgentBrowser**. Only initial explicit navigation URLs are checked. Redirects, page
+AgentBrowser**. Only initial explicit navigation URLs, and the addresses this machine resolves
+them to, are checked; a name this machine cannot resolve is refused. Redirects, page
 scripts, workers, subresources, click/form navigation, popups and downloads are outside
 that guarantee. Use an external network perimeter where required, or keep using normal
 isolated sessions. Cookie export/seed, launch overrides, per-session policy overrides,

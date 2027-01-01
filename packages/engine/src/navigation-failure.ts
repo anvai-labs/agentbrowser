@@ -65,23 +65,32 @@ export function normalizeNavigationFailure(error: unknown) {
   // Only driver-owned whole prefixes prove timeout/closure. Connection failure,
   // destination URLs and call logs cannot establish that the browser died.
   const prefix = firstLine.replace(/^page\.goto: /, '');
-  const code = /^Timeout [0-9]+ms exceeded\.?$/.test(prefix)
-    ? 'NAVIGATION_TIMEOUT'
-    : [
-          'Target page, context or browser has been closed',
-          'Target closed',
-          'Browser has been closed',
-          'Page crashed',
-        ].includes(prefix)
-      ? 'ENGINE_CRASHED'
-      : 'INTERNAL';
+  // A refusal is recognized by its code: policies throw their own error class.
+  const refusal =
+    error instanceof Error && (error as { code?: unknown }).code === 'POLICY_DENIED'
+      ? ((error as { details?: Record<string, unknown> }).details ?? {})
+      : undefined;
+  const code = refusal
+    ? 'POLICY_DENIED'
+    : /^Timeout [0-9]+ms exceeded\.?$/.test(prefix)
+      ? 'NAVIGATION_TIMEOUT'
+      : [
+            'Target page, context or browser has been closed',
+            'Target closed',
+            'Browser has been closed',
+            'Page crashed',
+          ].includes(prefix)
+        ? 'ENGINE_CRASHED'
+        : 'INTERNAL';
   const failure = normalizeEngineError(
-    error instanceof EngineError ? error : new EngineError(code, message),
+    error instanceof EngineError ? error : new EngineError(code, message, false, refusal),
     'navigate'
   );
   const reason = isNavigationFailureReason(failure.details?.reason)
     ? failure.details.reason
-    : classifyNavigationFailure(error, 'transport');
+    : refusal
+      ? 'egress_policy'
+      : classifyNavigationFailure(error, 'transport');
   return {
     code: failure.code,
     message: /^net::ERR_[A-Z0-9_]+$/.test(failure.message)
@@ -90,6 +99,6 @@ export function normalizeNavigationFailure(error: unknown) {
         ? 'An unexpected engine error occurred'
         : `Navigation failed: ${reason}`,
     retryable: false,
-    details: { reason },
+    details: { reason, ...(typeof refusal?.rule === 'string' ? { rule: refusal.rule } : {}) },
   };
 }

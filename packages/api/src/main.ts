@@ -125,7 +125,7 @@ const engine = new PlaywrightChromiumEngine({
 });
 if (operatorCdp)
   console.warn(
-    '[agentbrowser] Operator CDP attachment configured (local authenticated admission required): dedicated profile required. Only initial explicit navigation URLs are checked; redirects, subresources, workers, clicks, forms, downloads and operator activity are outside network containment.'
+    '[agentbrowser] Operator CDP attachment configured (local authenticated admission required): dedicated profile required. Only initial explicit navigation URLs and the addresses they resolve to are checked; redirects, subresources, workers, clicks, forms, downloads and operator activity are outside network containment.'
   );
 
 // TD-BROWSER-7 Phase 2: real Safari via safaridriver, registered for

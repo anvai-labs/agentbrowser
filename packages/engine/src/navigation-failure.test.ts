@@ -81,3 +81,25 @@ it('recognizes genuine driver close and timeout without raw diagnostics', async 
     normalizeNavigationFailure(new Error('page.goto: Timeout 5ms exceeded.\nCall log: private'))
   ).toMatchObject({ code: 'NAVIGATION_TIMEOUT', details: { reason: 'engine_error' } });
 });
+
+it('keeps a policy refusal a refusal, with its rule, whichever class carries it', async () => {
+  const { normalizeNavigationFailure } = await import('./navigation-failure.js');
+  const { EngineError } = await import('./errors.js');
+  const refusal = Object.assign(new Error('10.0.0.7 is private'), {
+    code: 'POLICY_DENIED',
+    details: { reason: 'egress_policy', rule: 'operator.no-private', address: '10.0.0.7' },
+  });
+  const failure = normalizeNavigationFailure(refusal);
+  expect(failure).toEqual({
+    code: 'POLICY_DENIED',
+    message: 'Navigation failed: egress_policy',
+    retryable: false,
+    details: { reason: 'egress_policy', rule: 'operator.no-private' },
+  });
+  // The engine and the service each normalize once.
+  expect(
+    normalizeNavigationFailure(
+      new EngineError(failure.code, failure.message, failure.retryable, failure.details)
+    )
+  ).toEqual(failure);
+});

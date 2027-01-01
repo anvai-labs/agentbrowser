@@ -44,7 +44,8 @@ Context launch overrides, per-session policy overrides, and download enablement 
 The trusted startup acknowledgement explicitly accepts that the existing profile is
 outside AgentBrowser network containment. Retain the effective session policy; do not
 remove it in generic code. The service and attached page's common navigation path check
-the initial explicit URL before dispatch, including action/plan navigation. This is
+the initial explicit URL and its resolved addresses before dispatch, including action/plan
+navigation. This is
 `navigation_preflight_only`, not an ADR-006 choke point or DNS pinning guarantee.
 
 Redirects, subresources, click/form navigation, popups, workers/service workers, page

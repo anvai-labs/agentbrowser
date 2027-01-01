@@ -354,8 +354,8 @@ The safety floor is not policy and cannot be granted away by any document:
   container or VM it does not recognize the host's addresses, **even on the same port**, and it
   cannot know a different published port: do not permit those addresses, or forbid that port on
   `request` yourself. A session **attached** to your own Chrome is checked
-  by name only, and only on the navigations an agent asks for, so a public name that resolves to
-  this machine, or a redirect, can still get there;
+  only on the navigations an agent asks for, so a redirect, a click or a page script can still get
+  there;
 - the fixed Cephalon refusals — CDP attach admission, delegated-operator and operator-only
   routes — carry their own `floor.*` rule ids (`floor.cdp.*`, `floor.delegated.operator`);
 - a spend-exhausted engagement scope denies under its own scope ids.

@@ -119,7 +119,7 @@ const METADATA_SHORT_NAMES = new Set(['metadata', 'instance-data']); // GCP, AWS
 /**
  * True for a metadata service name. Case-insensitive, and a fully qualified
  * trailing dot is ignored: `metadata.google.internal.` names the same host, and
- * the CDP-attach lane, which checks only the name, has no DNS answer to fall back on.
+ * a policy without a DNS gate has no address to fall back on.
  * Repeated trailing dots are stripped too.
  */
 export function isMetadataHostname(hostname: string): boolean {

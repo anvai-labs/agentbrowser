@@ -17,6 +17,13 @@ built by `.github/workflows/release.yml` (binaries + server tarballs on GitHub R
   `forbid` that names no action now also blocks public browsing for whoever it matches.
 - **A trailing dot no longer slips past host rules.** `evil.example.` is now treated as
   `evil.example` by policy rules, approval rules and a session's `blockedHosts`.
+- **Sessions attached to your own Chrome now check resolved addresses.** A name that resolves to a
+  refused address (metadata, loopback, private) is refused on explicit navigations, as in other
+  sessions. So is a name this machine cannot resolve. The check uses this machine's DNS, so
+  an attached Chrome that resolves names differently (a proxy, a VPN, secure DNS) can be refused
+  sites it could open.
+- **A policy refusal raised during navigation answers 403 with its rule** instead of a 500 engine
+  error.
 - **Malformed Unicode can no longer disable the policy engine.** An unpaired surrogate in a policy
   question made every later decision deny until restart.
 
@@ -24,7 +31,7 @@ built by `.github/workflows/release.yml` (binaries + server tarballs on GitHub R
 
 - **Sessions are kept off AgentBrowser itself** (`floor.self`): its API port and the operator's
   Chrome debugging port are refused on every address of this machine, whatever a policy allows.
-  Sessions attached to the operator's Chrome are checked by name only.
+  Sessions attached to the operator's Chrome are checked only on the navigations an agent asks for.
 - `*.localhost` is treated as loopback by name, as browsers do. A loopback permit keyed on
   `context.target` being an address no longer admits it; key the rule on `host` or `port`.
 - Egress rules can use `context.host` and `context.port`, so a policy can open one local port.

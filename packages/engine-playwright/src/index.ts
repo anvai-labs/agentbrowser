@@ -1,4 +1,5 @@
 import { CoordinateController } from './coordinate-input.js';
+import { checkDestination } from './destination-check.js';
 import { type SummaryInfo, selectDisclosureRows } from './disclosure-rows.js';
 import { denyWorkersInDocument } from './worker-document-policy.js';
 /**
@@ -1591,13 +1592,6 @@ export interface RequestEventSink {
 /**
  * PlaywrightChromiumEngine implements BrowserEngine using Playwright
  */
-/** What a routed request connects to, for policies that tell ports apart. */
-function destinationOf(url: string): { hostname: string; port: number } {
-  const { hostname, port, protocol } = new URL(url);
-  const secure = protocol === 'https:' || protocol === 'wss:';
-  return { hostname, port: port === '' ? (secure ? 443 : 80) : Number(port) };
-}
-
 /** Synthetic denial served to the page for policy-blocked requests. */
 const BLOCKED_RESPONSE = {
   status: 403,
@@ -2205,7 +2199,7 @@ export class PlaywrightChromiumEngine implements BrowserEngine {
       });
       const warnings = Object.freeze([
         'Operator CDP attachment shares the existing browser profile and storage; only fresh pages opened by this session and their popups are owned.',
-        'Use a dedicated profile. Egress preflight covers only explicit HTTP(S) navigation targets, not redirects, DNS pinning, subresources, clicks, forms, popups, workers, or downloads.',
+        'Use a dedicated profile. Egress preflight covers only explicit HTTP(S) navigation targets and the addresses they resolve to, not redirects, DNS pinning, subresources, clicks, forms, popups, workers, or downloads.',
         ...(policyInstalled
           ? []
           : [
@@ -2389,25 +2383,6 @@ export class PlaywrightChromiumEngine implements BrowserEngine {
     egress: RequestPolicy,
     sink: RequestEventSink
   ): Promise<void> {
-    // Validate each request afresh. Host memoization hid DNS changes and
-    // retained an unbounded set of names in long-lived sessions.
-    const dns = await import('node:dns/promises');
-
-    const resolveOf = async (hostname: string): Promise<string[]> => {
-      // IP literals resolve to themselves.
-      if (/^\d+\.\d+\.\d+\.\d+$/.test(hostname) || hostname.includes(':')) {
-        return [hostname];
-      }
-      try {
-        const result = await dns.lookup(hostname, { all: true });
-        return result.map((entry) => entry.address);
-      } catch (error) {
-        throw new EngineError('POLICY_DENIED', 'Cannot validate unresolved hostname', false, {
-          reason: classifyNavigationFailure(error, 'dns'),
-        });
-      }
-    };
-
     const headersFor = (
       hostname: string,
       headers: Record<string, string>
@@ -2446,7 +2421,7 @@ export class PlaywrightChromiumEngine implements BrowserEngine {
       // T10 M2: an engagement-scope denial says which rule fired.
       let scope: ScopeDenialCode | undefined;
       try {
-        await egress.checkRequest({
+        await checkDestination(egress, {
           hostname,
           url,
           ...(context?.method !== undefined ? { method: context.method } : {}),
@@ -2454,12 +2429,6 @@ export class PlaywrightChromiumEngine implements BrowserEngine {
           ...(context?.resourceType !== undefined ? { resourceType: context.resourceType } : {}),
           ...(context?.initiatorHost !== undefined ? { initiatorHost: context.initiatorHost } : {}),
         });
-        if (egress.checkResolvedAddresses !== undefined) {
-          const addresses = await resolveOf(hostname);
-          if (addresses.length > 0) {
-            await egress.checkResolvedAddresses(addresses, destinationOf(url));
-          }
-        }
         verdict = 'allow';
       } catch (error) {
         verdict = 'deny';
@@ -4455,7 +4424,7 @@ class PlaywrightPage implements EnginePage {
           reason: 'egress_policy',
         });
       }
-      await this.navigationPreflight.checkRequest({
+      await checkDestination(this.navigationPreflight, {
         hostname: parsed.hostname,
         url: parsed.toString(),
       });
