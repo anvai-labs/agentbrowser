@@ -112,3 +112,15 @@ it.each(['click', 'fill'] as const)(
     );
   }
 );
+
+it('drops the undecided approvals of a session that closes', async () => {
+  const gate = new ApprovalGate();
+  await fixture(gate, async ({ service, sessionId, pageId, ref }) => {
+    await confirmationToken(() =>
+      service.act(sessionId, pageId, { action: 'click', target: { ref } })
+    );
+    expect(gate.getTokenCount()).toBe(1);
+    await service.closeSession(sessionId);
+    expect(gate.getTokenCount()).toBe(0);
+  });
+});
