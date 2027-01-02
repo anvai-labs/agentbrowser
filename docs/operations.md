@@ -296,7 +296,6 @@ instead. You answer in the same places as above.
 - **One thing at a time:** while an action runs on a page, the next action or navigation there waits for it.
   If the page itself goes to another site meanwhile, AgentBrowser stops typing. The page may already have got a
   key that was on its way.
-- A direct download from `localhost` uses only the first address that the name has on this machine, often `::1`.
 
 #### Durable application writes (T5 C4b)
 
