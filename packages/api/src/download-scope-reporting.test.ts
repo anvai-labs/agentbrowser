@@ -1,9 +1,9 @@
 import { createServer } from 'node:http';
+import { ConnectionAuthority, ConnectionBudget } from '@agentbrowser/egress-gateway';
 import { EngineError, type RequestPolicy } from '@agentbrowser/engine';
 import { EngagementScopePolicy, NetworkPolicy } from '@agentbrowser/policy';
 import { SCOPE_DENIAL_CODES } from '@agentbrowser/protocol';
 import { describe, expect, it, vi } from 'vitest';
-import { ConnectionAuthority, ConnectionBudget } from './connection-authority.js';
 import { DownloadBudget, DownloadTransport } from './download-transport.js';
 
 const secret = 'synthetic-credential-not-for-output';

@@ -22,6 +22,7 @@
   "dependencies": {
     "@agentbrowser/control": "workspace:*",
     "@agentbrowser/core": "workspace:*",
+    "@agentbrowser/egress-gateway": "workspace:*",
     "@agentbrowser/engine": "workspace:*",
     "@agentbrowser/engine-playwright": "workspace:^",
     "@agentbrowser/engine-safari": "workspace:*",

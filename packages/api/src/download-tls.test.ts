@@ -3,9 +3,9 @@ import { createServer as httpsServer } from 'node:https';
 import { type Server, type Socket, createServer as tcpServer } from 'node:net';
 import type { TLSSocket } from 'node:tls';
 import { NetworkPolicy } from '@agentbrowser/policy';
+import { certificates } from '@agentbrowser/testkit';
 import { beforeAll, describe, expect, it, vi } from 'vitest';
 import { DownloadBudget, DownloadTransport } from './download-transport.js';
-import { certificates } from './test-support/tls-fixture.js';
 
 let trust: ReturnType<typeof certificates>;
 beforeAll(() => {

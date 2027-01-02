@@ -1,0 +1,33 @@
+{
+  "name": "@agentbrowser/egress-gateway",
+  "version": "1.35.1",
+  "private": true,
+  "type": "module",
+  "description": "Outgoing connections: decided by policy, pinned to a checked address, and cut when access ends (ADR-035)",
+  "main": "dist/index.js",
+  "files": [
+    "dist"
+  ],
+  "types": "dist/index.d.ts",
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "type-check": "tsc --noEmit",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "lint": "biome check src/",
+    "format": "biome format --write src/",
+    "clean": "rm -rf dist *.tsbuildinfo"
+  },
+  "dependencies": {
+    "@agentbrowser/engine": "workspace:*",
+    "@agentbrowser/policy": "workspace:*",
+    "@agentbrowser/protocol": "workspace:*"
+  },
+  "devDependencies": {
+    "@agentbrowser/testkit": "workspace:*",
+    "@biomejs/biome": "^2.6.12",
+    "@types/node": "^22.20.8",
+    "typescript": "^5.7.2",
+    "vitest": "^5.1.2"
+  }
+}
