@@ -48,12 +48,12 @@ RUN pnpm --filter @agentbrowser/api deploy --prod /deploy \
   && find /deploy -name "*.tsbuildinfo" -delete
 
 # ---------------------------------------------------------------------------
-# Runtime stage: the Playwright base ships Node 24, Chromium and its system
-# libraries. Runs as the base image's non-root user (pwuser, uid 1000).
+# Runtime stage: the Playwright base ships Chromium and its system libraries.
+# Its Node is newer than the one we test, so ours comes from the build stage. Runs as the base image's non-root user (pwuser, uid 1000).
 # The service is stateless by design (ephemeral sessions, in-memory stores),
 # so the container is safe under --read-only with a tmpfs on /tmp.
 # ---------------------------------------------------------------------------
-FROM mcr.microsoft.com/playwright:v1.64.0-noble@sha256:06a9939e57531807f8d5fd76ce44b53165ffb7d7501d87ab10e285c20b1e971f
+FROM mcr.microsoft.com/playwright:v1.66.1-noble@sha256:6e51ecafc37cbc4a35e851b5610767561f89e7f0de7d2e91032b74a24f854199
 
 # The server refuses a non-loopback bind without API keys unless
 # AGENTBROWSER_ALLOW_UNAUTHENTICATED_BIND is set. In a container, exposure is
@@ -69,6 +69,8 @@ ENV NODE_ENV=production \
 
 WORKDIR /app
 
+# In front of the base image's own on PATH.
+COPY --from=build /usr/local/bin/node /usr/local/bin/node
 COPY --from=build --chown=pwuser:pwuser /deploy ./
 
 USER pwuser
