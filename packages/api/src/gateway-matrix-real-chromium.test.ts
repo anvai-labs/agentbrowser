@@ -1,6 +1,8 @@
 /**
  * ADR-035: every way a page has to reach a server, against a server that only counts. Each way is
  * tried twice, because a way that does not work at all would otherwise pass for one that is held.
+ *
+ * With AGENTBROWSER_TEST_WINDOWS=1 the browsers have windows. CI does that on a virtual screen.
  */
 import { execFileSync } from 'node:child_process';
 import { createSocket } from 'node:dgram';
@@ -15,6 +17,7 @@ import { afterAll, beforeAll, beforeEach, expect, it } from 'vitest';
 const PAGE = '<!doctype html><title>App</title><body><script src="/page.js"></script>';
 const servers: Server[] = [];
 const ending: Array<() => unknown> = [];
+const headless = process.env.AGENTBROWSER_TEST_WINDOWS !== '1';
 let engine: BrowserEngine;
 let app: string;
 let port: number;
@@ -30,7 +33,7 @@ async function listen(server: Server): Promise<number> {
 }
 
 beforeAll(async () => {
-  engine = new PlaywrightChromiumEngine({ egressProxy: true });
+  engine = new PlaywrightChromiumEngine({ egressProxy: true, preferBundled: true });
   port = await listen(
     createServer((socket) => {
       arrived.tcp += 1;
@@ -63,7 +66,7 @@ afterAll(async () => {
   await engine.close();
   for (const end of ending) await end();
   for (const server of servers) server.close();
-});
+}, 60_000);
 
 beforeEach(() => {
   arrived.tcp = 0;
@@ -95,6 +98,7 @@ async function open(
   });
   const session = await engine.createSession({
     egressProxy: gateway.forBrowser(),
+    headless,
     allowServiceWorkers: true,
   });
   return { session, gateway, page: await session.newPage() };
@@ -171,21 +175,27 @@ it.each(Object.entries(udp))(
   'sends nothing over %s, whatever is allowed',
   async (_, script) => {
     const page = script(`127.0.0.1:${port}`);
-    const plain = new PlaywrightChromiumEngine();
+    const plain = new PlaywrightChromiumEngine({ preferBundled: true });
     try {
       answers.set('/page.js', page);
-      const session = await plain.createSession({});
+      const session = await plain.createSession({ headless });
       await (await session.newPage()).navigate({ url: `${app}page` });
       await expect.poll(() => arrived.udp, { timeout: 5_000 }).toBeGreaterThan(0);
+      // One with a window has its own browser, which would go on sending.
+      await session.close('done');
     } finally {
       await plain.close();
     }
     arrived.udp = 0;
     const opened = await open(() => true);
-    await run(opened, page);
-    await settle(1_500);
-    expect(arrived.udp).toBe(0);
-    await close(opened);
+    try {
+      await run(opened, page);
+      await settle(1_500);
+      expect(arrived.udp).toBe(0);
+    } finally {
+      // Otherwise what it still sends would count for the next test.
+      await close(opened);
+    }
   },
   30_000
 );

@@ -219,6 +219,12 @@ jobs:
           # The login-browser suite runs headless in CI (TD-BROWSER-16 phase 4).
           AGENTBROWSER_LOGIN_HEADLESS: '1'
 
+      # Sessions with a window have their own browser and launch options.
+      - name: Hold browsers with windows to the gateway, on a virtual screen
+        run: xvfb-run -a pnpm --filter @agentbrowser/api exec vitest run src/gateway-matrix-real-chromium.test.ts
+        env:
+          AGENTBROWSER_TEST_WINDOWS: '1'
+
       - name: Qualify Firefox production dependency independence
         run: |
           node --test scripts/firefox-deployment-audit.test.mjs

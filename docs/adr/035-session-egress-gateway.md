@@ -1,6 +1,6 @@
 # ADR-035: A Per-Session Egress Gateway for Destination Control
 
-**Status:** Accepted (2027-01-01); nothing is implemented
+**Status:** Accepted (2027-01-01); implemented as an opt-in, except for scoped redirects. See [results](#results)
 **Related:** [ADR-006](006-network-egress-policy-ssrf.md) (egress policy; its sketched policy proxy
 is what this ADR builds), [ADR-008](008-process-container-isolation.md) (OS-level containment),
 [ADR-019](019-explicit-service-worker-opt-in.md) (service workers),
@@ -120,3 +120,20 @@ The gateway does not cover an attached operator Chrome, which AgentBrowser did n
   authority and every secret in our process, and changes what sites see.
 - **Firewall rules:** need administrator rights and differ per system. They remain the right outer
   layer for hosted deployments (ADR-008).
+
+## Results
+
+Measured 2027-01-02 on the service as it is started, gateway on and off in turn, 15 sessions each, run twice with
+the same outcome. Middle values of the first run:
+
+| | Requests routed through Playwright | Gateway |
+| --- | --- | --- |
+| Small page | 9 ms | 8 ms |
+| Page with 80 images | 84 ms | 77 ms |
+| Page with a 5 MB script | 77 ms | 21 ms |
+| Creating a session | 3 ms | 44 ms |
+| Browser memory, 8 sessions | 1,078 MB | 1,061 MB |
+
+Browsers with a window read the WebRTC setting under another name than those without one. Until both names were
+set, WebRTC passed by the gateway there. The tests now run with windows too, on a virtual screen in CI. They use
+Playwright's Chromium. Branded Chrome was not tested.

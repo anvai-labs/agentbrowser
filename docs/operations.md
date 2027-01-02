@@ -403,6 +403,7 @@ With `AGENTBROWSER_EGRESS_GATEWAY=on`, a session's browser can connect only thro
 AgentBrowser. Your network rules decide each connection there, whatever in the page opened it.
 
 - WebSockets and server-sent events work, to the addresses that your rules allow.
+- It holds browsers with a window as well. WebRTC and WebTransport, which would pass by a proxy, send nothing.
 - Withdrawing an approval cuts the browser's connections that it had allowed. A file that AgentBrowser itself is
   already downloading still completes. An approval that runs out does so within 30 seconds.
 - If the gateway fails, the session has no network. It never connects directly instead.

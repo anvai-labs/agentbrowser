@@ -33,7 +33,9 @@ const NOT_CONNECTED =
 
 /** For traffic that does not go through a proxy. The flags hold for the whole browser. */
 export const PROXY_ONLY_ARGS = [
+  // Two names for one setting: browsers without a window know the first, those with one the second.
   '--force-webrtc-ip-handling-policy=disable_non_proxied_udp',
+  '--webrtc-ip-handling-policy=disable_non_proxied_udp',
   '--disable-quic',
   // WebRTC looks up names itself, and a page could put data in them. The proxy does it for the rest.
   '--host-resolver-rules=MAP * ~NOTFOUND , EXCLUDE 127.0.0.1',
