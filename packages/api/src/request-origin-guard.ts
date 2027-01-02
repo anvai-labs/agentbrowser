@@ -79,15 +79,22 @@ function header(
   return Array.isArray(value) ? value[0] : value;
 }
 
+/** A mistyped entry may hold a password. */
+const withoutLogin = (text: string) => text.replace(/^.*@/s, '…@');
+
 function validateOrigin(origin: string): string {
   let parsed: URL;
   try {
     parsed = new URL(origin);
   } catch {
-    throw new Error(`Invalid allowed origin '${origin}': expected scheme://host[:port]`);
+    throw new Error(
+      `AGENTBROWSER_CORS_ORIGINS has an entry that is not scheme://host[:port]: '${withoutLogin(origin)}'`
+    );
   }
   if ((parsed.protocol !== 'http:' && parsed.protocol !== 'https:') || parsed.origin !== origin) {
-    throw new Error(`Invalid allowed origin '${origin}': expected scheme://host[:port]`);
+    throw new Error(
+      `AGENTBROWSER_CORS_ORIGINS has an entry that is not scheme://host[:port]: '${withoutLogin(origin)}'`
+    );
   }
   return origin;
 }

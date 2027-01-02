@@ -84,6 +84,11 @@ describe('loadPolicyFile refusals', () => {
     await expect(
       loadPolicyFile(path, { apiKeysConfigured: true, keyTenants: ['local', 'acme'] })
     ).rejects.toThrow(/tenant name "local" is reserved/);
+    const local = { apiKeysConfigured: true, localProfile: true };
+    await loadPolicyFile(path, { ...local, keyTenants: ['local'] });
+    await expect(loadPolicyFile(path, { ...local, keyTenants: ['local', 'acme'] })).rejects.toThrow(
+      /reserved/
+    );
   });
 
   it('refuses a document the authorizer refuses (strict validation)', async () => {

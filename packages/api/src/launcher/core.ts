@@ -15,15 +15,9 @@
  * only from the running executable (core.test.ts enforces both rules).
  */
 import { dirname, join, posix, resolve, win32 } from 'node:path';
-import { parseServerArgs, SERVER_HELP } from '../server-args.js';
+import { parseServerArgs, SERVER_HELP, type ServerArgs } from '../server-args.js';
 
-export type LauncherArgs =
-  | { kind: 'run' }
-  | { kind: 'help' }
-  | { kind: 'version' }
-  | { kind: 'install-browser' }
-  | { kind: 'policy-export' }
-  | { kind: 'error'; message: string };
+export type LauncherArgs = ServerArgs | { kind: 'install-browser' };
 
 export const LAUNCHER_HELP = SERVER_HELP.replace(
   '  agentbrowser-server --version  print the version\n',
@@ -45,6 +39,14 @@ All settings:`
 export function parseLauncherArgs(argv: readonly string[]): LauncherArgs {
   if (argv.length === 1 && argv[0] === '--install-browser') return { kind: 'install-browser' };
   return parseServerArgs(argv);
+}
+
+/** Commands that the server answers and then ends: no browser to install, nothing to supervise. */
+export function passedOn(args: LauncherArgs, cwd: string): string[] | undefined {
+  if (args.kind === 'policy-export') return ['policy', 'export'];
+  if (args.kind !== 'config-check') return undefined;
+  // The server runs in another folder.
+  return ['config', 'check', ...(args.path === undefined ? [] : [resolve(cwd, args.path)])];
 }
 
 /** Filesystem reads the launcher needs; injected so decisions are testable. */

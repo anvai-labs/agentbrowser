@@ -7,6 +7,7 @@ import {
   type LauncherFs,
   missingBrowsers,
   parseLauncherArgs,
+  passedOn,
   resolveInstallRoot,
   serverEnvironment,
   verifyServerVersion,
@@ -45,6 +46,14 @@ describe('launcher arguments', () => {
   it('answers help/version, accepts --install-browser, and rejects anything else with exit 2', () => {
     expect(parseLauncherArgs([])).toEqual({ kind: 'run' });
     expect(parseLauncherArgs(['policy', 'export'])).toEqual({ kind: 'policy-export' });
+    expect(passedOn({ kind: 'policy-export' }, '/here')).toEqual(['policy', 'export']);
+    expect(passedOn({ kind: 'config-check', path: 'a.json' }, resolve('/here'))).toEqual([
+      'config',
+      'check',
+      resolve('/here/a.json'),
+    ]);
+    expect(passedOn({ kind: 'config-check' }, '/here')).toEqual(['config', 'check']);
+    expect(passedOn({ kind: 'run' }, '/here')).toBeUndefined();
     expect(parseLauncherArgs(['--help']).kind).toBe('help');
     expect(parseLauncherArgs(['-h']).kind).toBe('help');
     expect(parseLauncherArgs(['--version']).kind).toBe('version');

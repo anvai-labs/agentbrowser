@@ -1,7 +1,6 @@
 /**
- * Command-line surface of the server entrypoint. Configuration is
- * environment-only (operator startup settings, see docs/operations.md); argv
- * carries just --help and --version. Kept dependency-free so bin.ts can answer
+ * Command-line surface of the server entrypoint. Settings come from the environment
+ * and the file it names (see docs/operations.md), never from arguments. Kept dependency-free so bin.ts can answer
  * them before the engine graph (Playwright) loads — a broken or absent browser
  * install must never stop `agentbrowser-server --help` from working.
  */
@@ -12,6 +11,7 @@ export type ServerArgs =
   | { kind: 'help' }
   | { kind: 'version' }
   | { kind: 'policy-export' }
+  | { kind: 'config-check'; path?: string }
   | { kind: 'error'; message: string };
 
 export const SERVER_HELP = `agentbrowser-server ${PRODUCT_VERSION}
@@ -22,10 +22,14 @@ Usage:
   agentbrowser-server policy export
                                 write the policy document for today's
                                 environment configuration to stdout
+  agentbrowser-server config check [FILE]
+                                check the settings without starting, and
+                                print them without secrets
   agentbrowser-server --help     show this help
   agentbrowser-server --version  print the version
 
-Configuration is read from the environment:
+Settings are read from a file, from the environment, or both:
+  AGENTBROWSER_CONFIG_FILE              absolute path of a JSON file with settings
   HOST                                  listen address (default 127.0.0.1)
   PORT                                  listen port (default 5709)
   AGENTBROWSER_API_KEYS                 key:tenant[,key:tenant] bearer keys (bearer = key segment only); unset = local no-keys mode
@@ -51,11 +55,19 @@ export function parseServerArgs(argv: readonly string[]): ServerArgs {
         "agentbrowser-server: usage: agentbrowser-server policy export. Writes the policy document for today's environment configuration to stdout.",
     };
   }
+  if (argv[0] === 'config') {
+    if (argv[1] === 'check' && argv.length <= 3)
+      return { kind: 'config-check', ...(argv[2] !== undefined ? { path: argv[2] } : {}) };
+    return {
+      kind: 'error',
+      message: 'agentbrowser-server: usage: agentbrowser-server config check [FILE]',
+    };
+  }
   const unknown = argv[0];
   if (unknown !== undefined) {
     return {
       kind: 'error',
-      message: `agentbrowser-server: unknown argument '${unknown}'. The service is configured through environment variables (HOST, PORT, ...); run agentbrowser-server --help.`,
+      message: `agentbrowser-server: unknown argument '${unknown}'. The service is configured through a file (AGENTBROWSER_CONFIG_FILE) and environment variables (HOST, PORT, ...); run agentbrowser-server --help.`,
     };
   }
   return { kind: 'run' };

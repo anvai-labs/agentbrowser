@@ -25,6 +25,7 @@ import {
   missingBrowsers,
   nodeExecutable,
   parseLauncherArgs,
+  passedOn,
   playwrightCli,
   resolveInstallRoot,
   serverEntry,
@@ -92,11 +93,10 @@ const env = serverEnvironment(process.env, browsers);
 
 if (args.kind === 'install-browser') process.exit(installChromium(node, server, env));
 
-// `policy export` is a pure pass-through: no engine, no browser bootstrap, no
-// lifeline — the bundled node writes the document and exits.
-if (args.kind === 'policy-export') {
+const command = passedOn(args, process.cwd());
+if (command) {
   await new Promise<void>((resolve) => {
-    const child = spawn(node, [serverEntry(root), 'policy', 'export'], {
+    const child = spawn(node, [serverEntry(root), ...command], {
       cwd: server,
       env,
       stdio: 'inherit',
