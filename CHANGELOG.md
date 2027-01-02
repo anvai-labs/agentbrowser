@@ -9,6 +9,8 @@ built by `.github/workflows/release.yml` (binaries + server tarballs on GitHub R
 
 ### Fixed
 
+- **The service stops at once** when a request was still running. Before, it could take 70 seconds more, with its
+  browsers still open.
 - **Direct downloads try every address of a name**, after checking all of them. Before, a file on `localhost` failed
   when its server listened on only one of the two local addresses.
 - **Rules for a control by `name` or `role` also cover ways around it.** A click near its text, Enter in its form, a
