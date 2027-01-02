@@ -30,6 +30,8 @@ export interface ArtifactMetadata {
   warnings?: string[];
   /** Downloads only: `none` when no scanner is configured, `clean` when every one passed it. */
   scan?: 'none' | 'clean';
+  /** The file was too large to keep here. Its only copy is in the folder it was saved to. */
+  savedOnly?: true;
 }
 
 export interface StoredArtifact {
@@ -105,6 +107,8 @@ export class ArtifactStore {
       coordinates?: ViewportCapture;
       scan?: 'none' | 'clean';
       warnings?: string[];
+      /** Records a file of this size that is kept elsewhere; `bytes` is empty then. */
+      savedBytes?: number;
     } = {}
   ): ArtifactMetadata {
     if (bytes.length > this.maxBytes) {
@@ -133,7 +137,7 @@ export class ArtifactStore {
       artifactId: `art_${now}_${++this.counter}`,
       type,
       contentType,
-      sizeBytes: bytes.length,
+      sizeBytes: labels.savedBytes ?? bytes.length,
       createdAt: now,
       expiresAt: now + this.ttlMs,
       ...(labels.filename !== undefined ? { filename: labels.filename } : {}),
@@ -141,6 +145,7 @@ export class ArtifactStore {
       ...(labels.tenantId !== undefined ? { tenantId: labels.tenantId } : {}),
       ...(labels.scan !== undefined ? { scan: labels.scan } : {}),
       ...(labels.warnings !== undefined ? { warnings: labels.warnings } : {}),
+      ...(labels.savedBytes !== undefined ? { savedOnly: true } : {}),
     };
 
     this.entries.set(metadata.artifactId, { metadata, bytes });
@@ -150,6 +155,11 @@ export class ArtifactStore {
     owner.bytes += bytes.length;
     this.owners.set(writer, owner);
     return metadata;
+  }
+
+  /** Largest payload that can be kept. */
+  get maxPayloadBytes(): number {
+    return this.maxBytes;
   }
 
   /** Retrieve an artifact; expired entries are gone. */

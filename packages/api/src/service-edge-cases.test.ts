@@ -6,6 +6,7 @@
  */
 
 import { ArtifactStore, MetricsRegistry, SecretManager } from '@agentbrowser/core';
+import { contentInMemory } from '@agentbrowser/engine';
 import { FakeEngine } from '@agentbrowser/testkit';
 import { describe, expect, it, vi } from 'vitest';
 import {
@@ -658,7 +659,10 @@ describe('AgentBrowserService edge branches', () => {
       fakeSession: object,
       impl: () => { bytes: Uint8Array; filename?: string } | undefined
     ): void {
-      (fakeSession as { takeDownload: unknown }).takeDownload = async () => impl();
+      (fakeSession as { takeDownload: unknown }).takeDownload = async () => {
+        const taken = impl();
+        return taken && { ...taken, content: contentInMemory(taken.bytes) };
+      };
     }
 
     async function downloadHarness(maxDownloadBytes?: number) {

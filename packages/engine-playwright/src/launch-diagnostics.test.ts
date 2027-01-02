@@ -11,7 +11,10 @@ const mocks = vi.hoisted(() => ({
 vi.mock('playwright', () => ({
   chromium: { launch: mocks.launch, connectOverCDP: mocks.connectOverCDP },
 }));
-vi.mock('node:fs/promises', () => ({ access: mocks.access }));
+vi.mock('node:fs/promises', async (original) => ({
+  ...(await original<object>()),
+  access: mocks.access,
+}));
 
 function deferred<T>() {
   let resolve!: (value: T) => void;
@@ -68,6 +71,7 @@ describe('bounded launch diagnostics', () => {
 
     expect(mocks.access).not.toHaveBeenCalled();
     expect(mocks.launch).toHaveBeenCalledWith({
+      downloadsPath: expect.any(String),
       headless: true,
       chromiumSandbox: true,
       env: childEnvironment(),

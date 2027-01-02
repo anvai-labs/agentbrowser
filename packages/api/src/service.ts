@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { lstat } from 'node:fs/promises';
+import { lstat, rm } from 'node:fs/promises';
 import {
   compileEventReplayFilter,
   cookieSeedWarnings,
@@ -43,7 +43,20 @@ import { actionGrant, describeAction } from './action-grants.js';
 import type { Refusal } from './ask-operator.js';
 import { applyBountyDefaults, bountyPacing } from './bounty-defaults.js';
 import { DestinationAccess } from './destination-access.js';
-import { createDownloadFolder, type DownloadFolder } from './download-folder.js';
+import {
+  createDownloadFolder,
+  type DownloadFolder,
+  type SavedDownload,
+} from './download-folder.js';
+import {
+  allowsLarge,
+  bytesOf,
+  type DownloadLimits,
+  downloadLimitsFromEnvironment,
+  examine,
+  extraTimeFor,
+  type FileContent,
+} from './downloaded-file.js';
 import { ENGAGEMENT_ID, EngagementLedger, engagementPath } from './engagement-ledger.js';
 import { evidenceLifetime } from './evidence-lifetime.js';
 import { evidenceOrigins, evidenceStateDigest, filterEvidenceState } from './evidence-state.js';
@@ -287,12 +300,36 @@ export class ServiceError extends Error {
 /** A stored download, and where a copy was saved when the caller asked for one. */
 type DownloadReceipt = ArtifactMetadata & { savedPath?: string };
 
+/** A downloaded file that may be kept. */
+interface KeptFile {
+  readonly content: FileContent;
+  readonly type: FileType;
+  readonly scan: DownloadScan;
+  readonly filename: string | undefined;
+  readonly saveAs: string;
+  /** Throws when the session may no longer keep it. Asked just before it appears in a folder. */
+  readonly assertAllowed: () => void;
+}
+
+const withWarning = (stored: ArtifactMetadata, warning: string): DownloadReceipt => ({
+  ...stored,
+  warnings: [...(stored.warnings ?? []), warning],
+});
+
+const withSavedFile = (stored: ArtifactMetadata, { path, marked }: SavedDownload) => ({
+  ...(marked
+    ? stored
+    : withWarning(stored, 'The saved file could not be marked as coming from the internet.')),
+  savedPath: path,
+});
+
 interface ArtifactLabels {
   filename?: string;
   sessionId?: string;
   coordinates?: import('@agentbrowser/protocol').ViewportCapture;
   /** For the agent; never text from the page or the file. */
   warnings?: string[];
+  savedBytes?: number;
 }
 
 /** A full approval gate is a limit the caller can act on, not an internal fault. */
@@ -690,6 +727,8 @@ export interface ServiceDependencies {
   uploadGuard?: UploadGuard;
   /** Unset: downloads cannot be saved to folders. */
   downloadFolder?: DownloadFolder;
+  /** Default: today's small limits. */
+  downloadLimits?: DownloadLimits;
   /** Operator-owned checks every downloaded file must pass, in order. */
   downloadInspectors?: readonly DownloadInspector[];
   approvalGate?: ApprovalGate;
@@ -985,6 +1024,7 @@ export class AgentBrowserService {
   private readonly egressEnforcement = new Map<string, EgressEnforcement>();
   private readonly uploadGuard: UploadGuard;
   private readonly downloadFolder: DownloadFolder;
+  private readonly downloadLimits: DownloadLimits;
   private readonly downloadInspection: DownloadInspection;
   private readonly sessionPolicyFactory:
     | ((tenantId: string | undefined) => { networkPolicy: NetworkPolicy; clear: () => void })
@@ -1253,6 +1293,7 @@ export class AgentBrowserService {
     this.egressGateway = deps.egressGateway === true;
     this.limitsResponses = deps.limitsResponses === true;
     this.upstreamProxy = deps.upstreamProxy;
+    this.downloadLimits = deps.downloadLimits ?? downloadLimitsFromEnvironment({});
     this.downloadFolder =
       deps.downloadFolder ?? createDownloadFolder({ roots: [], protectedPaths: [] });
     this.uploadGuard = deps.uploadGuard ?? createUploadGuard({ protectedPaths: [] });
@@ -2859,7 +2900,7 @@ export class AgentBrowserService {
       if (request.cdpAttach === true) engineRequest.cdpAttach = true;
       engineRequest.downloadPolicy = {
         allow: request.allowDownloads ?? false,
-        maxBytes: request.maxDownloadBytes ?? 10 * 1024 * 1024,
+        maxBytes: this.downloadLimitFor(request),
       };
       const engine = this.resolveEngine(request.engine);
       const capabilities = await engine.capabilities();
@@ -3169,6 +3210,7 @@ export class AgentBrowserService {
                 policy: sessionPolicy,
                 budget: this.downloadBudget,
                 admission: this.downloadBudget.connections.createSessionScope(8, context.signal),
+                onlyOwnSizeLimit: this.downloadLimits.chosen,
                 signal: context.signal,
                 onOutcome: (outcome) => {
                   const fields = this.secretManager.redact({
@@ -3198,7 +3240,7 @@ export class AgentBrowserService {
 
         this.sessionDownloadPolicy.set(session.sessionId, {
           allowDownloads: request.allowDownloads === true,
-          maxDownloadBytes: request.maxDownloadBytes ?? 10 * 1024 * 1024,
+          maxDownloadBytes: this.downloadLimitFor(request),
         });
         this.sessionPolicies.set(session.sessionId, sessionPolicy);
         this.egressEnforcement.set(session.sessionId, enforcement);
@@ -7255,42 +7297,57 @@ export class AgentBrowserService {
           throw error;
         }
       };
-      return this.withInspection(sessionId, async (slot) => {
+      const extraMs = extraTimeFor(policy.maxDownloadBytes, request.saveTo);
+      const timing = { extraMs, large: allowsLarge(policy.maxDownloadBytes) };
+      return this.withInspection(sessionId, timing, async (slot) => {
         const {
-          bytes,
+          content,
           contentType: declared,
           url: source = request.url,
         } = await transport
-          .download(request.url, { maxBytes: policy.maxDownloadBytes, onRedirect })
+          .download(request.url, {
+            maxBytes: policy.maxDownloadBytes,
+            timeoutMs: 30_000 + extraMs,
+            onRedirect,
+          })
           // The transport reports only that it failed.
           .catch((error) => {
             throw question ?? error;
           });
-        owner.signal.throwIfAborted();
-        this.requirePage(sessionId, pageId);
-
-        if (bytes.length > policy.maxDownloadBytes) {
-          throw new ServiceError(
-            'DOWNLOAD_BLOCKED',
-            `Payload is ${bytes.length} bytes; this session allows at most ${policy.maxDownloadBytes} bytes.`,
-            false,
-            { sizeBytes: bytes.length, maxDownloadBytes: policy.maxDownloadBytes }
+        try {
+          owner.signal.throwIfAborted();
+          this.requirePage(sessionId, pageId);
+          if (content.size > policy.maxDownloadBytes) {
+            throw new ServiceError(
+              'DOWNLOAD_BLOCKED',
+              `Payload is ${content.size} bytes; this session allows at most ${policy.maxDownloadBytes} bytes.`,
+              false,
+              { sizeBytes: content.size, maxDownloadBytes: policy.maxDownloadBytes }
+            );
+          }
+          this.admitSize(content.size, request.saveTo);
+          const assertAllowed = () => void this.requirePage(sessionId, pageId);
+          const name = request.filename ?? nameInUrl(request.url);
+          const alsoNamed = [nameInUrl(request.url), nameInUrl(source)];
+          const examined = await examine(content);
+          const type = fileTypeOf({ examined, filename: name, alsoNamed, declared });
+          const scan = await this.inspectDownload(sessionId, slot, {
+            content,
+            sha256: examined.sha256,
+            contentType: type.contentType,
+            sourceOrigin: new URL(request.url).origin,
+            ...(request.filename !== undefined ? { filename: request.filename } : {}),
+          });
+          this.requirePage(sessionId, pageId);
+          if (type.program) questions?.program(examined, name);
+          return await this.keepDownload(
+            sessionId,
+            { content, type, scan, filename: request.filename, saveAs: name, assertAllowed },
+            request.saveTo
           );
+        } finally {
+          await content.dispose().catch(() => {});
         }
-
-        const name = request.filename ?? nameInUrl(request.url);
-        const alsoNamed = [nameInUrl(request.url), nameInUrl(source)];
-        const type = fileTypeOf({ bytes, filename: name, alsoNamed, declared });
-        const scan = await this.inspectDownload(sessionId, slot, {
-          bytes,
-          contentType: type.contentType,
-          sourceOrigin: new URL(request.url).origin,
-          ...(request.filename !== undefined ? { filename: request.filename } : {}),
-        });
-        this.requirePage(sessionId, pageId);
-        if (type.program) questions?.program(bytes, name);
-        const stored = this.storeDownload(sessionId, type, bytes, request.filename, scan);
-        return this.saveDownload(stored, name, bytes, request.saveTo);
       });
     });
   }
@@ -7318,46 +7375,85 @@ export class AgentBrowserService {
       const questions = this.downloadQuestions(sessionId);
       const { engineSession } = this.requireSession(sessionId);
       const pageUrl = questions ? await currentUrlOf(page) : '';
+      const timing = {
+        extraMs: extraTimeFor(policy.maxDownloadBytes, options.saveTo),
+        large: allowsLarge(policy.maxDownloadBytes),
+      };
       // Reserved before the file is taken, because taking it consumes it.
-      return this.withInspection(sessionId, async (slot) => {
+      return this.withInspection(sessionId, timing, async (slot) => {
         const found = engineSession.findDownload?.(page.enginePage.id, filename);
         const source = found?.source;
         // An engine that cannot say where a file came from leaves only the page that is open.
         if (found || !engineSession.findDownload) questions?.download(source ?? pageUrl);
+        this.admitSize(found?.size ?? 0, options.saveTo);
         const captured = await engineSession.takeDownload?.(
           page.enginePage.id,
           found?.downloadId ?? filename
         );
-        const bytes = captured?.bytes;
 
-        if (bytes === undefined) {
+        if (captured === undefined) {
           throw new ServiceError(
             'NOT_FOUND',
             `No captured download '${filename}' on this page. Downloads appear as download.finished events; collect after the event fires.`
           );
         }
-        if (bytes.byteLength > policy.maxDownloadBytes)
-          throw new ServiceError(
-            'DOWNLOAD_BLOCKED',
-            'Captured download exceeds the session byte limit'
+        const { content } = captured;
+        try {
+          if (content.size > policy.maxDownloadBytes)
+            throw new ServiceError(
+              'DOWNLOAD_BLOCKED',
+              'Captured download exceeds the session byte limit'
+            );
+          this.admitSize(content.size, options.saveTo);
+          // A cookie handoff or a close can land while the scanner works, or the disk.
+          const assertAllowed = () => {
+            this.refuseExportIfMarked(sessionId);
+            this.requirePage(sessionId, pageId);
+          };
+          const capturedFilename = captured.filename ?? filename;
+          const alsoNamed = source ? [nameInUrl(source)] : [];
+          const examined = await examine(content);
+          const type = fileTypeOf({ examined, filename: capturedFilename, alsoNamed });
+          const scan = await this.inspectDownload(sessionId, slot, {
+            content,
+            sha256: examined.sha256,
+            contentType: type.contentType,
+            filename: capturedFilename,
+          });
+          assertAllowed();
+          if (type.program) questions?.program(examined, capturedFilename);
+          return await this.keepDownload(
+            sessionId,
+            {
+              content,
+              type,
+              scan,
+              filename: capturedFilename,
+              saveAs: capturedFilename,
+              assertAllowed,
+            },
+            options.saveTo
           );
-        const capturedFilename = captured?.filename ?? filename;
-
-        const alsoNamed = source ? [nameInUrl(source)] : [];
-        const type = fileTypeOf({ bytes, filename: capturedFilename, alsoNamed });
-        const scan = await this.inspectDownload(sessionId, slot, {
-          bytes,
-          contentType: type.contentType,
-          filename: capturedFilename,
-        });
-        // A cookie handoff or a close can land while the scanner works.
-        this.refuseExportIfMarked(sessionId);
-        this.requirePage(sessionId, pageId);
-        if (type.program) questions?.program(bytes, capturedFilename);
-        const stored = this.storeDownload(sessionId, type, bytes, capturedFilename, scan);
-        return this.saveDownload(stored, capturedFilename, bytes, options.saveTo);
+        } finally {
+          await content.dispose().catch(() => {});
+        }
       });
     });
+  }
+
+  /** A file that is too large for an artifact needs a folder to go to. */
+  private admitSize(size: number, directory: string | undefined): void {
+    if (directory !== undefined || size <= this.artifacts.maxPayloadBytes) return;
+    const rule = 'download.needs-folder';
+    throw new ServiceError('DOWNLOAD_BLOCKED', DOWNLOAD_REFUSALS[rule], false, {
+      rule,
+      sizeBytes: size,
+    });
+  }
+
+  private downloadLimitFor({ maxDownloadBytes }: ServiceSessionRequest): number {
+    const { usual, most } = this.downloadLimits;
+    return Math.min(maxDownloadBytes ?? usual, most);
   }
 
   /** Before anything is fetched or consumed. */
@@ -7368,42 +7464,60 @@ export class AgentBrowserService {
     throw new ServiceError('POLICY_DENIED', DOWNLOAD_REFUSALS[rule], false, { rule });
   }
 
-  /** The artifact exists by now and may not be collectable again, so a failure is only a warning. */
-  private async saveDownload(
-    stored: ArtifactMetadata,
-    filename: string,
-    bytes: Uint8Array,
+  /** Keeps a cleared file as an artifact, in the folder it should go to, or both. */
+  private async keepDownload(
+    sessionId: string,
+    file: KeptFile,
     directory: string | undefined
   ): Promise<DownloadReceipt> {
+    if (file.content.size > this.artifacts.maxPayloadBytes) {
+      if (directory === undefined) throw new Error('admitSize was not asked');
+      const saved = await this.downloadFolder
+        .save(directory, file.saveAs, file.content, file.assertAllowed)
+        .catch((error) => {
+          if (error instanceof ServiceError) throw error;
+          throw new ServiceError(
+            'INTERNAL',
+            'The file could not be saved to the folder and was too large to keep. Download it again.'
+          );
+        });
+      try {
+        const stored = this.storeDownload(sessionId, file, new Uint8Array(), file.content.size);
+        return withSavedFile(stored, saved);
+      } catch (error) {
+        // The caller will not hear of it.
+        await rm(saved.path, { force: true });
+        throw error;
+      }
+    }
+    const stored = this.storeDownload(sessionId, file, await bytesOf(file.content));
     if (directory === undefined) return stored;
-    const warn = (warning: string) => ({ warnings: [...(stored.warnings ?? []), warning] });
     try {
-      const { path, marked } = await this.downloadFolder.save(directory, filename, bytes);
-      return {
-        ...stored,
-        savedPath: path,
-        ...(marked ? {} : warn('The saved file could not be marked as coming from the internet.')),
-      };
+      return withSavedFile(
+        stored,
+        await this.downloadFolder.save(directory, file.saveAs, file.content, file.assertAllowed)
+      );
     } catch {
-      return {
-        ...stored,
-        ...warn('The file was not saved to the folder. It is stored as this artifact.'),
-      };
+      // The artifact exists by now and may not be collectable again.
+      return withWarning(
+        stored,
+        'The file was not saved to the folder. It is stored as this artifact.'
+      );
     }
   }
 
   private storeDownload(
     sessionId: string,
-    { contentType, warnings }: FileType,
+    { type: { contentType, warnings }, filename, scan }: KeptFile,
     bytes: Uint8Array,
-    filename: string | undefined,
-    scan: DownloadScan
+    savedBytes?: number
   ): ArtifactMetadata {
     try {
       return this.putArtifact(sessionId, 'download', contentType, bytes, {
         ...(filename !== undefined ? { filename } : {}),
         sessionId,
         scan,
+        ...(savedBytes !== undefined ? { savedBytes } : {}),
         ...(warnings.length > 0 ? { warnings: [...warnings] } : {}),
       });
     } catch (error) {
@@ -7417,10 +7531,11 @@ export class AgentBrowserService {
 
   private async withInspection<Result>(
     sessionId: string,
+    timing: { readonly extraMs: number; readonly large: boolean },
     work: (slot: InspectionSlot) => Promise<Result>
   ): Promise<Result> {
     const { tenantId } = this.requireSession(sessionId).metadata;
-    const reserved = await this.downloadInspection.reserve({ sessionId, tenantId }, work);
+    const reserved = await this.downloadInspection.reserve({ sessionId, tenantId }, work, timing);
     if (reserved !== undefined) return reserved.result;
     const rule = 'download.scanner-busy';
     throw new ServiceError('QUOTA_EXCEEDED', DOWNLOAD_REFUSALS[rule], true, { rule });
@@ -7430,7 +7545,7 @@ export class AgentBrowserService {
   private async inspectDownload(
     sessionId: string,
     slot: InspectionSlot,
-    file: Pick<DownloadSubject, 'bytes' | 'contentType' | 'filename' | 'sourceOrigin'>
+    file: Omit<DownloadSubject, 'sessionId' | 'tenantId'>
   ): Promise<DownloadScan> {
     const owner = this.requireSession(sessionId);
     const { tenantId } = owner.metadata;

@@ -58,6 +58,7 @@ export function artifactReference(artifact: ArtifactRef): ArtifactRef {
   return {
     ...(artifact.warnings ? { warnings: artifact.warnings } : {}),
     ...(artifact.savedPath !== undefined ? { savedPath: artifact.savedPath } : {}),
+    ...(artifact.savedOnly ? { savedOnly: true } : {}),
     ...(artifact.coordinates ? { coordinates: parseViewportCapture(artifact.coordinates) } : {}),
     artifactId: artifact.artifactId,
     type: artifact.type,

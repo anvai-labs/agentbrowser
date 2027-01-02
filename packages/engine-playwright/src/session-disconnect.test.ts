@@ -40,6 +40,7 @@ function page() {
     url: vi.fn().mockReturnValue('about:blank'),
     goto: vi.fn().mockResolvedValue(null),
     mainFrame: vi.fn(),
+    context: vi.fn(() => ({ browser: () => null })),
   };
 }
 
@@ -89,6 +90,8 @@ function browser(contexts: ReturnType<typeof context>[] = []) {
   };
 }
 
+/** One listener belongs to the browser itself: it deletes the folder for downloads. */
+const BROWSER_OWN = 1;
 const engines: PlaywrightChromiumEngine[] = [];
 beforeEach(() => vi.resetAllMocks());
 afterEach(async () => {
@@ -128,12 +131,12 @@ describe('typed engine-session disconnect evidence', () => {
     const session = await engine.createSession({ headless: true });
     const signal = session.disconnected;
 
-    expect(host.listenerCount('disconnected')).toBe(1);
+    expect(host.listenerCount('disconnected')).toBe(BROWSER_OWN + 1);
     expect(ownedContext.listenerCount('close')).toBe(1);
     expect(ownedContext.listenerCount('page')).toBe(1);
     await session.close('intentional');
     expect(signal?.aborted).toBe(false);
-    expect(host.listenerCount('disconnected')).toBe(0);
+    expect(host.listenerCount('disconnected')).toBe(BROWSER_OWN);
     expect(ownedContext.listenerCount('close')).toBe(0);
     expect(ownedContext.listenerCount('page')).toBe(0);
   });
@@ -191,7 +194,7 @@ describe('typed engine-session disconnect evidence', () => {
       message: 'Browser session disconnected during creation.',
     });
     expect(ownedContext.close).toHaveBeenCalledTimes(1);
-    expect(host.listenerCount('disconnected')).toBe(0);
+    expect(host.listenerCount('disconnected')).toBe(BROWSER_OWN);
     expect(ownedContext.listenerCount('close')).toBe(0);
   });
 
@@ -225,7 +228,7 @@ describe('typed engine-session disconnect evidence', () => {
         cookies: [{ name: 'sid', value: 'x', domain: 'example.test', path: '/' }],
       })
     ).rejects.toThrow('PRIVATE cookie setup failure');
-    expect(host.listenerCount('disconnected')).toBe(0);
+    expect(host.listenerCount('disconnected')).toBe(BROWSER_OWN);
     expect(ownedContext.listenerCount('close')).toBe(0);
   });
 });

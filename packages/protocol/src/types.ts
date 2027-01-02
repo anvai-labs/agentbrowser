@@ -1142,6 +1142,8 @@ export interface ArtifactRef {
   scan?: 'none' | 'clean';
   /** Downloads only: where the service saved a copy on its own machine, when asked to. */
   savedPath?: string;
+  /** Too large to keep as an artifact: the only copy is at `savedPath`. */
+  savedOnly?: true;
 }
 
 /**

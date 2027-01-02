@@ -36,7 +36,9 @@ it('asks about changes on every site after a sign-in on one', () => {
 
 it('says nothing about a program that the website could have written', () => {
   const { access, grants } = session();
-  expect(() => access.program(new Uint8Array(5), 'safe.bat')).toThrow('APPROVAL_REQUIRED');
+  expect(() => access.program({ sha256: 'ab'.repeat(32), size: 5 }, 'safe.bat')).toThrow(
+    'APPROVAL_REQUIRED'
+  );
   expect(grants.listRequests('acme')[0]?.summary).toEqual({
     facts: expect.stringMatching(/^keep a downloaded program: 5 bytes, SHA-256 [0-9a-f]{64}$/),
     pageText: 'safe.bat',

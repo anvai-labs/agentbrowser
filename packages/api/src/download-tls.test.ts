@@ -2,6 +2,7 @@ import { once } from 'node:events';
 import { createServer as httpsServer } from 'node:https';
 import { type Server, type Socket, createServer as tcpServer } from 'node:net';
 import type { TLSSocket } from 'node:tls';
+import { bytesOf } from '@agentbrowser/engine';
 import { NetworkPolicy } from '@agentbrowser/policy';
 import { certificates } from '@agentbrowser/testkit';
 import { beforeAll, describe, expect, it, vi } from 'vitest';
@@ -62,7 +63,7 @@ describe('production download TLS handoff', () => {
           const result = await transport.download(`https://${hostname}:${fixture.port}/file`, {
             maxBytes: 1024,
           });
-          expect(Buffer.from(result.bytes).toString()).toBe('secure download');
+          expect(Buffer.from(await bytesOf(result.content)).toString()).toBe('secure download');
         }
         expect(hosts).toEqual(Array(2).fill(`${hostname}:${fixture.port}`));
         expect(names).toEqual(Array(2).fill(hostname === 'download.invalid' ? hostname : false));

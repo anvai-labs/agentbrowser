@@ -163,7 +163,7 @@ const SAVE_TO = {
   type: 'string',
   minLength: 1,
   description:
-    "Also save the file into this existing folder on the service's machine. The operator must allow the folder. Never replaces a file; savedPath is the result.",
+    "Also save the file into this existing folder on the service's machine. The operator must allow the folder. Never replaces a file; savedPath is the result. Needed for files that are too large for an artifact, which are then only there (savedOnly).",
 };
 
 function saveToOf({ saveTo }: Record<string, unknown>): { saveTo?: string } {
@@ -336,7 +336,7 @@ export function buildTools(
     if (inline !== undefined && typeof inline !== 'boolean')
       throw new UsageError('inline must be a boolean');
     const reference = artifactReference(artifact);
-    if (!inline && artifactDirectory === undefined) return reference;
+    if (artifact.savedOnly || (!inline && artifactDirectory === undefined)) return reference;
     const contentBase64 =
       artifact.inline?.contentBase64 ??
       (await client.sessions.artifact(sessionId, artifact.artifactId)).contentBase64;
@@ -441,9 +441,9 @@ export function buildTools(
           maxDownloadBytes: {
             type: 'integer',
             minimum: 1,
-            maximum: 10485760,
+            maximum: 2147483648,
             description:
-              'Largest file this session may download, in bytes (default and maximum 10485760). The server may allow less.',
+              "Largest file this session may download, in bytes. Default: the operator's limit, or 10485760 without one. More than the operator allows has no effect.",
           },
           allowServiceWorkers: {
             type: 'boolean',

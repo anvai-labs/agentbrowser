@@ -10,7 +10,7 @@ type InternalPage = EnginePage & {
 };
 type InternalSession = EngineSession & {
   context: BrowserContext;
-  downloads: Map<string, unknown>;
+  downloads: { pages: Map<string, unknown> };
   registerPlaywrightPage(
     page: Page,
     viewport?: { width: number; height: number }
@@ -58,7 +58,7 @@ it.each(['before registration', 'during viewport setup'])(
       ).rejects.toMatchObject({ code: 'PAGE_NOT_FOUND' });
       expectOwnedHandlersRemoved(raw, baseline);
       expect((await session.pages()).map((page) => page.id)).toEqual([opener.id]);
-      expect([...session.downloads.keys()]).toEqual([opener.id]);
+      expect([...session.downloads.pages.keys()]).toEqual([opener.id]);
     } finally {
       await engine.close();
     }
@@ -96,7 +96,7 @@ it.each(['before registration', 'before announcement'])(
       expect(popup.isClosed()).toBe(true);
       expect(announced.mock.calls.filter(([event]) => event.type === 'page.created')).toEqual([]);
       expect((await session.pages()).map((page) => page.id)).toEqual([opener.id]);
-      expect([...session.downloads.keys()]).toEqual([opener.id]);
+      expect([...session.downloads.pages.keys()]).toEqual([opener.id]);
       expect(baseline).toBeDefined();
       expectOwnedHandlersRemoved(popup, baseline!);
     } finally {
@@ -129,7 +129,7 @@ it('a browser-closed adopted page removes owned handlers and ends its stream wit
     expectOwnedHandlersRemoved(raw, baseline);
     expect(raw.listeners('close')).toContain(callerClose);
     expect(await session.pages()).toEqual([]);
-    expect(session.downloads.size).toBe(0);
+    expect(session.downloads.pages.size).toBe(0);
     await page.close();
     expect(callerClose).toHaveBeenCalledOnce();
   } finally {

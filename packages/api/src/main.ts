@@ -20,6 +20,7 @@ import {
 import { deploymentModeFromEnvironment } from './cdp-config.js';
 import { operatorCdpFromEnvironment } from './cdp-startup.js';
 import { clamdAddressFromEnvironment, clamdStartupWarning } from './clamd-inspector.js';
+import { downloadLimitWarning } from './downloaded-file.js';
 import { egressGatewayFromEnvironment } from './egress-gateway-config.js';
 import { preflight } from './engine-preflight.js';
 import { extractMaxBytesFromEnvironment } from './extraction-config.js';
@@ -158,6 +159,13 @@ const scannerWarning =
     ? undefined
     : await clamdStartupWarning(clamd);
 if (scannerWarning) console.warn(`[agentbrowser] ${scannerWarning}`);
+const limitWarning = downloadLimitWarning(
+  process.env,
+  egressGatewayFromEnvironment(process.env) &&
+    !networkPolicy?.limitsResponses &&
+    (policy?.kind !== 'file' || policy.limits.maxResponseBytes === undefined)
+);
+if (limitWarning) console.warn(`[agentbrowser] ${limitWarning}`);
 
 // TD-BROWSER-7 Phase 2: real Safari via safaridriver, registered for
 // capability discovery. The guarded service always attaches an egress policy,

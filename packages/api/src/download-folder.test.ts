@@ -12,6 +12,7 @@ import {
 } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { contentInMemory } from '@agentbrowser/engine';
 import { afterEach, beforeEach, expect, it } from 'vitest';
 import {
   createDownloadFolder,
@@ -19,7 +20,7 @@ import {
   safeFilename,
 } from './download-folder.js';
 
-const bytes = new TextEncoder().encode('new');
+const content = contentInMemory(new TextEncoder().encode('new'));
 let base: string;
 const at = (...parts: string[]) => join(base, ...parts);
 beforeEach(async () => {
@@ -54,7 +55,7 @@ it('admits only existing folders inside the chosen ones', async () => {
 it('saves privately and never replaces a file or writes through a link', async () => {
   await writeFile(at('inbox/a.pdf'), 'old');
   await symlink(at('elsewhere/target'), at('inbox', 'a (1).pdf'));
-  const { path, marked } = await folder().save(at('inbox'), 'a.pdf', bytes);
+  const { path, marked } = await folder().save(at('inbox'), 'a.pdf', content);
   expect(path).toBe(at('inbox/a (2).pdf'));
   expect(marked).toBe(true);
   expect(await readFile(at('inbox/a.pdf'), 'utf8')).toBe('old');
@@ -63,14 +64,14 @@ it('saves privately and never replaces a file or writes through a link', async (
 });
 
 it.runIf(process.platform === 'darwin')('marks the file as downloaded', async () => {
-  const { path } = await folder().save(at('inbox'), 'setup.dmg', bytes);
+  const { path } = await folder().save(at('inbox'), 'setup.dmg', content);
   expect(
     execFileSync('/usr/bin/xattr', ['-p', 'com.apple.quarantine', path], { encoding: 'utf8' })
   ).toMatch(/^0081;[0-9a-f]+;AgentBrowser;/);
 });
 
 it.runIf(process.platform === 'win32')('marks the file as coming from the internet', async () => {
-  const { path } = await folder().save(at('inbox'), 'setup.exe', bytes);
+  const { path } = await folder().save(at('inbox'), 'setup.exe', content);
   expect(await readFile(`${path}:Zone.Identifier`, 'utf8')).toContain('ZoneId=3');
 });
 
@@ -78,7 +79,7 @@ it('says when the mark could not be set', async () => {
   const failing = folder(async () => {
     throw new Error('no');
   });
-  expect(await failing.save(at('inbox'), 'x', bytes)).toMatchObject({ marked: false });
+  expect(await failing.save(at('inbox'), 'x', content)).toMatchObject({ marked: false });
 });
 
 it.each([
@@ -117,19 +118,19 @@ it('never takes the name of a protected file that is missing', async () => {
     roots: [at('inbox')],
     protectedPaths: [at('inbox/policy.json')],
   });
-  const { path } = await guarded.save(at('inbox'), 'Policy.json', bytes);
+  const { path } = await guarded.save(at('inbox'), 'Policy.json', content);
   expect(path).toBe(at('inbox/Policy (1).json'));
 });
 
 it('leaves nothing behind but the file, and nothing at all when saving fails', async () => {
-  await folder().save(at('inbox/sub'), 'a', bytes);
+  await folder().save(at('inbox/sub'), 'a', content);
   expect(await readdir(at('inbox/sub'))).toEqual(['a']);
   // Every name is taken, after the draft was written.
   const broken = folder(async () => {
     for (let copy = 0; copy < 100; copy++)
       await writeFile(at('inbox/sub', copy === 0 ? 'b' : `b (${copy})`), '');
   });
-  await expect(broken.save(at('inbox/sub'), 'b', bytes)).rejects.toThrow('many files');
+  await expect(broken.save(at('inbox/sub'), 'b', content)).rejects.toThrow('many files');
   expect((await readdir(at('inbox/sub'))).filter((name) => name.endsWith('.part'))).toEqual([]);
 });
 

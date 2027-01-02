@@ -18,6 +18,7 @@ import type {
   ScreenshotRequest,
   Viewport,
 } from '@agentbrowser/protocol';
+import type { FileContent } from './file-content.js';
 
 // Re-export protocol types used in engine interface
 export type {
@@ -538,11 +539,14 @@ export interface EngineSession {
   readonly egressProxied?: true;
   /** Diagnostics from the engine host, shared by all consumption surfaces. */
   readonly warnings?: readonly string[];
-  /** Consume a captured download by unique ID, or an unambiguous legacy filename. */
+  /**
+   * Consume a captured download by unique ID, or an unambiguous legacy filename. The caller
+   * disposes of the content, which may end with the session.
+   */
   takeDownload?(
     pageId: string,
     downloadId: string
-  ): Promise<{ downloadId: string; filename: string; bytes: Uint8Array } | undefined>;
+  ): Promise<{ downloadId: string; filename: string; content: FileContent } | undefined>;
   /**
    * Which captured download a later `takeDownload` would give, without consuming it.
    * `source` is its address or, when that names no site, the site of the page that made it.
@@ -550,7 +554,7 @@ export interface EngineSession {
   findDownload?(
     pageId: string,
     downloadId: string
-  ): { downloadId: string; source: string } | undefined;
+  ): { downloadId: string; source: string; size?: number } | undefined;
   /**
    * Session ID
    */

@@ -2,7 +2,6 @@
  * ADR-036, `local` profile: what one session may do after the operator said yes once.
  * Sites are origins that the service read from the browser or the request, never page text.
  */
-import { createHash } from 'node:crypto';
 import type {
   AccessSubject,
   GrantResource,
@@ -69,13 +68,12 @@ export class SiteAccess {
   }
 
   /** Asked for each program, by its content. */
-  program(bytes: Uint8Array, name: string): void {
-    const fingerprint = createHash('sha256').update(bytes).digest('hex');
+  program({ sha256: fingerprint, size }: { sha256: string; size: number }, name: string): void {
     const subject = this.subject('download.program', { kind: 'action', fingerprint });
     if (this.grants.take(subject)) return;
     const pageText = clip(plain(name), 200);
     this.ask(subject, 'this program', 'download it again', {
-      facts: `keep a downloaded program: ${bytes.byteLength} bytes, SHA-256 ${fingerprint}`,
+      facts: `keep a downloaded program: ${size} bytes, SHA-256 ${fingerprint}`,
       ...(pageText ? { pageText } : {}),
     });
   }

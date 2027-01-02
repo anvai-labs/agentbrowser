@@ -572,8 +572,19 @@ export class GrantsClient {
   }
 }
 
+/** For a large file, which needs a folder. The service gives up before this, and Node's `fetch` after it. */
+const LARGE_DOWNLOAD_MS = 290_000;
+
 export class SessionsClient {
-  constructor(private readonly http: HttpClient) {}
+  constructor(
+    private readonly http: HttpClient,
+    /** The caller chose how long to wait, also for large files. */
+    private readonly ownTimeout = false
+  ) {}
+
+  private patienceFor(saveTo: string | undefined): { timeoutMs?: number } {
+    return saveTo === undefined || this.ownTimeout ? {} : { timeoutMs: LARGE_DOWNLOAD_MS };
+  }
 
   /** Read live sanitized scope denials; disconnect/cancel never changes the session. */
   async *traceDenials(
@@ -1247,6 +1258,7 @@ export class SessionsClient {
   ): Promise<ArtifactRef> {
     return this.http.requestJson(`/v1/sessions/${sessionId}/pages/${pageId}/download`, {
       method: 'POST',
+      ...this.patienceFor(request.saveTo),
       body: request,
     });
   }
@@ -1264,7 +1276,11 @@ export class SessionsClient {
   ): Promise<ArtifactRef> {
     return this.http.requestJson(
       `/v1/sessions/${sessionId}/pages/${pageId}/downloads/${encodeURIComponent(downloadIdOrFilename)}`,
-      { method: 'POST', ...(options.saveTo !== undefined ? { body: options } : {}) }
+      {
+        method: 'POST',
+        ...this.patienceFor(options.saveTo),
+        ...(options.saveTo !== undefined ? { body: options } : {}),
+      }
     );
   }
 }
@@ -1306,7 +1322,7 @@ export class AgentBrowserClient {
       this.customHeaders,
       options.requestSignal
     );
-    this.sessions = new SessionsClient(this.http);
+    this.sessions = new SessionsClient(this.http, Boolean(options.timeout));
     this.engagements = new EngagementsClient(this.http);
     this.grants = new GrantsClient(this.http, this.timeout);
   }

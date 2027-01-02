@@ -16,6 +16,7 @@ import {
 } from './cdp-startup.js';
 import { clamdAddressFromEnvironment, clamdInspector } from './clamd-inspector.js';
 import { type DownloadFolder, downloadFolderFromEnvironment } from './download-folder.js';
+import { downloadLimitsFromEnvironment } from './downloaded-file.js';
 import {
   cdpAttachAdmission,
   FLOOR_DELEGATED_REQUIRES_OPERATOR,
@@ -655,10 +656,9 @@ export async function buildServer(options: ServerOptions = {}): Promise<FastifyI
     throw new Error('AGENTBROWSER_UPSTREAM_PROXY requires AGENTBROWSER_EGRESS_GATEWAY=on');
   if (upstreamProxy && (await isOnThisMachine(upstreamProxy))) ownPorts.add(upstreamProxy.port);
   const limitsResponses =
-    process.env.AGENTBROWSER_MAX_RESPONSE_BYTES !== undefined ||
+    Boolean(process.env.AGENTBROWSER_MAX_RESPONSE_BYTES?.trim()) ||
     policyLimiter?.limits.maxResponseBytes !== undefined ||
-    // It may have a limit of its own, which cannot be told from the default.
-    options.networkPolicy !== undefined;
+    options.networkPolicy?.limitsResponses === true;
   // TD-BROWSER-16 phase 4: the login browser. Not a session: no id, no refs,
   // no pages on any agent surface — only the operator routes below touch it.
   const loginBrowser = new LoginBrowserService({
@@ -796,6 +796,7 @@ export async function buildServer(options: ServerOptions = {}): Promise<FastifyI
           process.env,
           journalHistory.map(({ keyFile }) => keyFile)
         ),
+      downloadLimits: downloadLimitsFromEnvironment(process.env),
       downloadFolder:
         options.downloadFolder ??
         downloadFolderFromEnvironment(
@@ -3023,6 +3024,16 @@ export async function buildServer(options: ServerOptions = {}): Promise<FastifyI
               },
             });
           }
+
+          if (stored.metadata.savedOnly)
+            return responseStatus(404, {
+              error: {
+                code: 'NOT_FOUND',
+                message:
+                  'This file was too large to keep as an artifact. It is only in the folder it was saved to.',
+                retryable: false,
+              },
+            });
 
           return responseDraft({
             metadata: stored.metadata,

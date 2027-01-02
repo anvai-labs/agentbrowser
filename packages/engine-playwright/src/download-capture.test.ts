@@ -1,5 +1,5 @@
 import http from 'node:http';
-import type { EngineEvent } from '@agentbrowser/engine';
+import { bytesOf, type EngineEvent } from '@agentbrowser/engine';
 import { describe, expect, it, vi } from 'vitest';
 import { PlaywrightChromiumEngine } from './index.js';
 
@@ -149,16 +149,18 @@ describe('in-page download policy and hold budget (spec 10)', () => {
     const fixtures = await downloadFixtures();
     const harness = await observedDownloadPage(fixtures, {
       allow: true,
-      maxBytes: 30 * 1024 * 1024,
+      maxBytes: 12 * 1024 * 1024,
     });
     const { engine, session, page, trigger, waitForDownloads, createdId } = harness;
     try {
-      // Each download fits the policy (30 MiB) but two of them exceed the
-      // engine's 20 MiB hold budget: the oldest must be evicted, not kept.
+      // Each fits the policy, and two of them the room for twice that much: the third evicts
+      // the oldest.
       await trigger('big-a.bin', 11 * 1024 * 1024);
       await waitForDownloads(1);
       await trigger('big-b.bin', 11 * 1024 * 1024);
       await waitForDownloads(2);
+      await trigger('big-c.bin', 11 * 1024 * 1024);
+      await waitForDownloads(3);
 
       const idA = createdId('big-a.bin');
       const idB = createdId('big-b.bin');
@@ -167,8 +169,8 @@ describe('in-page download policy and hold budget (spec 10)', () => {
       const kept = await session.takeDownload?.(page.id, idB);
       expect(kept?.filename).toBe('big-b.bin');
       expect(kept?.downloadId).toBe(idB);
-      expect(kept?.bytes.byteLength).toBe(11 * 1024 * 1024);
-      expect(Buffer.from(kept?.bytes ?? []).toString('utf8')[0]).toBe('a');
+      expect(kept?.content.size).toBe(11 * 1024 * 1024);
+      if (kept) expect((await bytesOf(kept.content))[0]).toBe(0x61);
     } finally {
       await page.close().catch(() => {});
       await engine.close();
@@ -196,7 +198,7 @@ describe('in-page download policy and hold budget (spec 10)', () => {
       const first = await session.takeDownload?.(page.id, idFirst);
       expect(first?.downloadId).toBe(idFirst);
       expect(first?.filename).toBe('same.csv');
-      expect(Buffer.from(first?.bytes ?? []).toString('utf8')).toBe('a'.repeat(16));
+      expect(first && Buffer.from(await bytesOf(first.content)).toString()).toBe('a'.repeat(16));
 
       // The second capture is untouched and consumable by its own id.
       const idSecond = events

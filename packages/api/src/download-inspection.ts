@@ -4,12 +4,12 @@
  * see, choose or skip them. Anything but a clean verdict refuses the file,
  * including an inspector that fails, hangs or answers nonsense.
  */
-import { createHash } from 'node:crypto';
+import type { FileContent } from '@agentbrowser/engine';
 import type { DownloadRefusalRule } from '@agentbrowser/protocol';
 
 export interface DownloadSubject {
-  /** This inspector's own copy: changing or transferring it affects nobody else. */
-  readonly bytes: Uint8Array;
+  /** Each reading starts anew and belongs to its reader. */
+  readonly content: Pick<FileContent, 'size' | 'read'>;
   readonly sha256: string;
   readonly contentType: string;
   readonly filename?: string;
@@ -45,23 +45,25 @@ export interface DownloadRefusal {
 export type DownloadScan = 'none' | 'clean';
 
 export interface DownloadInspectionOptions {
-  /** For all inspectors together. */
+  /** For all inspectors together, and a tenth of a second more for each MiB. */
   readonly timeoutMs?: number;
   /** For fetching and inspecting one file: below the 30 s at which the SDK and CLI stop waiting. */
   readonly totalMs?: number;
-  /** Files held in memory for inspection at once: overall, for one tenant and for one session. */
+  /** Files fetched and inspected at once: overall, for one tenant and for one session. */
   readonly maxConcurrent?: number;
   readonly maxConcurrentPerTenant?: number;
   readonly maxConcurrentPerSession?: number;
 }
 
-/** One file's place among those held in memory. */
+/** One file's place among those in progress. */
 export interface InspectionSlot {
   readonly expiresAt: number;
   /** Keeps the place taken until `work` ends, even when nobody waits for its answer. */
   hold(work: Promise<unknown>): void;
 }
 
+/** A slow scanner still reads this many bytes in a millisecond. */
+const SCANNED_PER_MS = (10 * 1024 * 1024) / 1000;
 const UNSCANNABLE: readonly UnscannableReason[] = ['too-large', 'encrypted', 'unreadable'];
 /** Threat names as scanners write them; no spaces, so a file cannot smuggle a sentence in. */
 const SIGNATURE = /^[\w.:/()+-]{1,100}$/;
@@ -90,20 +92,22 @@ export class DownloadInspection {
   /**
    * Runs `work`, which fetches one file and has it inspected, or returns
    * undefined when too many are in progress. Taken before the bytes exist, so
-   * waiting files cannot pile up in memory. The slot stays taken until every
+   * waiting files cannot pile up. The slot stays taken until every
    * inspector really ended: one that ignores its signal still holds the file,
    * and if it never ends, later downloads are refused rather than unbounded.
    */
   async reserve<Result>(
     owner: { readonly sessionId: string; readonly tenantId?: string | undefined },
-    work: (slot: InspectionSlot) => Promise<Result>
+    work: (slot: InspectionSlot) => Promise<Result>,
+    { extraMs = 0, large = false }: { readonly extraMs?: number; readonly large?: boolean } = {}
   ): Promise<{ readonly result: Result } | undefined> {
     const held: Promise<unknown>[] = [];
     const slot: InspectionSlot = {
-      expiresAt: performance.now() + this.totalMs,
+      expiresAt: performance.now() + this.totalMs + extraMs,
       hold: (pending) => void held.push(pending),
     };
-    if (this.inspectors.length === 0) return { result: await work(slot) };
+    // Small files that nobody inspects need no place.
+    if (this.inspectors.length === 0 && !large) return { result: await work(slot) };
     const entry = { sessionId: owner.sessionId, tenantId: owner.tenantId };
     const taken = [...this.active];
     if (
@@ -121,25 +125,24 @@ export class DownloadInspection {
   }
 
   async inspect(
-    file: Omit<DownloadSubject, 'sha256'>,
+    subject: DownloadSubject,
     session: AbortSignal,
     slot: InspectionSlot
   ): Promise<{ readonly scan: DownloadScan } | { readonly refusal: DownloadRefusal }> {
     if (this.inspectors.length === 0) return { scan: 'none' };
     session.throwIfAborted();
-    const sha256 = createHash('sha256').update(file.bytes).digest('hex');
     const stop = new AbortController();
     const onSessionEnd = () => stop.abort();
     session.addEventListener('abort', onSessionEnd, { once: true });
-    const timeLeft = Math.min(this.timeoutMs, Math.max(0, slot.expiresAt - performance.now()));
+    const wanted = this.timeoutMs + subject.content.size / SCANNED_PER_MS;
+    const timeLeft = Math.min(wanted, Math.max(0, slot.expiresAt - performance.now()));
     const timer = setTimeout(() => stop.abort(), timeLeft);
     try {
       for (const inspector of this.inspectors) {
-        const subject = { ...file, bytes: new Uint8Array(file.bytes), sha256 };
         const refusal = await refusalFrom(inspector, subject, stop.signal, slot);
         session.throwIfAborted();
         if (refusal !== undefined)
-          return { refusal: { ...refusal, inspector: inspector.name, sha256 } };
+          return { refusal: { ...refusal, inspector: inspector.name, sha256: subject.sha256 } };
       }
       return { scan: 'clean' };
     } finally {

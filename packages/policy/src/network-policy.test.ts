@@ -618,3 +618,13 @@ it('stamps genuine policy failures with the shared egress reason', async () => {
     new NetworkPolicy({ blockLoopback: true }).checkRequest({ hostname: '127.0.0.1' })
   ).rejects.toMatchObject({ code: 'POLICY_DENIED', details: { reason: 'egress_policy' } });
 });
+
+describe('limitsResponses', () => {
+  it('tells a chosen limit from the default', () => {
+    expect(new NetworkPolicy().limitsResponses).toBe(false);
+    expect(new NetworkPolicy({ maxResponseSize: 10 * 1024 * 1024 }).limitsResponses).toBe(true);
+    const policy = new NetworkPolicy();
+    policy.updateConfig({ maxResponseSize: 5 });
+    expect(policy.limitsResponses).toBe(true);
+  });
+});

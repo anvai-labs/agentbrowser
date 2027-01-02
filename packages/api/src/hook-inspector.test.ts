@@ -1,9 +1,11 @@
 import { spawn, spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { EventEmitter } from 'node:events';
 import { existsSync } from 'node:fs';
 import { chmod, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { contentInMemory } from '@agentbrowser/engine';
 import { FakeEngine } from '@agentbrowser/testkit';
 import { afterEach, expect, it, vi } from 'vitest';
 import { DownloadInspection, type DownloadSubject } from './download-inspection.js';
@@ -36,10 +38,12 @@ const directory = async () => {
 };
 /** A hook written in JavaScript, which runs on every platform. */
 const program = (source: string) => ({ path: process.execPath, args: ['-e', source] });
+const digest = (bytes: Uint8Array | string) => createHash('sha256').update(bytes).digest('hex');
 const scan = (source: string, file: Partial<DownloadSubject> = {}, timeoutMs = 15_000) => {
   const inspection = new DownloadInspection([hookInspector(program(source))], { timeoutMs });
   const subject = {
-    bytes: Buffer.from('file'),
+    content: contentInMemory(Buffer.from('file')),
+    sha256: digest('file'),
     contentType: 'text/plain',
     sessionId: 's',
     ...file,
@@ -60,7 +64,14 @@ it('gives the program the whole file and its description, and nothing secret', a
       require('node:fs').writeFileSync(${JSON.stringify(out)}, JSON.stringify({
         sha256: hash.digest('hex'), env: process.env })));`;
   const filename = '$(touch x); "a".pdf\u0000';
-  expect(await scan(source, { bytes, filename, sourceOrigin: 'https://example.com' })).toEqual({
+  expect(
+    await scan(source, {
+      content: contentInMemory(bytes),
+      sha256: digest(bytes),
+      filename,
+      sourceOrigin: 'https://example.com',
+    })
+  ).toEqual({
     scan: 'clean',
   });
   const { sha256, env } = JSON.parse(await readFile(out, 'utf8'));
@@ -107,14 +118,21 @@ it.each([
 });
 
 it('accepts a verdict given before the whole file was read', async () => {
-  expect(await scan('process.exit(0)', { bytes: Buffer.alloc(10_000_000) })).toEqual({
+  expect(
+    await scan('process.exit(0)', { content: contentInMemory(Buffer.alloc(10_000_000)) })
+  ).toEqual({
     scan: 'clean',
   });
 });
 
 it('refuses the file when the program cannot be started', async () => {
   const inspector = hookInspector({ path: join(await directory(), 'missing'), args: [] });
-  const subject = { bytes: Buffer.from('x'), sha256: '', contentType: 'a/b', sessionId: 's' };
+  const subject = {
+    content: contentInMemory(Buffer.from('x')),
+    sha256: '',
+    contentType: 'a/b',
+    sessionId: 's',
+  };
   await expect(inspector.inspect(subject, new AbortController().signal)).rejects.toThrow('ENOENT');
 });
 
@@ -129,7 +147,12 @@ it.skipIf(process.platform === 'win32')(
       require('node:fs').writeFileSync('left-behind', 'x');
       setInterval(() => {}, 1000);`;
     const controller = new AbortController();
-    const subject = { bytes: Buffer.from('x'), sha256: '', contentType: 'a/b', sessionId: 's' };
+    const subject = {
+      content: contentInMemory(Buffer.from('x')),
+      sha256: '',
+      contentType: 'a/b',
+      sessionId: 's',
+    };
     const inspecting = hookInspector(program(source)).inspect(subject, controller.signal);
     const ended = expect(inspecting).rejects.toThrow('was stopped');
     const started = await vi.waitFor(
@@ -214,7 +237,12 @@ it.skipIf(process.platform === 'win32')(
     const scanner = join(folder, 'scanner');
     const path = join(folder, 'hook');
     await script(path, documented.replace('/usr/local/bin/my-scanner', scanner));
-    const subject = { bytes: Buffer.from('bad'), sha256: '', contentType: 'a/b', sessionId: 's' };
+    const subject = {
+      content: contentInMemory(Buffer.from('bad')),
+      sha256: '',
+      contentType: 'a/b',
+      sessionId: 's',
+    };
     const verdict = () =>
       hookInspector({ path, args: [] }).inspect(subject, new AbortController().signal);
     await expect(verdict()).rejects.toThrow('no verdict');
@@ -222,7 +250,7 @@ it.skipIf(process.platform === 'win32')(
     expect(await verdict()).toMatchObject({ verdict: 'unscannable' });
     await script(scanner, '#!/bin/sh\n! grep -q bad "$1"\n');
     expect(await verdict()).toMatchObject({ verdict: 'infected' });
-    subject.bytes = Buffer.from('good');
+    subject.content = contentInMemory(Buffer.from('good'));
     expect(await verdict()).toEqual({ verdict: 'clean' });
   },
   120_000

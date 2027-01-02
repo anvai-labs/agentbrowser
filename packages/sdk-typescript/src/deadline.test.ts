@@ -1,5 +1,5 @@
 import { createServer } from 'node:http';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { AgentBrowserClient } from './client.js';
 
 describe('complete HTTP deadline and error envelope', () => {
@@ -26,5 +26,29 @@ describe('complete HTTP deadline and error envelope', () => {
       server.closeAllConnections();
       await new Promise<void>((resolve) => server.close(() => resolve()));
     }
+  });
+});
+
+describe('downloads', () => {
+  const waits = async (options: { timeout?: number }, saveTo?: string) => {
+    const timers = vi.spyOn(globalThis, 'setTimeout');
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => new Response('{}', { headers: { 'content-type': 'application/json' } }))
+    );
+    try {
+      const { sessions } = new AgentBrowserClient({ baseUrl: 'http://test.invalid', ...options });
+      await sessions.collectDownload('s', 'p', 'd', saveTo === undefined ? {} : { saveTo });
+      return timers.mock.calls[0]?.[1];
+    } finally {
+      vi.unstubAllGlobals();
+      timers.mockRestore();
+    }
+  };
+
+  it('waits longer only for a file that can be large, and never longer than the caller chose', async () => {
+    expect(await waits({})).toBe(30_000);
+    expect(await waits({}, '/inbox')).toBe(290_000);
+    expect(await waits({ timeout: 1000 }, '/inbox')).toBe(1000);
   });
 });

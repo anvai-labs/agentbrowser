@@ -4891,7 +4891,9 @@ async function emitDownload(
     ...(artifact.savedPath !== undefined ? [`  saved by the service: ${artifact.savedPath}`] : []),
     ...(artifact.warnings ?? []).map((warning) => `  warning: ${warning}`),
   ];
-  if (!out) {
+  if (out && artifact.savedOnly)
+    notes.push(`  not copied to ${out}: too large to fetch from the service`);
+  if (!out || artifact.savedOnly) {
     ctx.emit(artifactReference(artifact), () => [
       `Download ${artifact.artifactId}`,
       `  bytes: ${artifact.sizeBytes}`,

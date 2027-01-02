@@ -34,6 +34,8 @@ export const DOWNLOAD_REFUSALS = Object.freeze({
     'The download scanner did not answer in time, so the file was discarded. Ask the operator to check it, then start the download again.',
   'download.scanner-busy':
     'Too many downloads are being checked. Wait for one to finish, then try again.',
+  'download.needs-folder':
+    'This file is too large to keep as an artifact. Repeat the request with saveTo, a folder inside AGENTBROWSER_DOWNLOAD_ROOTS, which the operator sets.',
   'operator.download-roots':
     'Files can only be saved into existing folders inside AGENTBROWSER_DOWNLOAD_ROOTS, which the operator sets. Nothing was downloaded. Leave out saveTo to keep the file as an artifact.',
 } as const);

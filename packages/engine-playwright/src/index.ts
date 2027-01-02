@@ -1,3 +1,8 @@
+import {
+  CapturedDownloads,
+  downloadFoldersRemoved,
+  launchWithDownloads,
+} from './captured-downloads.js';
 import { chromiumSandboxEnabled, explainSandboxFailure } from './chromium-sandbox.js';
 import { CoordinateController } from './coordinate-input.js';
 import { checkDestination } from './destination-check.js';
@@ -2345,17 +2350,20 @@ export class PlaywrightChromiumEngine implements BrowserEngine {
     }
     if (this.proxyOnly) options.args = [...(options.args ?? []), ...PROXY_ONLY_ARGS];
     const sandbox = this.chromiumSandbox;
-    const launching = launcher.launch({
-      headless,
-      env: childEnvironment(),
-      ...(sandbox !== undefined ? { chromiumSandbox: sandbox } : {}),
-      // Headed sessions exist for human-in-the-loop flows (logins, SSO, Cloudflare
-      // turnstiles). Playwright's bundled build + navigator.webdriver=true make
-      // those challenges loop even with a real display and real clicks — observed
-      // live against npmjs.com's turnstile. De-fingerprint headed only (ADR-013):
-      // the headless pool keeps its defaults (detection there is honest).
-      ...options,
-    });
+    const launch = (downloadsPath?: string) =>
+      launcher.launch({
+        ...(downloadsPath !== undefined ? { downloadsPath } : {}),
+        headless,
+        env: childEnvironment(),
+        ...(sandbox !== undefined ? { chromiumSandbox: sandbox } : {}),
+        // Headed sessions exist for human-in-the-loop flows (logins, SSO, Cloudflare
+        // turnstiles). Playwright's bundled build + navigator.webdriver=true make
+        // those challenges loop even with a real display and real clicks — observed
+        // live against npmjs.com's turnstile. De-fingerprint headed only (ADR-013):
+        // the headless pool keeps its defaults (detection there is honest).
+        ...options,
+      });
+    const launching = this.browserFamily === 'chromium' ? launchWithDownloads(launch) : launch();
     const browser = await launching.catch((error) => {
       throw explainSandboxFailure(error, sandbox === true);
     });
@@ -3454,6 +3462,7 @@ export class PlaywrightChromiumEngine implements BrowserEngine {
     this.sharedAllocation = undefined;
     const allocation = await pending?.catch(() => undefined);
     await allocation?.browser.close();
+    await downloadFoldersRemoved();
   }
 }
 
@@ -3495,16 +3504,8 @@ class PlaywrightSession implements EngineSession {
   private engine: PlaywrightChromiumEngine;
   private pageMap: Map<string, PlaywrightPage> = new Map();
   private readonly ownedPlaywrightPages = new WeakSet<Page>();
-  private readonly downloads = new Map<
-    string,
-    {
-      entries: Map<
-        string,
-        { downloadId: string; filename: string; bytes: Uint8Array; source: string }
-      >;
-      bytes: number;
-    }
-  >();
+  private readonly downloads: CapturedDownloads;
+
   private pageCounter = 0;
   private closed = false;
   private closeTask: Promise<void> | undefined;
@@ -3529,7 +3530,7 @@ class PlaywrightSession implements EngineSession {
     private readonly disconnectObserver: SessionDisconnectObserver,
     ownedBrowser?: Browser,
     requestSink?: RequestEventSink,
-    private readonly downloadPolicy: EngineSessionOptions['downloadPolicy'] = {
+    downloadPolicy: NonNullable<EngineSessionOptions['downloadPolicy']> = {
       allow: true,
       maxBytes: 10 * 1024 * 1024,
     },
@@ -3545,6 +3546,7 @@ class PlaywrightSession implements EngineSession {
     this.ownedBrowser = ownedBrowser;
     this.requestSink = requestSink;
     this.attached = attached;
+    this.downloads = new CapturedDownloads(downloadPolicy);
     this.disconnected = disconnectObserver.signal;
     if (diagnostics !== undefined) this.diagnostics = diagnostics;
     // F10: pages the browser opens on its own (window.open) still belong to
@@ -3642,6 +3644,7 @@ class PlaywrightSession implements EngineSession {
     });
     try {
       await redirectGuards.get(this.context)?.ready(playwrightPage);
+      await this.downloads.guard(playwrightPage);
       return await this.registerPlaywrightPage(playwrightPage, options?.viewport);
     } catch (error) {
       await playwrightPage.close().catch(() => {});
@@ -3671,13 +3674,9 @@ class PlaywrightSession implements EngineSession {
       this.requestSink?.navigationFailures,
       this.attached?.navigationPreflight
     );
-    // In-page download interception (spec 10): accept the download, hold
-    // its bytes, and surface created/finished events on the page stream.
+    // In-page download interception (spec 10): accept the download, keep
+    // the file, and surface created/finished events on the page stream.
     const onDownload = (download: import('playwright').Download) => {
-      const held = this.downloads.get(pageId);
-      if (held === undefined) {
-        return;
-      }
       const downloadId = `dl_${randomUUID()}`;
       // Named by the website: bounded, or the event about it would be too large to record.
       const filename = Array.from(download.suggestedFilename())
@@ -3688,32 +3687,11 @@ class PlaywrightSession implements EngineSession {
       const madeBy = originOf(playwrightPage.url());
       const source =
         originOf(download.url()) === 'null' && madeBy !== 'null' ? madeBy : download.url();
-      const saver = async () => {
-        if (!this.downloadPolicy?.allow) {
-          await download.cancel();
-          throw new EngineError('DOWNLOAD_BLOCKED', 'Downloads are disabled');
-        }
-        const path = await download.path();
-        if (path === null || (await download.failure()))
-          throw new EngineError('DOWNLOAD_BLOCKED', 'Browser download failed');
-        if (this.downloads.get(pageId) !== held) return;
-        const { readFile, stat } = await import('node:fs/promises');
-        const size = (await stat(path)).size;
-        if (size > this.downloadPolicy.maxBytes || size > 20 * 1024 * 1024)
-          throw new EngineError('DOWNLOAD_BLOCKED', 'Captured download exceeds the byte limit');
-        const bytes = await readFile(path);
-        if (this.downloads.get(pageId) !== held) return;
-        while (held.entries.size >= 100 || held.bytes + bytes.byteLength > 20 * 1024 * 1024) {
-          const oldest = held.entries.values().next().value;
-          if (!oldest) break;
-          held.bytes -= oldest.bytes.byteLength;
-          held.entries.delete(oldest.downloadId);
-        }
-        held.entries.set(downloadId, { downloadId, filename, bytes, source });
-        held.bytes += bytes.byteLength;
-        page.notifyDownloadFinished(filename, downloadId);
-      };
-      void saver()
+      void this.downloads
+        .keep(pageId, download, { downloadId, filename, source })
+        .then((kept) => {
+          if (kept) page.notifyDownloadFinished(filename, downloadId);
+        })
         .catch((error) =>
           page.emitExternalEvent({
             type: 'download.failed',
@@ -3722,21 +3700,20 @@ class PlaywrightSession implements EngineSession {
             pageId,
             data: { downloadId, filename, code: normalizeEngineError(error).code },
           })
-        )
-        .finally(() => download.delete().catch(() => {}));
+        );
     };
     this.pageMap.set(pageId, page);
     // Existing-profile download behavior belongs to the operator browser.
     // Do not intercept, cancel, retain, or claim attached-profile downloads.
     if (this.attached === undefined) {
-      this.downloads.set(pageId, { entries: new Map(), bytes: 0 });
+      this.downloads.addPage(pageId);
       playwrightPage.on('download', onDownload);
     }
     // registerRemoval may run synchronously for a page that has already closed.
     // Initialize and attach every owned resource before exposing its cleanup.
     page.registerRemoval(() => {
       this.pageMap.delete(pageId);
-      this.downloads.delete(pageId);
+      this.downloads.removePage(pageId);
       if (this.attached === undefined) playwrightPage.off('download', onDownload);
     });
     if (playwrightPage.isClosed()) {
@@ -3927,41 +3904,18 @@ class PlaywrightSession implements EngineSession {
     return (await this.context.cookies()) as NormalizedCookie[];
   }
 
-  /** Bytes of a completed in-page download (by suggested filename). */
   findDownload(pageId: string, id: string) {
-    const entry = this.heldDownload(pageId, id)?.entry;
-    return entry && { downloadId: entry.downloadId, source: entry.source };
+    const found = this.downloads.find(pageId, id);
+    return (
+      found && { downloadId: found.downloadId, source: found.source, size: found.content.size }
+    );
   }
 
   async takeDownload(pageId: string, id: string) {
-    const found = this.heldDownload(pageId, id);
-    if (!found) return undefined;
-    const { held, entry } = found;
-    held.entries.delete(entry.downloadId);
-    held.bytes -= entry.bytes.byteLength;
-    const { source: _source, ...download } = entry;
-    return download;
-  }
-
-  private heldDownload(pageId: string, id: string) {
-    const held = this.downloads.get(pageId);
-    if (!held) return undefined;
-    const direct = held.entries.get(id);
-    const matches = direct
-      ? [direct]
-      : [...held.entries.values()].filter((entry) => entry.filename === id);
-    if (matches.length > 1)
-      throw new EngineError(
-        'INVALID_REQUEST',
-        'Ambiguous download filename; collect by downloadId'
-      );
-    const entry = matches[0];
-    return entry && { held, entry };
-  }
-
-  /** Legacy adapter helper; the service uses the typed consuming port. */
-  async downloadBytes(pageId: string, filename: string): Promise<Uint8Array | undefined> {
-    return (await this.takeDownload(pageId, filename))?.bytes;
+    const taken = this.downloads.take(pageId, id);
+    return (
+      taken && { downloadId: taken.downloadId, filename: taken.filename, content: taken.content }
+    );
   }
 
   async close(reason?: string): Promise<void> {
