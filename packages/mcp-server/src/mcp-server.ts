@@ -599,7 +599,7 @@ export function buildTools(
       // every browser mode).
       requiredCapabilities: ['session.control', 'page.observe'],
       description:
-        'Read-only policy surface (TD-BROWSER-15): with no arguments, the loaded policy summary (version, limits, capabilities for a default session of the caller tenant); with an action and optional target, what the policy would decide — answers never resolve DNS.',
+        'Read-only policy surface (TD-BROWSER-15): with no arguments, the loaded policy summary (version, limits, capabilities for a default session of the caller tenant); with an action and optional target, what the policy would decide — answers never resolve DNS. With `approval: operator`, a person decides when you try it. If that refusal has a requestId, wait with approval_status where you have it.',
       inputSchema: {
         type: 'object',
         properties: {

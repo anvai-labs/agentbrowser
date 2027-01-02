@@ -1108,6 +1108,8 @@ export interface PolicyDecision {
   ruleMatched?: string;
   /** Every deciding rule id (ADR-024); `ruleMatched` stays the first. */
   rulesMatched?: string[];
+  /** In answers to policy questions: the operator is asked, and has the last word (ADR-036). */
+  approval?: 'operator';
 }
 
 /**

@@ -16076,6 +16076,10 @@
                 "items": {
                   "type": "string"
                 }
+              },
+              "approval": {
+                "const": "operator",
+                "type": "string"
               }
             }
           },

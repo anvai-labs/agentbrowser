@@ -8,6 +8,7 @@ export * from './cedar-generator.js';
 export * from './check.js';
 export * from './legacy-authorizer.js';
 export * from './memoized-authorizer.js';
+export { type OperatorAnswers, operatorCheck } from './operator-check.js';
 export * from './policy-file.js';
 export { combineControls } from './ruled-controls.js';
 export * from './shadow-authorizer.js';

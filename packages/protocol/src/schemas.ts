@@ -1280,6 +1280,8 @@ export const PolicyDecisionSchema = Type.Object({
   ruleMatched: Type.Optional(Type.String()),
   /** Every deciding rule id (ADR-024); `ruleMatched` stays the first. */
   rulesMatched: Type.Optional(Type.Array(Type.String())),
+  /** In answers to policy questions: the operator is asked, and has the last word (ADR-036). */
+  approval: Type.Optional(Type.Literal('operator')),
 });
 
 export const ApprovalDecisionSchema = Type.Object({
