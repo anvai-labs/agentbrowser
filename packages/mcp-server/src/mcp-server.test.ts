@@ -221,6 +221,7 @@ describe('AgentBrowser MCP server', () => {
         navigate: { readOnlyHint: false, idempotentHint: false },
         close: { readOnlyHint: false, idempotentHint: false },
         cookie_handoff: { readOnlyHint: false, idempotentHint: false },
+        scope_change: { readOnlyHint: false, idempotentHint: false },
         act: { readOnlyHint: false, idempotentHint: false },
         page_fetch: { readOnlyHint: false, idempotentHint: false },
         download: { readOnlyHint: false, idempotentHint: false },
@@ -913,11 +914,30 @@ describe('AgentBrowser MCP server', () => {
       ).result;
       expect(numericMethod.isError).toBe(true);
       expect(sessions.checkScope).toHaveBeenCalledTimes(1);
+      sessions.requestScopeBudget = vi.fn().mockResolvedValue(status);
+      sessions.requestScopeAssets = vi.fn().mockResolvedValue(status);
+      const change = { sessionId: 'ses_1', expectedRevision: 0 };
+      await call('scope-budget', 'scope_change', { ...change, requestBudget: 9 });
+      expect(sessions.requestScopeBudget).toHaveBeenCalledWith('ses_1', {
+        expectedRevision: 0,
+        requestBudget: 9,
+      });
+      const assetHosts = [{ host: 'cdn.test', class: 'asset' }];
+      await call('scope-assets', 'scope_change', { ...change, assetHosts });
+      expect(sessions.requestScopeAssets).toHaveBeenCalledWith('ses_1', {
+        expectedRevision: 0,
+        assetHosts,
+      });
+      for (const wrong of [change, { ...change, requestBudget: 9, assetHosts }])
+        expect(JSON.parse(await call('scope-wrong', 'scope_change', wrong)).result.isError).toBe(
+          true
+        );
       server = buildMcpServer({ ...deps, sessionId: 'ses_1', mode: 'application' });
       const names = JSON.parse(await request('scope-app', 'tools/list')).result.tools.map(
         (tool: { name: string }) => tool.name
       );
       expect(names).not.toContain('scope');
+      expect(names).not.toContain('scope_change');
       server = buildMcpServer({ ...deps, sessionId: 'ses_1', mode: 'bounty' });
       const bounty = JSON.parse(await request('scope-bounty', 'tools/list')).result.tools.map(
         (tool: { name: string }) => tool.name

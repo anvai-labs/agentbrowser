@@ -550,6 +550,10 @@ describe('the lease over HTTP (TD-BROWSER-16 phase 5)', () => {
           'human operator only; finite increasing limit, exact revision and durable ledger; retains credential marking/action floors and grants no lease',
         'POST /v1/operator/sessions/:sessionId/scope/assets':
           'human operator only; exact revision, static asset hosts only, ledger required; retains credential marking and action floors',
+        'POST /v1/sessions/:sessionId/scope/budget':
+          'refused without a one-time human approval of exactly this limit at this revision; grants no lease',
+        'POST /v1/sessions/:sessionId/scope/assets':
+          'refused without a one-time human approval of exactly these hosts at this revision; grants no lease',
         'POST /v1/operator/sessions/:sessionId/reseed':
           'human operator only; exact revision, ledger required; input excluded, quiescence-gated, approvals/leases die BEFORE the cookie write; it MARKS the session (operator credentials never export)',
         'POST /v1/sessions/:sessionId/pages/:pageId/act':

@@ -707,6 +707,31 @@ export class SessionsClient {
     );
   }
 
+  /**
+   * Ask for a larger request budget where a human approves. Refused with `APPROVAL_REQUIRED` and a
+   * `requestId` until the operator has approved; then send the same request again.
+   */
+  async requestScopeBudget(
+    sessionId: string,
+    input: import('@agentbrowser/protocol').ScopeBudgetTopup
+  ): Promise<EngagementScopeStatus> {
+    return this.http.requestJson(`/v1/sessions/${encodeURIComponent(sessionId)}/scope/budget`, {
+      method: 'POST',
+      body: input,
+    });
+  }
+
+  /** Ask for more hosts that pages may load resources from, in the same way. */
+  async requestScopeAssets(
+    sessionId: string,
+    input: import('@agentbrowser/protocol').ScopeAssetAmendment
+  ): Promise<EngagementScopeStatus> {
+    return this.http.requestJson(`/v1/sessions/${encodeURIComponent(sessionId)}/scope/assets`, {
+      method: 'POST',
+      body: input,
+    });
+  }
+
   async scopeDenied(
     sessionId: string
   ): Promise<import('@agentbrowser/protocol').ScopeDeniedSummary> {

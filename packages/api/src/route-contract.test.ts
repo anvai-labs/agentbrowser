@@ -58,6 +58,8 @@ const EXPECTED: Array<['GET' | 'POST' | 'PUT' | 'DELETE', string, AgentCapabilit
   ['GET', '/v1/sessions/:sessionId', 'session.control'],
   ['GET', '/v1/sessions/:sessionId/scope', 'session.control'],
   ['GET', '/v1/sessions/:sessionId/scope/check', 'session.control'],
+  ['POST', '/v1/sessions/:sessionId/scope/assets', null],
+  ['POST', '/v1/sessions/:sessionId/scope/budget', null],
   ['GET', '/v1/sessions/:sessionId/scope/denied', 'session.control'],
   ['GET', '/v1/sessions/:sessionId/scope/traffic', 'session.control'],
   ['GET', '/v1/sessions/:sessionId/scope/trace', 'page.observe'],

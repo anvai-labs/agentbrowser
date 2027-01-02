@@ -72,6 +72,9 @@ built by `.github/workflows/release.yml` (binaries + server tarballs on GitHub R
 
 ### Added
 
+- **An agent can ask for a wider scope** where a human approves: a larger request budget, or more hosts that pages load
+  resources from. MCP `scope_change`, SDK `requestScopeBudget` and `requestScopeAssets`. An approval covers
+  exactly that change, once.
 - **Large downloads, up to 2 GiB.** Set `AGENTBROWSER_MAX_DOWNLOAD_BYTES`, and agents can save such files into your
   download folders with `saveTo`. They are fetched, scanned and saved without being held in memory. For files that a
   page downloads, also turn on the gateway. See [large files](docs/operations.md#large-files).

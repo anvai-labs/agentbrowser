@@ -607,12 +607,15 @@ export class EngagementScopePolicy {
       rateLimit,
       stopped: _stopped,
       revision: _revision,
+      authRotation,
       ...config
     } = this.status();
     return createHash('sha256')
       .update(
         JSON.stringify({
           ...config,
+          // Whether a login seems to have changed is something that happened, not configuration.
+          ...(authRotation ? { authRotation: { ...authRotation, suspected: false } } : {}),
           assetHosts: assets,
           budget: budgetLimit,
           rateLimit: rateLimit
@@ -643,11 +646,12 @@ export class EngagementScopePolicy {
         throw scopeDenial('SCOPE_LEDGER_UNAVAILABLE', 'scope is stopped');
       if (this.expiresAt !== undefined && this.now() >= this.expiresAt)
         throw scopeDenial('SCOPE_EXPIRED', 'scope expired');
-      if (this.budget !== undefined && this.spent >= this.budget)
-        throw scopeDenial('SCOPE_BUDGET_EXHAUSTED', 'scope budget exhausted');
     };
     active();
-    const existing = new Set(this.assetHosts.map((entry) => entry.host));
+    // Only asked here: the page may spend the rest while the change is being recorded.
+    if (this.budget !== undefined && this.spent >= this.budget)
+      throw scopeDenial('SCOPE_BUDGET_EXHAUSTED', 'scope budget exhausted');
+    const existing = new Map(this.assetHosts.map((entry) => [entry.host, entry.class]));
     const additions: ScopeAssetHost[] = [];
     for (const entry of entries) {
       const host = normalizeHost(entry.host);
@@ -658,8 +662,12 @@ export class EngagementScopePolicy {
         (entry.class !== 'asset' && entry.class !== 'resource')
       )
         throw scopeDenial('SCOPE_HOST_DENIED', 'invalid asset host');
+      if (this.excludedHosts.some((pattern) => hostMatches(name, pattern)))
+        throw scopeDenial('SCOPE_HOST_DENIED', 'the scope excludes this asset host');
+      if ((existing.get(host) ?? entry.class) !== entry.class)
+        throw scopeDenial('SCOPE_HOST_DENIED', 'the class of an asset host cannot change');
       if (!existing.has(host)) {
-        existing.add(host);
+        existing.set(host, entry.class);
         additions.push({ ...entry, host });
       }
     }

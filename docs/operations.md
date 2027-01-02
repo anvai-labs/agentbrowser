@@ -212,6 +212,11 @@ text is refused until the agent names an observed element. A denial holds for 15
   Typed text, request bodies and address parameters are described, not shown.
   If you need to see them, use a delegated session with `policy.approval.review: "operator"`. Its
   reviews also need the operator key while this setting is on.
+- **A wider scope.** In a session with an engagement scope and ledger, an agent can ask for a larger request budget
+  or for more hosts that pages load resources from (MCP `scope_change`, `client.sessions.requestScopeBudget` and
+  `requestScopeAssets`). You see the old and new budget, or every new host,
+  whether pages can also send data there, and whether names under it are included. Your yes covers exactly that change, once.
+  The sites under test, methods and expiry cannot be changed this way.
 - **After a cookie handoff,** the first ordinary click, text entry, tick or autofill on a site asks. Your yes covers up to
   100 of them on that site within 30 minutes, stored secrets included, then it asks again. It covers
   only plain controls: the one that the agent names, with no other control in or around it, checked again when the

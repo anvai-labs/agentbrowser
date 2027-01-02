@@ -897,6 +897,52 @@ export function buildOpenApiDocument(options: { serverUrl?: string } = {}): obje
           },
         },
       },
+      '/v1/sessions/{sessionId}/scope/budget': {
+        post: {
+          operationId: 'requestSessionScopeBudget',
+          summary: 'Ask the operator for a larger request budget',
+          description:
+            'ADR-036. Available where the operator set AGENTBROWSER_GRANTS_FILE. Answers APPROVAL_REQUIRED with a requestId until the operator has approved exactly this change; then send the same request again. Otherwise only the operator can change a scope.',
+          tags: ['sessions'],
+          parameters: [sessionIdParam],
+          requestBody: { required: true, content: json(ref('ScopeBudgetTopup')) },
+          responses: {
+            '200': {
+              description: 'Scope with the new budget limit.',
+              content: json(ref('EngagementScopeStatus')),
+            },
+            '400': errorResponse('Invalid request or stale revision.'),
+            '403': errorResponse('Approval required, denied, or not available here.'),
+            '404': NOT_FOUND,
+            '422': errorResponse('The engine cannot honor the requested capability.'),
+            '429': errorResponse('Too many open questions for the operator.'),
+            '500': INTERNAL,
+          },
+        },
+      },
+      '/v1/sessions/{sessionId}/scope/assets': {
+        post: {
+          operationId: 'requestSessionScopeAssets',
+          summary: 'Ask the operator for more asset hosts',
+          description:
+            'ADR-036. Available where the operator set AGENTBROWSER_GRANTS_FILE. Answers APPROVAL_REQUIRED with a requestId until the operator has approved exactly this change; then send the same request again. Otherwise only the operator can change a scope.',
+          tags: ['sessions'],
+          parameters: [sessionIdParam],
+          requestBody: { required: true, content: json(ref('ScopeAssetAmendment')) },
+          responses: {
+            '200': {
+              description: 'Scope with the added asset hosts.',
+              content: json(ref('EngagementScopeStatus')),
+            },
+            '400': errorResponse('Invalid request or stale revision.'),
+            '403': errorResponse('Approval required, denied, or not available here.'),
+            '404': NOT_FOUND,
+            '422': errorResponse('The engine cannot honor the requested capability.'),
+            '429': errorResponse('Too many open questions for the operator.'),
+            '500': INTERNAL,
+          },
+        },
+      },
       '/v1/operator/sessions/{sessionId}/scope/budget': {
         post: {
           operationId: 'topUpSessionScopeBudget',

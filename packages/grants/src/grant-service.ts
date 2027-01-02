@@ -354,9 +354,21 @@ export class GrantService {
    * `keep` names an action whose answers still hold.
    */
   signInChanged(sessionId: string, keep?: string): number {
+    return this.forget(
+      (asked) =>
+        asked.sessionId === sessionId &&
+        asked.resource.kind !== 'destination' &&
+        asked.action !== keep
+    );
+  }
+
+  /** What these actions were asked about has changed, so neither question nor approval fits it. */
+  outdated(sessionId: string, actions: readonly string[]): number {
+    return this.forget((asked) => asked.sessionId === sessionId && actions.includes(asked.action));
+  }
+
+  private forget(mine: (subject: AccessSubject) => boolean): number {
     this.dropExpired();
-    const mine = ({ sessionId: id, resource, action }: AccessSubject) =>
-      id === sessionId && resource.kind !== 'destination' && action !== keep;
     const open = [...this.requests.values()].filter((r) => mine(r) && r.status === 'pending');
     for (const request of open) this.dropRequest(request);
     const given = [...this.grants.values()].filter(mine);

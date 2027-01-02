@@ -10,9 +10,9 @@ structured output contracts. An absent annotation is not a promise of read-only 
 Descriptions and annotations are hints, never authorization. Catalog presence does
 not prove a live backend, engine capability or current session grant.
 
-Catalog SHA-256 (complete descriptions and schemas): `74b7dad285f87c73f00e5314d7508427a5dae52c523d24c129da79aff2b8118b`
+Catalog SHA-256 (complete descriptions and schemas): `bf8e946466df1f6f54925df9ae2fedd384251d09c7cdc9300ef43a0d97e96777`
 
-## unbound/qa (28 tools; 129088 result bytes)
+## unbound/qa (29 tools; 131138 result bytes)
 
 | Tool | Required arguments | Output contract | Purpose |
 | --- | --- | --- | --- |
@@ -38,6 +38,7 @@ Catalog SHA-256 (complete descriptions and schemas): `74b7dad285f87c73f00e5314d7
 | `plan` | sessionId, pageId, actions | urn:agentbrowser:plan-report:v1 | Execute ordered action steps in one call (the flat action shape from act; sequential, first hard failure aborts with per-step results; at most 100 steps per plan). |
 | `policy` | none | urn:agentbrowser:policy-answer:v1 | Read-only policy surface (TD-BROWSER-15): with no arguments, the loaded policy summary (version, limits, capabilities for a default session of the caller tenant); with an action and optional target, what the policy would decide — answers never resolve DNS. |
 | `scope` | sessionId | urn:agentbrowser:scope-tool:v1 | Read a scoped session's engagement scope: the rules in effect, request budget used and remaining, expiry and denials by sub-code (identity bindings show header and hosts, never the value). |
+| `scope_change` | sessionId, expectedRevision | urn:agentbrowser:scope-change:v1 | Ask the operator to widen the engagement scope of a live session: a larger requestBudget (the new total, not an increase), or more assetHosts that pages may load resources from. |
 | `screenshot` | sessionId, pageId | text JSON | Capture a screenshot as optional evidence. |
 | `session` | sessionId | urn:agentbrowser:session-inspection:v1 | Deprecated alias of session_status; use session_status. |
 | `session_close` | sessionId | urn:agentbrowser:session-closed:v1 | Close a browser session. |
@@ -70,7 +71,7 @@ Catalog SHA-256 (complete descriptions and schemas): `74b7dad285f87c73f00e5314d7
 | `session_status` | none | urn:agentbrowser:session-inspection:v1 | Inspect one session's metadata, sampled service-lease deadlines and available pages without refreshing idle lifetime. |
 | `snapshot` | pageId | urn:agentbrowser:page-snapshot:v1 | Read a self-contained page snapshot with current refs. |
 
-## unbound/operations (28 tools; 129088 result bytes)
+## unbound/operations (29 tools; 131138 result bytes)
 
 | Tool | Required arguments | Output contract | Purpose |
 | --- | --- | --- | --- |
@@ -96,6 +97,7 @@ Catalog SHA-256 (complete descriptions and schemas): `74b7dad285f87c73f00e5314d7
 | `plan` | sessionId, pageId, actions | urn:agentbrowser:plan-report:v1 | Execute ordered action steps in one call (the flat action shape from act; sequential, first hard failure aborts with per-step results; at most 100 steps per plan). |
 | `policy` | none | urn:agentbrowser:policy-answer:v1 | Read-only policy surface (TD-BROWSER-15): with no arguments, the loaded policy summary (version, limits, capabilities for a default session of the caller tenant); with an action and optional target, what the policy would decide — answers never resolve DNS. |
 | `scope` | sessionId | urn:agentbrowser:scope-tool:v1 | Read a scoped session's engagement scope: the rules in effect, request budget used and remaining, expiry and denials by sub-code (identity bindings show header and hosts, never the value). |
+| `scope_change` | sessionId, expectedRevision | urn:agentbrowser:scope-change:v1 | Ask the operator to widen the engagement scope of a live session: a larger requestBudget (the new total, not an increase), or more assetHosts that pages may load resources from. |
 | `screenshot` | sessionId, pageId | text JSON | Capture a screenshot as optional evidence. |
 | `session` | sessionId | urn:agentbrowser:session-inspection:v1 | Deprecated alias of session_status; use session_status. |
 | `session_close` | sessionId | urn:agentbrowser:session-closed:v1 | Close a browser session. |
@@ -128,7 +130,7 @@ Catalog SHA-256 (complete descriptions and schemas): `74b7dad285f87c73f00e5314d7
 | `session_status` | none | urn:agentbrowser:session-inspection:v1 | Inspect one session's metadata, sampled service-lease deadlines and available pages without refreshing idle lifetime. |
 | `snapshot` | pageId | urn:agentbrowser:page-snapshot:v1 | Read a self-contained page snapshot with current refs. |
 
-## unbound/audit (29 tools; 124300 result bytes)
+## unbound/audit (30 tools; 126350 result bytes)
 
 | Tool | Required arguments | Output contract | Purpose |
 | --- | --- | --- | --- |
@@ -155,6 +157,7 @@ Catalog SHA-256 (complete descriptions and schemas): `74b7dad285f87c73f00e5314d7
 | `plan` | sessionId, pageId, actions | urn:agentbrowser:plan-report:v1 | Execute ordered action steps in one call (the flat action shape from act; sequential, first hard failure aborts with per-step results; at most 100 steps per plan). |
 | `policy` | none | urn:agentbrowser:policy-answer:v1 | Read-only policy surface (TD-BROWSER-15): with no arguments, the loaded policy summary (version, limits, capabilities for a default session of the caller tenant); with an action and optional target, what the policy would decide — answers never resolve DNS. |
 | `scope` | sessionId | urn:agentbrowser:scope-tool:v1 | Read a scoped session's engagement scope: the rules in effect, request budget used and remaining, expiry and denials by sub-code (identity bindings show header and hosts, never the value). |
+| `scope_change` | sessionId, expectedRevision | urn:agentbrowser:scope-change:v1 | Ask the operator to widen the engagement scope of a live session: a larger requestBudget (the new total, not an increase), or more assetHosts that pages may load resources from. |
 | `screenshot` | sessionId, pageId | text JSON | Capture a screenshot as optional evidence. |
 | `session` | sessionId | urn:agentbrowser:session-inspection:v1 | Deprecated alias of session_status; use session_status. |
 | `session_close` | sessionId | urn:agentbrowser:session-closed:v1 | Close a browser session. |
@@ -188,7 +191,7 @@ Catalog SHA-256 (complete descriptions and schemas): `74b7dad285f87c73f00e5314d7
 | `session_status` | none | urn:agentbrowser:session-inspection:v1 | Inspect one session's metadata, sampled service-lease deadlines and available pages without refreshing idle lifetime. |
 | `snapshot` | pageId | urn:agentbrowser:page-snapshot:v1 | Read a self-contained page snapshot with current refs. |
 
-## unbound/appsec (30 tools; 132357 result bytes)
+## unbound/appsec (31 tools; 134407 result bytes)
 
 | Tool | Required arguments | Output contract | Purpose |
 | --- | --- | --- | --- |
@@ -216,6 +219,7 @@ Catalog SHA-256 (complete descriptions and schemas): `74b7dad285f87c73f00e5314d7
 | `plan` | sessionId, pageId, actions | urn:agentbrowser:plan-report:v1 | Execute ordered action steps in one call (the flat action shape from act; sequential, first hard failure aborts with per-step results; at most 100 steps per plan). |
 | `policy` | none | urn:agentbrowser:policy-answer:v1 | Read-only policy surface (TD-BROWSER-15): with no arguments, the loaded policy summary (version, limits, capabilities for a default session of the caller tenant); with an action and optional target, what the policy would decide — answers never resolve DNS. |
 | `scope` | sessionId | urn:agentbrowser:scope-tool:v1 | Read a scoped session's engagement scope: the rules in effect, request budget used and remaining, expiry and denials by sub-code (identity bindings show header and hosts, never the value). |
+| `scope_change` | sessionId, expectedRevision | urn:agentbrowser:scope-change:v1 | Ask the operator to widen the engagement scope of a live session: a larger requestBudget (the new total, not an increase), or more assetHosts that pages may load resources from. |
 | `screenshot` | sessionId, pageId | text JSON | Capture a screenshot as optional evidence. |
 | `session` | sessionId | urn:agentbrowser:session-inspection:v1 | Deprecated alias of session_status; use session_status. |
 | `session_close` | sessionId | urn:agentbrowser:session-closed:v1 | Close a browser session. |
@@ -250,7 +254,7 @@ Catalog SHA-256 (complete descriptions and schemas): `74b7dad285f87c73f00e5314d7
 | `session_status` | none | urn:agentbrowser:session-inspection:v1 | Inspect one session's metadata, sampled service-lease deadlines and available pages without refreshing idle lifetime. |
 | `snapshot` | pageId | urn:agentbrowser:page-snapshot:v1 | Read a self-contained page snapshot with current refs. |
 
-## unbound/bounty (30 tools; 132357 result bytes)
+## unbound/bounty (31 tools; 134407 result bytes)
 
 | Tool | Required arguments | Output contract | Purpose |
 | --- | --- | --- | --- |
@@ -278,6 +282,7 @@ Catalog SHA-256 (complete descriptions and schemas): `74b7dad285f87c73f00e5314d7
 | `plan` | sessionId, pageId, actions | urn:agentbrowser:plan-report:v1 | Execute ordered action steps in one call (the flat action shape from act; sequential, first hard failure aborts with per-step results; at most 100 steps per plan). |
 | `policy` | none | urn:agentbrowser:policy-answer:v1 | Read-only policy surface (TD-BROWSER-15): with no arguments, the loaded policy summary (version, limits, capabilities for a default session of the caller tenant); with an action and optional target, what the policy would decide — answers never resolve DNS. |
 | `scope` | sessionId | urn:agentbrowser:scope-tool:v1 | Read a scoped session's engagement scope: the rules in effect, request budget used and remaining, expiry and denials by sub-code (identity bindings show header and hosts, never the value). |
+| `scope_change` | sessionId, expectedRevision | urn:agentbrowser:scope-change:v1 | Ask the operator to widen the engagement scope of a live session: a larger requestBudget (the new total, not an increase), or more assetHosts that pages may load resources from. |
 | `screenshot` | sessionId, pageId | text JSON | Capture a screenshot as optional evidence. |
 | `session` | sessionId | urn:agentbrowser:session-inspection:v1 | Deprecated alias of session_status; use session_status. |
 | `session_close` | sessionId | urn:agentbrowser:session-closed:v1 | Close a browser session. |
@@ -312,7 +317,7 @@ Catalog SHA-256 (complete descriptions and schemas): `74b7dad285f87c73f00e5314d7
 | `session_status` | none | urn:agentbrowser:session-inspection:v1 | Inspect one session's metadata, sampled service-lease deadlines and available pages without refreshing idle lifetime. |
 | `snapshot` | pageId | urn:agentbrowser:page-snapshot:v1 | Read a self-contained page snapshot with current refs. |
 
-## unbound/forms (28 tools; 129088 result bytes)
+## unbound/forms (29 tools; 131138 result bytes)
 
 | Tool | Required arguments | Output contract | Purpose |
 | --- | --- | --- | --- |
@@ -338,6 +343,7 @@ Catalog SHA-256 (complete descriptions and schemas): `74b7dad285f87c73f00e5314d7
 | `plan` | sessionId, pageId, actions | urn:agentbrowser:plan-report:v1 | Execute ordered action steps in one call (the flat action shape from act; sequential, first hard failure aborts with per-step results; at most 100 steps per plan). |
 | `policy` | none | urn:agentbrowser:policy-answer:v1 | Read-only policy surface (TD-BROWSER-15): with no arguments, the loaded policy summary (version, limits, capabilities for a default session of the caller tenant); with an action and optional target, what the policy would decide — answers never resolve DNS. |
 | `scope` | sessionId | urn:agentbrowser:scope-tool:v1 | Read a scoped session's engagement scope: the rules in effect, request budget used and remaining, expiry and denials by sub-code (identity bindings show header and hosts, never the value). |
+| `scope_change` | sessionId, expectedRevision | urn:agentbrowser:scope-change:v1 | Ask the operator to widen the engagement scope of a live session: a larger requestBudget (the new total, not an increase), or more assetHosts that pages may load resources from. |
 | `screenshot` | sessionId, pageId | text JSON | Capture a screenshot as optional evidence. |
 | `session` | sessionId | urn:agentbrowser:session-inspection:v1 | Deprecated alias of session_status; use session_status. |
 | `session_close` | sessionId | urn:agentbrowser:session-closed:v1 | Close a browser session. |
