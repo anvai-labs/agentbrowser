@@ -10,6 +10,7 @@ import { dirname, isAbsolute, join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { PrivateFileError, writePrivateFile } from '@agentbrowser/core/private-file';
 import { deploymentModeFromEnvironment } from './cdp-config.js';
+import { requireUsableGrantFile } from './grant-file.js';
 
 const TENANT = 'local';
 const KEY = /^[0-9a-f]{64}$/;
@@ -35,36 +36,75 @@ const isConfigured = (env: NodeJS.ProcessEnv): boolean =>
   env.AGENTBROWSER_API_KEYS !== undefined ||
   [env.AGENTBROWSER_OPERATOR_KEYS_FILE, env.AGENTBROWSER_GRANTS_FILE].some((path) => path?.trim());
 
+/** Whether the next start makes the keys, or uses the ones it made before. */
+export const needsLocalSetup = (env: NodeJS.ProcessEnv): boolean =>
+  env.AGENTBROWSER_PROFILE?.trim() === 'local' &&
+  !isConfigured(env) &&
+  deploymentModeFromEnvironment(env) !== 'hosted';
+
 /** Fills in the settings in `env`, or returns undefined when there is nothing to set up. */
 export async function localSetup(env: NodeJS.ProcessEnv): Promise<LocalSetup | undefined> {
-  if (env.AGENTBROWSER_PROFILE?.trim() !== 'local' || isConfigured(env)) return undefined;
-  if (deploymentModeFromEnvironment(env) === 'hosted') return undefined;
+  if (!needsLocalSetup(env)) return undefined;
+  const folder = requireLocalFolder(env);
+  await mkdir(folder, { recursive: true, mode: 0o700 });
+  await requireOwnFolder(folder);
+
+  const { agentKeyFile, operatorKeyFile, grantsFile } = filesIn(folder);
+  const agentKey = await keyIn(agentKeyFile, agentFormat);
+  await keyIn(operatorKeyFile, operatorFormat);
+  env.AGENTBROWSER_API_KEYS = `${agentKey}:${TENANT}`;
+  env.AGENTBROWSER_OPERATOR_KEYS_FILE = operatorKeyFile;
+  env.AGENTBROWSER_GRANTS_FILE = grantsFile;
+  return { agentKeyFile, operatorKeyFile };
+}
+
+const filesIn = (folder: string) => ({
+  agentKeyFile: join(folder, 'agent.key'),
+  operatorKeyFile: join(folder, 'operator.key'),
+  grantsFile: join(folder, 'grants'),
+});
+const agentFormat = (key: string) => key;
+const operatorFormat = (key: string) => `${key}:${TENANT}\n`;
+
+function requireLocalFolder(env: NodeJS.ProcessEnv): string {
   const folder = localFolder(env);
   if (!folder)
     throw new Error(
       `AGENTBROWSER_PROFILE=local has no folder for its keys: ${windows ? 'LOCALAPPDATA' : 'HOME or XDG_STATE_HOME'} must be an absolute path`
     );
-  await mkdir(folder, { recursive: true, mode: 0o700 });
-  await requireOwnFolder(folder);
-
-  const agentKeyFile = join(folder, 'agent.key');
-  const operatorKeyFile = join(folder, 'operator.key');
-  const agentKey = await keyIn(agentKeyFile, (key) => key);
-  await keyIn(operatorKeyFile, (key) => `${key}:${TENANT}\n`);
-  env.AGENTBROWSER_API_KEYS = `${agentKey}:${TENANT}`;
-  env.AGENTBROWSER_OPERATOR_KEYS_FILE = operatorKeyFile;
-  env.AGENTBROWSER_GRANTS_FILE = join(folder, 'grants');
-  return { agentKeyFile, operatorKeyFile };
+  return folder;
 }
+
+/**
+ * What the next start would set, without making anything: keys that do not exist yet are
+ * stand-ins. Throws what would stop that start.
+ */
+export async function previewLocalSetup(env: NodeJS.ProcessEnv): Promise<{
+  readonly folder: string;
+  readonly settings: NodeJS.ProcessEnv;
+}> {
+  const folder = requireLocalFolder(env);
+  const { agentKeyFile, operatorKeyFile, grantsFile } = filesIn(folder);
+  const settings = { AGENTBROWSER_API_KEYS: `${'0'.repeat(64)}:${TENANT}` };
+  if (!(await exists(folder))) return { folder, settings };
+  await requireOwnFolder(folder);
+  if (await exists(agentKeyFile)) keyFrom(await readOwn(agentKeyFile), agentKeyFile, agentFormat);
+  if (await exists(operatorKeyFile))
+    keyFrom(await readOwn(operatorKeyFile), operatorKeyFile, operatorFormat);
+  if (await exists(grantsFile)) requireUsableGrantFile(grantsFile);
+  return { folder, settings };
+}
+
+const exists = (path: string): Promise<boolean> =>
+  lstat(path).then(
+    () => true,
+    () => false
+  );
 
 /** The key in a file, which is made first if it is missing. */
 async function keyIn(path: string, format: (key: string) => string): Promise<string> {
   const fresh = format(randomBytes(32).toString('hex'));
-  const exists = await lstat(path).then(
-    () => true,
-    () => false
-  );
-  if (!exists)
+  if (!(await exists(path)))
     await writePrivateFile(path, fresh).catch((error) => {
       // Another start was faster: use its key.
       if (!(error instanceof PrivateFileError && error.code === 'EEXIST')) throw error;
@@ -74,6 +114,10 @@ async function keyIn(path: string, format: (key: string) => string): Promise<str
     await sleep(50);
     text = await readOwn(path);
   }
+  return keyFrom(text, path, format);
+}
+
+function keyFrom(text: string, path: string, format: (key: string) => string): string {
   const key = text.slice(0, 64);
   if (!KEY.test(key) || text !== format(key))
     throw new Error(`${path} is damaged. Remove it to get a new key at the next start`);

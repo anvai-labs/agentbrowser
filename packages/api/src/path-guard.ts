@@ -14,6 +14,9 @@ import { loginProfileDirectory } from './login-browser-service.js';
 
 /** Settings that name a file or directory holding keys, policy, history or a browser profile. */
 const PROTECTED_SETTINGS = [
+  'AGENTBROWSER_CONFIG_FILE',
+  'AGENTBROWSER_API_KEYS_FILE',
+  'AGENTBROWSER_UPSTREAM_PROXY_FILE',
   'AGENTBROWSER_POLICY_FILE',
   'AGENTBROWSER_OPERATOR_KEYS_FILE',
   'AGENTBROWSER_GRANTS_FILE',

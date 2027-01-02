@@ -31,7 +31,6 @@ import {
   hookInspector,
 } from './hook-inspector.js';
 import {
-  JournalConfigError,
   journalConfigFromEnvironment,
   journalHistoryFromEnvironment,
   journalHistoryWarnings,
@@ -43,6 +42,7 @@ import {
 import { operatorCsp, operatorHtml } from './operator-panel.js';
 import { registerScopeTraceStream } from './scope-trace-stream.js';
 import type { SessionPrincipal } from './session-authority.js';
+import { requireFittingSettings } from './setting-rules.js';
 import { type UploadGuard, uploadGuardFromEnvironment } from './upload-guard.js';
 /**
  * AgentBrowser REST API Server
@@ -280,8 +280,10 @@ function sha256Hex(value: string): string {
  * Parse AGENTBROWSER_API_KEYS ("key:tenant,key:tenant,...") into a
  * hash-keyed map; undefined when the variable is unset.
  */
-export function apiKeysFromEnv(): Map<string, string> | undefined {
-  const raw = process.env.AGENTBROWSER_API_KEYS;
+export function apiKeysFromEnv(
+  env: NodeJS.ProcessEnv = process.env
+): Map<string, string> | undefined {
+  const raw = env.AGENTBROWSER_API_KEYS;
   if (raw === undefined) {
     return undefined;
   }
@@ -386,6 +388,14 @@ export async function buildServer(options: ServerOptions = {}): Promise<FastifyI
   });
   const bindHost = resolveBindHost(options.host ?? process.env.HOST);
   const authenticated = (apiKeys?.size ?? 0) > 0;
+  const egressGateway = options.egressGateway ?? egressGatewayFromEnvironment(process.env);
+  requireFittingSettings(process.env, {
+    bindHost,
+    apiKeys: authenticated,
+    operatorKeys: operatorKeys !== undefined,
+    gateway: egressGateway,
+    loginBrowser: options.loginBrowser === true,
+  });
   // Suppress the origin guard's wide-bind WARNING on the path where the
   // startServer bind guard is about to refuse: that warning recommends
   // AGENTBROWSER_ALLOWED_HOSTS as a remedy for a running service that, on
@@ -650,10 +660,7 @@ export async function buildServer(options: ServerOptions = {}): Promise<FastifyI
     }
   }
   if (policyIsFile) extractMaxBytes = policyLimiter.limits.extractMaxBytes ?? extractMaxBytes;
-  const egressGateway = options.egressGateway ?? egressGatewayFromEnvironment(process.env);
   const upstreamProxy = upstreamProxyFromEnvironment(process.env);
-  if (upstreamProxy && !egressGateway)
-    throw new Error('AGENTBROWSER_UPSTREAM_PROXY requires AGENTBROWSER_EGRESS_GATEWAY=on');
   if (upstreamProxy && (await isOnThisMachine(upstreamProxy))) ownPorts.add(upstreamProxy.port);
   const limitsResponses =
     Boolean(process.env.AGENTBROWSER_MAX_RESPONSE_BYTES?.trim()) ||
@@ -664,11 +671,6 @@ export async function buildServer(options: ServerOptions = {}): Promise<FastifyI
   const loginBrowser = new LoginBrowserService({
     enabled: options.loginBrowser === true && operatorKeys !== undefined,
   });
-  if (options.loginBrowser === true && operatorKeys === undefined) {
-    throw new Error(
-      'AGENTBROWSER_LOGIN_BROWSER=1 requires AGENTBROWSER_OPERATOR_KEYS_FILE; the login browser is operator-only'
-    );
-  }
 
   // TD-15 phase 4: with a policy file, every session's network policy is the
   // floor plus the tenant-bound, per-session-memoized authorizer exceptions.
@@ -700,10 +702,6 @@ export async function buildServer(options: ServerOptions = {}): Promise<FastifyI
   const journalHistory = journalConfig
     ? await journalHistoryFromEnvironment(process.env, journalConfig)
     : [];
-  if (!journalConfig && process.env.AGENTBROWSER_JOURNAL_HISTORY_FILE?.trim())
-    throw new JournalConfigError(
-      'AGENTBROWSER_JOURNAL_HISTORY_FILE requires the durable journal configuration (AGENTBROWSER_JOURNAL_DIR and the rest)'
-    );
   // A configured journal always opens its set: the current namespace for durable work while its
   // horizon holds, and recover-only once it has passed (review F1), plus every history namespace.
   const journalSet =
@@ -754,21 +752,7 @@ export async function buildServer(options: ServerOptions = {}): Promise<FastifyI
   })();
   // ADR-036: with this file, a human decides with their own key. Without it, nothing changes.
   const grantsPath = process.env.AGENTBROWSER_GRANTS_FILE?.trim();
-  if (grantsPath && operatorKeys === undefined) {
-    await journalSet?.close();
-    throw new Error(
-      'AGENTBROWSER_GRANTS_FILE requires AGENTBROWSER_OPERATOR_KEYS_FILE: without an operator key nobody could approve anything'
-    );
-  }
-  const profile = process.env.AGENTBROWSER_PROFILE?.trim();
-  if (profile && (profile !== 'local' || !grantsPath)) {
-    await journalSet?.close();
-    throw new Error(
-      profile === 'local'
-        ? 'AGENTBROWSER_PROFILE=local requires AGENTBROWSER_GRANTS_FILE: it asks the operator, who answers there'
-        : "AGENTBROWSER_PROFILE must be 'local' or unset"
-    );
-  }
+  const askOnRisk = process.env.AGENTBROWSER_PROFILE?.trim() === 'local';
   let grantFile: GrantFile | undefined;
   let service: AgentBrowserService;
   let grants: GrantService | undefined;
@@ -780,7 +764,7 @@ export async function buildServer(options: ServerOptions = {}): Promise<FastifyI
     }
     service = new AgentBrowserService({
       ...(grants !== undefined ? { grants } : {}),
-      askOnRisk: profile === 'local',
+      askOnRisk,
       ...(serviceJournal !== undefined ? { operationJournal: serviceJournal.journal } : {}),
       ...(historyJournals.length > 0 ? { historyJournals } : {}),
       ...(refusedHistory.length > 0 ? { refusedHistoryNamespaces: refusedHistory } : {}),
@@ -3220,21 +3204,25 @@ function bindContextOf(server: FastifyInstance): BindContext {
  * Node binds `::` — the dual-stack unspecified address, i.e. a silent wide
  * bind from a stray `HOST=` line in an env file.
  */
-function resolveBindHost(raw: string | undefined): string {
+export function resolveBindHost(raw: string | undefined): string {
   const trimmed = raw?.trim() ?? '';
   return trimmed === '' ? '127.0.0.1' : trimmed;
 }
 
 /** Escape-hatch env for the bind guard, parsed with the repo's truthy convention. */
-function allowUnauthenticatedBind(): boolean {
-  return /^(1|true|yes)$/i.test(process.env.AGENTBROWSER_ALLOW_UNAUTHENTICATED_BIND?.trim() ?? '');
+function allowUnauthenticatedBind(env: NodeJS.ProcessEnv): boolean {
+  return /^(1|true|yes)$/i.test(env.AGENTBROWSER_ALLOW_UNAUTHENTICATED_BIND?.trim() ?? '');
 }
 
 /** True when the startServer bind guard will refuse this bind: the condition
  * buildServer also uses to suppress the (then-misleading) wide-bind warning. */
-function willRefuseUnauthenticatedBind(authenticated: boolean, host: string): boolean {
+function willRefuseUnauthenticatedBind(
+  authenticated: boolean,
+  host: string,
+  env = process.env
+): boolean {
   return (
-    !isLoopbackHostname(normalizeHostname(host)) && !authenticated && !allowUnauthenticatedBind()
+    !isLoopbackHostname(normalizeHostname(host)) && !authenticated && !allowUnauthenticatedBind(env)
   );
 }
 
@@ -3255,8 +3243,8 @@ function willRefuseUnauthenticatedBind(authenticated: boolean, host: string): bo
  * it fails closed here, consistent with operations.md treating it as
  * untrusted.
  */
-function assertBindAuthenticated(bind: BindContext): void {
-  if (willRefuseUnauthenticatedBind(bind.authenticated, bind.host)) {
+export function assertBindAuthenticated(bind: BindContext, env = process.env): void {
+  if (willRefuseUnauthenticatedBind(bind.authenticated, bind.host, env)) {
     throw new Error(
       `refusing to bind ${bind.host} beyond loopback without authentication. ` +
         'Either set AGENTBROWSER_API_KEYS=key:tenant[,key:tenant...], ' +

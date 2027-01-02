@@ -560,7 +560,101 @@ node packages/mcp-server/dist/bin.js  # the MCP server (stdio)
 
 ## Configuration
 
-The service and MCP process use environment variables; there is no config file.
+### Configuration file
+
+Instead of many variables you can keep the settings in one JSON file. `AGENTBROWSER_CONFIG_FILE` names it with an
+absolute path.
+
+```json
+{
+  "profile": "local",
+  "access": { "policyFile": "/Users/me/.config/agentbrowser/policy.json" },
+  "network": { "gateway": true },
+  "uploads": { "folders": ["/Users/me/agent-files"] },
+  "downloads": { "folders": ["/Users/me/Downloads/agent"], "clamd": "tcp://127.0.0.1:3310" }
+}
+```
+
+`agentbrowser-server config check [FILE]` reports what would stop the service from starting, and prints what is set
+and where it came from. It starts nothing, creates nothing and shows no secrets. Its exit code is 1 when a start
+would fail. It cannot tell whether the browser starts, the port is free, the scanner answers, or the stores of
+the durable journal and of engagements open.
+
+- **The file and the variables may both be used, but not disagree.** If they say different things about one
+  setting, the service does not start, and names both. A blank variable counts as not set. Lists count as the same only in the same order.
+- **Nothing is ignored.** Unknown names and unusable values stop the start.
+- **No secrets in it.** `access.apiKeysFile` names a file with one `key:tenant` per line, and
+  `network.upstreamProxyFile` one with the proxy's address and password. Both must be readable only by you.
+- **Rules belong in the policy file.** The deprecated policy variables, and `AGENTBROWSER_EXTRACT_MAX_BYTES`, have no
+  setting here.
+- `profile` is `local` or `hosted`. `local` is described [above](#starting-with-the-local-profile) and only works on a
+  loopback address; `hosted` is `AGENTBROWSER_HOSTED=true`.
+- Lists are JSON lists and switches are `true` or `false`. Changes need a restart. Each variable is described
+  in the table further down.
+- **Docker:** the image itself sets `HOST`, `PORT` and `AGENTBROWSER_ALLOW_UNAUTHENTICATED_BIND`. Leave these three out of
+  the file and change them with `-e`.
+- The SDK's `createManagedServer` decides the host and port of the server that it starts, so leave them out of a file
+  that it should use.
+- Programs that embed the service through `startServer` do not read this file.
+
+| Setting | Variable |
+| --- | --- |
+| `profile` | `AGENTBROWSER_HOSTED`, `AGENTBROWSER_PROFILE` |
+| `listen.allowedHosts` | `AGENTBROWSER_ALLOWED_HOSTS` |
+| `listen.corsOrigins` | `AGENTBROWSER_CORS_ORIGINS` |
+| `listen.allowUnauthenticated` | `AGENTBROWSER_ALLOW_UNAUTHENTICATED_BIND` |
+| `listen.host` | `HOST` |
+| `listen.port` | `PORT` |
+| `access.policyFile` | `AGENTBROWSER_POLICY_FILE` |
+| `access.apiKeysFile` | `AGENTBROWSER_API_KEYS_FILE` |
+| `access.operatorKeysFile` | `AGENTBROWSER_OPERATOR_KEYS_FILE` |
+| `access.grantsFile` | `AGENTBROWSER_GRANTS_FILE` |
+| `browser.executable` | `AGENTBROWSER_CHROME_PATH` |
+| `browser.preferBundled` | `AGENTBROWSER_PREFER_BUNDLED` |
+| `browser.sandbox` | `AGENTBROWSER_CHROMIUM_SANDBOX` |
+| `browser.arguments` | `AGENTBROWSER_CHROMIUM_ARGS` |
+| `browser.assumeDisplay` | `AGENTBROWSER_ASSUME_DISPLAY` |
+| `network.gateway` | `AGENTBROWSER_EGRESS_GATEWAY` |
+| `network.upstreamProxy` | `AGENTBROWSER_UPSTREAM_PROXY` |
+| `network.upstreamProxyFile` | `AGENTBROWSER_UPSTREAM_PROXY_FILE` |
+| `network.upstreamProxyNames` | `AGENTBROWSER_UPSTREAM_PROXY_NAMES` |
+| `uploads.folders` | `AGENTBROWSER_UPLOAD_ROOTS` |
+| `downloads.folders` | `AGENTBROWSER_DOWNLOAD_ROOTS` |
+| `downloads.maxBytes` | `AGENTBROWSER_MAX_DOWNLOAD_BYTES` |
+| `downloads.clamd` | `AGENTBROWSER_CLAMD` |
+| `downloads.clamdAllowRemote` | `AGENTBROWSER_CLAMD_ALLOW_REMOTE` |
+| `downloads.hook` | `AGENTBROWSER_DOWNLOAD_HOOK` |
+| `sessions.mode` | `AGENTBROWSER_MODE` |
+| `sessions.defaultTtlMs` | `AGENTBROWSER_DEFAULT_TTL_MS` |
+| `sessions.defaultIdleTimeoutMs` | `AGENTBROWSER_DEFAULT_IDLE_TIMEOUT_MS` |
+| `loginBrowser.enabled` | `AGENTBROWSER_LOGIN_BROWSER` |
+| `loginBrowser.profileFolder` | `AGENTBROWSER_LOGIN_PROFILE_DIR` |
+| `loginBrowser.launchTimeoutMs` | `AGENTBROWSER_LOGIN_LAUNCH_TIMEOUT_MS` |
+| `attach.endpoint` | `AGENTBROWSER_CDP_ENDPOINT` |
+| `attach.allowUnenforcedEgress` | `AGENTBROWSER_CDP_ALLOW_UNENFORCED_EGRESS` |
+| `attach.profileHint` | `AGENTBROWSER_CDP_PROFILE_HINT` |
+| `attach.hostHint` | `AGENTBROWSER_HOST_HINT` |
+| `journal.folder` | `AGENTBROWSER_JOURNAL_DIR` |
+| `journal.anchorFolder` | `AGENTBROWSER_JOURNAL_ANCHOR_DIR` |
+| `journal.keyFile` | `AGENTBROWSER_JOURNAL_KEY_FILE` |
+| `journal.historyFile` | `AGENTBROWSER_JOURNAL_HISTORY_FILE` |
+| `journal.restoreGeneration` | `AGENTBROWSER_JOURNAL_RESTORE_GENERATION` |
+| `journal.acceptUntil` | `AGENTBROWSER_JOURNAL_ACCEPT_UNTIL` |
+| `journal.namespace` | `AGENTBROWSER_JOURNAL_NAMESPACE` |
+| `journal.maxRecords` | `AGENTBROWSER_JOURNAL_MAX_RECORDS` |
+| `engagement.folder` | `AGENTBROWSER_ENGAGEMENT_DIR` |
+| `engagement.maxBytes` | `AGENTBROWSER_ENGAGEMENT_MAX_BYTES` |
+| `artifacts.maxTotalBytes` | `AGENTBROWSER_ARTIFACT_MAX_TOTAL_BYTES` |
+| `artifacts.inlineMaxBytes` | `AGENTBROWSER_INLINE_ARTIFACT_MAX_BYTES` |
+| `observations.snapshotTimeoutMs` | `AGENTBROWSER_SNAPSHOT_TIMEOUT_MS` |
+| `observations.emptyDomMinText` | `AGENTBROWSER_EMPTY_DOM_MIN_TEXT` |
+| `observations.emptyDomMinNodes` | `AGENTBROWSER_EMPTY_DOM_MIN_NODES` |
+| `observations.nestedMaxTopElements` | `AGENTBROWSER_NESTED_UNOBSERVABLE_MAX_TOP_ELEMENTS` |
+| `log.level` | `AGENTBROWSER_LOG_LEVEL` |
+
+### Environment variables
+
+The MCP process uses only environment variables; the service can also use the file above.
 ADR-024 §4 classifies the **service** settings (the table there stops at the service; MCP, CLI
 and launcher variables below are out of its scope) into four classes:
 **policy-bearing** — they decide operator policy: the four deprecated ones (`ALLOW_LOOPBACK`,
@@ -580,6 +674,8 @@ and `ClientOptions.apiKey`; the SDK does not read these environment variables.
 | Variable | Who reads it | Meaning |
 | --- | --- | --- |
 | `AGENTBROWSER_API_KEYS` | service | Bearer auth for `/v1`, format `key:tenant[,key:tenant...]`. **Without it, `/v1` is unauthenticated** — the service logs a loud warning at startup. Each key maps to one tenant; sessions are isolated per tenant. An explicitly empty, malformed or conflicting key list aborts startup; unset the variable for intentional trusted-local mode. |
+| `AGENTBROWSER_API_KEYS_FILE` | service entrypoint | The same keys from a file, one `key:tenant` on each line, readable only by its owner. Not together with `AGENTBROWSER_API_KEYS`. |
+| `AGENTBROWSER_CONFIG_FILE` | service entrypoint | Absolute path of the [configuration file](#configuration-file). |
 | `AGENTBROWSER_POLICY_FILE` | service entrypoint | **Policy-bearing**: load a Cedar policy document and make it every operator decision (approvals, egress exceptions, capabilities, limits). Start from the [secure starter policy](policy.md#start-here-the-secure-starter-policy). Combining it with any policy-bearing variable (`ALLOW_LOOPBACK`, `ALLOWED_CIDRS`, `APPROVAL_POLICY`, `MAX_RESPONSE_BYTES`) or embedder option is a startup refusal naming every conflict. See [policy](policy.md). |
 | `AGENTBROWSER_POLICY_SHADOW` | service entrypoint | **Policy-bearing**: `1` evaluates the document this environment would generate alongside the legacy decisions — legacy decides, divergences warn with both rule ids. Preview a migration without changing behavior. See [policy — shadow mode](policy.md#shadow-mode). |
 | `AGENTBROWSER_API_KEY` | MCP server, CLI | The bearer key sent to the service; CLI `--api-key` takes precedence. |
@@ -597,6 +693,7 @@ and `ClientOptions.apiKey`; the SDK does not read these environment variables.
 | `AGENTBROWSER_DOWNLOAD_ROOTS` | service entrypoint | Absolute directories that downloads may be saved into, separated as in `PATH` (`:`; `;` on Windows), e.g. `/Users/me/Downloads/agent`. Unset: downloads are kept only as artifacts. A relative or empty entry aborts startup. See [saving downloads](#saving-downloads-to-a-folder). |
 | `AGENTBROWSER_UPLOAD_ROOTS` | service entrypoint | Absolute directories that `upload` and `uploadAt` may read from, separated as in `PATH` (`:`; `;` on Windows), e.g. `/Users/me/outbox`. Symbolic links are resolved first. Unset: any file the service user can read, with a startup warning. A relative or empty entry aborts startup. AgentBrowser's own key, policy, journal, engagement and login-profile files, and `/proc`, `/sys` and `/dev`, are refused either way. **The service cannot know a file that only your launcher reads (such as the Homebrew `env` file holding API keys), the profile of an attached Chrome, saved artifacts, or a hard link into one of its directories: set roots to keep them out of reach.** |
 | `AGENTBROWSER_UPSTREAM_PROXY` | service | An HTTP proxy that all connections have to leave through, e.g. `http://user:password@proxy.example:3128`. Needs `AGENTBROWSER_EGRESS_GATEWAY=on`. See [Through your own proxy](#through-your-own-proxy). |
+| `AGENTBROWSER_UPSTREAM_PROXY_FILE` | service entrypoint | The same address from a file with one line, readable only by its owner. Not together with `AGENTBROWSER_UPSTREAM_PROXY`. |
 | `AGENTBROWSER_UPSTREAM_PROXY_NAMES` | service | `here` (default): AgentBrowser looks up host names and checks the addresses. `proxy`: only the proxy can, so **addresses are not checked**. |
 | `AGENTBROWSER_CORS_ORIGINS` | service entrypoint | Comma-separated exact browser origins (`scheme://host[:port]`) allowed to call the API and to receive CORS headers, e.g. `https://console.example`. Unset/blank: none — cross-origin browser requests are refused with `403 FORBIDDEN` and no CORS headers are sent; the same-origin [operator panel](#browser-request-guard) still works. Malformed origins or empty list entries abort startup. `*` disables the origin check (loud warning). Merged with `ServerOptions.corsOrigin`. |
 | `AGENTBROWSER_ALLOWED_HOSTS` | service entrypoint | Comma-separated hostnames (no port) accepted in the `Host` header in addition to loopback names, e.g. `agentbrowser.internal`. Without API keys only loopback names are accepted on **any** bind (DNS-rebinding defense), so Compose/LAN clients that use a container or host name must be listed here; setting the list also enables the Host check on keyed wide binds. See [browser request guard](#browser-request-guard). |
@@ -608,7 +705,7 @@ and `ClientOptions.apiKey`; the SDK does not read these environment variables.
 | `AGENTBROWSER_LOGIN_BROWSER` | service entrypoint | **Trusted operator configuration** (ADR-025): `1` enables the operator login browser and adds the WebRTC IP-handling flag to the shared headless pool's launches. Requires `AGENTBROWSER_OPERATOR_KEYS_FILE` (startup refuses otherwise); hosted deployments refuse the open route. See [use your login safely](use-your-login-safely.md). |
 | `AGENTBROWSER_OPERATOR_KEYS_FILE` | service | **Trusted operator configuration** (ADR-025): a file of `key:tenant` lines authenticating the human operator on operator routes only (login browser, non-act approvals, leases). Exactly one tenant, no overlap with API keys, and API keys must be configured — violations abort startup. The key is never an environment variable value; only its file path is. Keep the file readable by you alone (`chmod 600`); the service warns at startup when it is not. |
 | `AGENTBROWSER_EGRESS_GATEWAY` | service entrypoint | `on`: each launched Chromium session connects through its own gateway, which applies your network rules to every connection. WebSockets and server-sent events then work; see [Connections through a gateway](#connections-through-a-gateway). `off` or unset: requests are checked inside the browser, and WebSockets are closed. |
-| `AGENTBROWSER_PROFILE` | service | Optional, **trusted operator configuration**: `local` lets agents ask you to open loopback and private addresses that no rule covers. See [letting agents ask for local addresses](#letting-agents-ask-for-local-addresses). Makes the keys and the grants file itself if you set none: see [starting with the `local` profile](#starting-with-the-local-profile). |
+| `AGENTBROWSER_PROFILE` | service | Optional, **trusted operator configuration**: `local` lets agents ask you to open loopback and private addresses that no rule covers. Only with a loopback `HOST`. See [letting agents ask for local addresses](#letting-agents-ask-for-local-addresses). Makes the keys and the grants file itself if you set none: see [starting with the `local` profile](#starting-with-the-local-profile). |
 | `AGENTBROWSER_GRANTS_FILE` | service | Optional, **trusted operator configuration** (ADR-036): the absolute path of a file that records human decisions. Setting it means that an action needing approval is decided with an operator key, not by the agent. See [approving actions yourself](#approving-actions-yourself). Requires `AGENTBROWSER_OPERATOR_KEYS_FILE`. The service creates the file readable by you alone, and refuses to start if it is damaged, shared with other users, or in use by another server. Its folder must exist and be on a local disk. Needs Node.js 22.13 or later. |
 | `AGENTBROWSER_JOURNAL_DIR` | service | **Trusted operator configuration** (T5 C4b): an existing, private (`0700`), local directory for the durable operation journal's SQLite store. Set together with the other required variables below (`_ANCHOR_DIR`, `_KEY_FILE`, `_RESTORE_GENERATION`, `_ACCEPT_UNTIL`) or not at all; a partial set aborts startup. Without them, durable application execution is not offered and nothing changes. |
 | `AGENTBROWSER_JOURNAL_ANCHOR_DIR` | service | **Trusted operator configuration**: a separate existing, private, local directory for the journal's commit anchor. A layout the store refuses aborts startup; follow the [operator reconciliation procedure](spec/design/t5-operator-reconciliation.md), never edit the files. |

@@ -72,6 +72,11 @@ built by `.github/workflows/release.yml` (binaries + server tarballs on GitHub R
 
 ### Added
 
+- **All service settings in one file.** `AGENTBROWSER_CONFIG_FILE` names a JSON file. A variable that disagrees with
+  it stops the start, and so does an unknown setting. `agentbrowser-server config check` tests the settings without
+  starting. API keys and the upstream proxy can now come from files of their own. See
+  [configuration file](docs/operations.md#configuration-file).
+- **The `local` profile works together with a policy file,** and only on a loopback address.
 - **An agent can ask for a wider scope** where a human approves: a larger request budget, or more hosts that pages load
   resources from. MCP `scope_change`, SDK `requestScopeBudget` and `requestScopeAssets`. An approval covers
   exactly that change, once.

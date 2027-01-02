@@ -20,6 +20,7 @@ import {
 import { deploymentModeFromEnvironment } from './cdp-config.js';
 import { operatorCdpFromEnvironment } from './cdp-startup.js';
 import { clamdAddressFromEnvironment, clamdStartupWarning } from './clamd-inspector.js';
+import { loadConfig } from './config-file.js';
 import { downloadLimitWarning } from './downloaded-file.js';
 import { egressGatewayFromEnvironment } from './egress-gateway-config.js';
 import { preflight } from './engine-preflight.js';
@@ -32,11 +33,13 @@ import {
   unknownRiskFromEnvironment,
 } from './network-policy-config.js';
 import { operatorKeysFileWarning } from './operator-keys.js';
-import { serverPolicyOption } from './policy-option.js';
+import { policyFileOptions, serverPolicyOption } from './policy-option.js';
 import { apiKeysFromEnv, startServer } from './server.js';
 import { parseLogLevel } from './server-args.js';
 
-// First: everything below reads what this sets up from the environment.
+// First: everything below reads what these two set up from the environment.
+const config = await loadConfig(process.env);
+if (config.path) console.log(`[agentbrowser] Settings from ${config.path}`);
 const local = await localSetup(process.env);
 if (local)
   console.log(
@@ -69,14 +72,8 @@ let policy:
     }
   | undefined;
 if (policyFilePath !== undefined) {
-  const keys = apiKeysFromEnv();
-  policy = {
-    kind: 'file',
-    ...(await loadPolicyFile(policyFilePath, {
-      apiKeysConfigured: keys !== undefined,
-      ...(keys !== undefined ? { keyTenants: [...new Set(keys.values())] } : {}),
-    })),
-  };
+  const options = policyFileOptions(process.env, apiKeysFromEnv());
+  policy = { kind: 'file', ...(await loadPolicyFile(policyFilePath, options)) };
   // Conservative by design: warn when any loaded permit can grant the
   // loopback or private exception actions at all.
   for (const action of ['request.loopback', 'request.private']) {

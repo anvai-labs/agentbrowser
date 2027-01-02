@@ -17,7 +17,7 @@ import { CedarAuthorizer } from './cedar-authorizer.js';
  *   `local` anywhere in any policy, conditions included — found by walking
  *   `policyToJson`, so no spelling of a tenant can slip through;
  * - an API key tenant named `local` (the name is reserved for the no-keys
- *   implicit tenant).
+ *   implicit tenant), unless the local profile made that key.
  *
  * The loaded authorizer's version is the document's SHA-256 (baseline
  * included); sessions stamp it.
@@ -28,6 +28,8 @@ export interface PolicyFileOptions {
   apiKeysConfigured: boolean;
   /** The key tenants, when configured; `local` among them is a refusal. */
   keyTenants?: readonly string[];
+  /** The local profile gives its keys to the tenant `local`, the only one it has. */
+  localProfile?: boolean;
 }
 
 export interface LoadedPolicy {
@@ -62,17 +64,22 @@ export async function loadPolicyFile(
       `AGENTBROWSER_POLICY_FILE cannot be combined with policy-bearing variables: ${conflicts.join(', ')}`
     );
   }
-  if (options.keyTenants?.includes('local')) {
+  const onlyLocal = options.localProfile && options.keyTenants?.every((name) => name === 'local');
+  if (options.keyTenants?.includes('local') && !onlyLocal) {
     throw new PolicyFileError(
       'the tenant name "local" is reserved for the no-keys implicit tenant'
     );
   }
 
   let parsed: unknown;
-  try {
-    parsed = JSON.parse(await readFile(path, 'utf8'));
-  } catch (error) {
+  const text = await readFile(path, 'utf8').catch((error) => {
     throw new PolicyFileError(`cannot read or parse the policy file: ${(error as Error).message}`);
+  });
+  try {
+    parsed = JSON.parse(text);
+  } catch {
+    // The parser's message quotes the file, and the path may name a key file by mistake.
+    throw new PolicyFileError('cannot read or parse the policy file: it is not valid JSON');
   }
   if (parsed !== null && typeof parsed === 'object' && !Array.isArray(parsed)) {
     const limits = (parsed as { limits?: unknown }).limits;

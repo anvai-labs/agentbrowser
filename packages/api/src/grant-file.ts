@@ -154,26 +154,51 @@ export async function openGrantFile(path: string): Promise<GrantFile> {
   }
 }
 
+/** What would stop `openGrantFile`, apart from another server using the file. Changes nothing. */
+export function requireUsableGrantFile(path: string): void {
+  if (!isAbsolute(path)) throw new Error('The grant file needs an absolute path');
+  if (!lstatSync(dirname(path), { throwIfNoEntry: false }))
+    throw new Error(`The folder of the grant file ${path} does not exist`);
+  if (!lstatSync(path, { throwIfNoEntry: false })) return;
+  const fd = openGrants(path, constants.O_RDONLY);
+  try {
+    readGrants(fd, path);
+  } catch (cause) {
+    throw unusable(path, cause);
+  } finally {
+    closeSync(fd);
+  }
+}
+
+const unusable = (path: string, cause: unknown) =>
+  new Error(`Cannot use the grant file ${path}: ${(cause as Error).message}`, { cause });
+
+// O_NONBLOCK: a pipe with this name must be refused, not waited for. No O_APPEND: on
+// Windows that takes away the right to remove a failed record.
+const openGrants = (path: string, access: number): number =>
+  openSync(path, access | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0));
+
+/** `size` is how much of the file the grants came from. */
+function readGrants(fd: number, path: string): { restored: readonly Grant[]; size: number } {
+  requireOwnFile(fd, path);
+  const bytes = readWhole(fd);
+  const text = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes);
+  return { restored: bytes.length === 0 ? [] : replayGrants(text), size: bytes.length };
+}
+
 async function openLocked(path: string): Promise<GrantFile> {
   await createIfMissing(path);
-  // O_NONBLOCK: a pipe with this name must be refused, not waited for. No O_APPEND: on
-  // Windows that takes away the right to remove a failed record.
-  const fd = openSync(
-    path,
-    constants.O_RDWR | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0)
-  );
+  const fd = openGrants(path, constants.O_RDWR);
   try {
     requireOwnFile(fd, path);
     // Empty: a first start stopped between creating the file and writing to it.
     if (fstatSync(fd).size === 0) writeAt(fd, Buffer.from(GRANT_RECORDS_HEADER), 0);
     fsyncSync(fd);
-    const bytes = readWhole(fd);
-    const text = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes);
-    const restored = replayGrants(text);
-    const journal = new FileJournal(fd, path, bytes.length);
+    const { restored, size } = readGrants(fd, path);
+    const journal = new FileJournal(fd, path, size);
     return { restored, journal, close: () => journal.close() };
   } catch (cause) {
     closeSync(fd);
-    throw new Error(`Cannot use the grant file ${path}: ${(cause as Error).message}`, { cause });
+    throw unusable(path, cause);
   }
 }

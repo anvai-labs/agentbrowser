@@ -314,6 +314,14 @@ describe('managed subprocess server', () => {
       await server.stop();
     });
 
+    it('leaves the log level to a configuration file', async () => {
+      vi.stubEnv('AGENTBROWSER_LOG_LEVEL', undefined);
+      vi.stubEnv('AGENTBROWSER_CONFIG_FILE', '/etc/agentbrowser.json');
+      const server = await startServer();
+      expect(spawnedEnv()).not.toHaveProperty('AGENTBROWSER_LOG_LEVEL');
+      await server.stop();
+    });
+
     it('treats a blank AGENTBROWSER_LOG_LEVEL as unset', async () => {
       vi.stubEnv('AGENTBROWSER_LOG_LEVEL', '  ');
       const server = await startServer();

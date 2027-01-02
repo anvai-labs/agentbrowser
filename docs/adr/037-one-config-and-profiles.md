@@ -1,6 +1,7 @@
 # ADR-037: One Configuration File with Local and Hosted Profiles
 
-**Status:** Accepted (2027-01-01); nothing is implemented
+**Status:** Accepted (2027-01-01); in progress: the file and `config check` exist. The profiles' ask and deny
+defaults (section 2) and policy version 2 do not
 **Related:** [ADR-024](024-server-policy-engine-cedar.md) (policy document),
 [ADR-026](026-policy-reload-without-restart.md) (reload), [ADR-035](035-session-egress-gateway.md)
 (gateway), [ADR-036](036-grants-and-roles.md) (grants)

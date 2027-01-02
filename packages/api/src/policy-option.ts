@@ -1,5 +1,5 @@
 import type { ActionRiskPolicyOptions } from '@agentbrowser/core';
-import type { Authorizer } from '@agentbrowser/policy-engine';
+import type { Authorizer, PolicyFileOptions } from '@agentbrowser/policy-engine';
 import type { PolicyDocument, PolicyLimits } from '@agentbrowser/protocol';
 
 /** A loaded policy file, or the shadow wrapper, as the entrypoint holds it. */
@@ -44,3 +44,13 @@ export function serverPolicyOption(policy: EntrypointPolicy): {
       : {}),
   };
 }
+
+/** What loading a policy file needs to know about the keys. */
+export const policyFileOptions = (
+  env: NodeJS.ProcessEnv,
+  keys: ReadonlyMap<string, string> | undefined
+): PolicyFileOptions => ({
+  apiKeysConfigured: keys !== undefined,
+  localProfile: env.AGENTBROWSER_PROFILE?.trim() === 'local',
+  ...(keys !== undefined ? { keyTenants: [...new Set(keys.values())] } : {}),
+});

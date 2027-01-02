@@ -2,8 +2,7 @@
 /**
  * Server entrypoint. Handles the command line first and only then loads the
  * server (main.ts), so `--help`/`--version` work even when the engine stack
- * cannot load — e.g. a broken Playwright install. Configuration is
- * environment-only; see server-args.ts.
+ * cannot load — e.g. a broken Playwright install.
  */
 
 import { PRODUCT_VERSION } from './product-version.js';
@@ -28,6 +27,12 @@ if (args.kind === 'help') {
     process.stderr.write(`agentbrowser-server: ${(error as Error).message}\n`);
     process.exitCode = 1;
   }
+} else if (args.kind === 'config-check') {
+  const { checkConfig } = await import('./config-check.js');
+  const { lines, problems } = await checkConfig(process.env, args.path);
+  for (const line of lines) process.stdout.write(`${line}\n`);
+  for (const problem of problems) process.stderr.write(`agentbrowser-server: ${problem}\n`);
+  process.exitCode = problems.length > 0 ? 1 : 0;
 } else {
   await import('./main.js');
 }

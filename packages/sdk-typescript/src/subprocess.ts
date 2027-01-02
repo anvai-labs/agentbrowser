@@ -93,7 +93,10 @@ export async function createManagedServer(
   // The child's stdout (its JSON log) is discarded below, so default it to
   // errors only. An operator's own non-blank AGENTBROWSER_LOG_LEVEL wins; it is
   // sent explicitly so custom launchers, which get only this env, see it too.
-  const callerLogLevel = process.env.AGENTBROWSER_LOG_LEVEL?.trim();
+  // A configuration file may set it too, and the server refuses two different answers.
+  const logLevel =
+    process.env.AGENTBROWSER_LOG_LEVEL?.trim() ||
+    (process.env.AGENTBROWSER_CONFIG_FILE?.trim() ? undefined : 'error');
   const child = launcher.spawn('node', options.serverArgs ?? ['dist/server.js'], {
     PORT: String(port),
     // HOST is pinned exactly like PORT: baseUrl below is hardcoded to
@@ -103,7 +106,7 @@ export async function createManagedServer(
     // the child at boot and turn this launcher into a 15s health-check hang
     // (review round 1, finding 1).
     HOST: '127.0.0.1',
-    AGENTBROWSER_LOG_LEVEL: callerLogLevel || 'error',
+    ...(logLevel ? { AGENTBROWSER_LOG_LEVEL: logLevel } : {}),
   });
 
   let running = true;

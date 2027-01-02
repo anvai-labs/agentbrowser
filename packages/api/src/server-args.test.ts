@@ -71,6 +71,16 @@ describe('parseLogLevel', () => {
     expect(parsed.warning).toContain('debug, info, warn, error');
   });
 
+  it('parses the config check subcommand', () => {
+    expect(parseServerArgs(['config', 'check'])).toEqual({ kind: 'config-check' });
+    expect(parseServerArgs(['config', 'check', 'a.json'])).toEqual({
+      kind: 'config-check',
+      path: 'a.json',
+    });
+    expect(parseServerArgs(['config'])).toMatchObject({ kind: 'error' });
+    expect(parseServerArgs(['config', 'check', 'a', 'b'])).toMatchObject({ kind: 'error' });
+  });
+
   it('parses the policy export subcommand', () => {
     expect(parseServerArgs(['policy', 'export'])).toEqual({ kind: 'policy-export' });
     expect(parseServerArgs(['policy'])).toMatchObject({ kind: 'error' });
