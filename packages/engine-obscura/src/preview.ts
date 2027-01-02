@@ -125,10 +125,11 @@ export class ObscuraPreviewEngine implements BrowserEngine {
         warnings: WARNINGS,
         version: this.version,
         close: async (reason) => {
-          // Not waited for first: a page can keep Obscura from ever answering.
-          const closing = session.close(reason);
+          // Not waited for first: a page can keep Obscura from ever answering. It fails when the
+          // process ends before it is done, which is expected here.
+          const closing = session.close(reason).catch(() => {});
           await server.stop();
-          await closing.catch(() => {});
+          await closing;
           await browser.close().catch(() => {});
         },
       });

@@ -238,7 +238,10 @@ it('connects nowhere from a window outside the session', async () => {
 it('starts a browser that looks up no names itself', async () => {
   const opened = await open(() => true);
   // Only the setting is checked: seeing lookups would take a name server of our own.
-  const running = execFileSync('ps', ['-Awwo', 'ppid=,args=']).toString().split('\n');
+  const running = execFileSync('ps', ['-Awwo', 'ppid=,args='], {
+    encoding: 'utf8',
+    maxBuffer: 2 ** 26,
+  }).split('\n');
   const browsers = running.filter((line) => line.trim().startsWith(`${process.pid} `));
   expect(browsers.join('\n')).toContain(
     '--host-resolver-rules=MAP * ~NOTFOUND , EXCLUDE 127.0.0.1'
