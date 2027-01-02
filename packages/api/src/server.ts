@@ -8,7 +8,7 @@ import {
   validateSessionReseedRequest,
 } from '@agentbrowser/protocol';
 import { approvalsCsp, approvalsHtml } from './approvals-page.js';
-import { deploymentModeFromEnvironment } from './cdp-config.js';
+import { deploymentModeFromEnvironment, profileFromEnvironment } from './cdp-config.js';
 import {
   hostHintFromEnvironment,
   hostHintFromHostname,
@@ -65,8 +65,11 @@ import type { BrowserEngine } from '@agentbrowser/engine';
 import { LoginBrowserError } from '@agentbrowser/engine-playwright';
 import { GrantService } from '@agentbrowser/grants';
 import { effectivePort } from '@agentbrowser/policy';
+import { checkActionOf } from '@agentbrowser/policy-engine';
 import type { AgentCapability, SessionPolicy } from '@agentbrowser/protocol';
 import {
+  API_PROTOCOL,
+  API_PROTOCOL_HEADER,
   agentModeAllows,
   CONTROL_OPERATION_ID,
   classifyJournalRecord,
@@ -78,6 +81,7 @@ import {
   isAgentMode,
   parseExtractMaxBytes,
   parsePlanSteps,
+  protocolMismatch,
   validateCookieHandoffRequest,
   validateOperatorApprovalDecision,
   validateSessionRequest,
@@ -298,6 +302,7 @@ const STATUS_FOR = {
   [ErrorCode.OPERATION_CONFLICT]: 409,
   // 400 family: the request was bad (bad shape, bad target, bad tenant).
   [ErrorCode.INVALID_REQUEST]: 400,
+  [ErrorCode.PROTOCOL_MISMATCH]: 400,
   [ErrorCode.INVALID_TENANT_ID]: 400,
   [ErrorCode.STALE_TARGET]: 400,
   [ErrorCode.TARGET_NOT_FOUND]: 400,
@@ -515,6 +520,10 @@ export async function buildServer(options: ServerOptions = {}): Promise<FastifyI
   fastify.addHook('onRequest', async (request, reply) => {
     const verdict = originGuard.check(request.headers);
     if (!verdict.allowed) {
+      // Refused before the websocket plugin sees it, so nothing else would close this socket,
+      // and an open one keeps the service from stopping.
+      if (request.headers.upgrade !== undefined)
+        reply.raw.once('finish', () => request.raw.socket.destroySoon());
       return reply.code(403).send({
         error: { code: 'FORBIDDEN', message: verdict.reason, retryable: false },
       });
@@ -590,16 +599,36 @@ export async function buildServer(options: ServerOptions = {}): Promise<FastifyI
   await fastify.register(cors, {
     origin: originGuard.corsOrigin,
     methods: ['GET', 'POST', 'PUT', 'DELETE', 'OPTIONS'],
+    exposedHeaders: [API_PROTOCOL_HEADER],
     preflight: true,
   });
 
   // WebSocket event streaming (spec 13.1: session events).
   await fastify.register(websocket);
 
+  // By the matched route too, since a path can be spelled in several ways.
+  const isApi = (request: FastifyRequest) =>
+    request.url.startsWith('/v1/') || request.routeOptions.url?.startsWith('/v1/') === true;
+
+  // Before anything happens, but after CORS, so that a browser may read the refusal, and after
+  // the websocket plugin, which closes the socket of a refused upgrade. Health stays readable, to
+  // find out which release is running.
+  fastify.addHook('onRequest', async (request, reply) => {
+    const client = [request.headers[API_PROTOCOL_HEADER]].flat().join();
+    const message = isApi(request)
+      ? protocolMismatch({ client, service: API_PROTOCOL })
+      : undefined;
+    if (message !== undefined)
+      return reply
+        .code(400)
+        .send({ error: { code: 'PROTOCOL_MISMATCH', message, retryable: false } });
+  });
+
   // Security headers
   fastify.addHook('onSend', async (request, reply) => {
     reply.header('X-Content-Type-Options', 'nosniff');
-    if (request.url.startsWith('/v1/')) reply.header('Cache-Control', 'no-store');
+    reply.header(API_PROTOCOL_HEADER, String(API_PROTOCOL));
+    if (isApi(request)) reply.header('Cache-Control', 'no-store');
     reply.header('X-Frame-Options', 'DENY');
     reply.header('X-XSS-Protection', '1; mode=block');
   });
@@ -732,7 +761,8 @@ export async function buildServer(options: ServerOptions = {}): Promise<FastifyI
   })();
   // ADR-036: with this file, a human decides with their own key. Without it, nothing changes.
   const grantsPath = process.env.AGENTBROWSER_GRANTS_FILE?.trim();
-  const askOnRisk = process.env.AGENTBROWSER_PROFILE?.trim() === 'local';
+  const profile = profileFromEnvironment(process.env);
+  const askOnRisk = profile === 'local';
   let grantFile: GrantFile | undefined;
   let service: AgentBrowserService;
   let grants: GrantService | undefined;
@@ -744,7 +774,8 @@ export async function buildServer(options: ServerOptions = {}): Promise<FastifyI
     }
     service = new AgentBrowserService({
       ...(grants !== undefined ? { grants } : {}),
-      askOnRisk,
+      ...(profile !== undefined ? { onRisk: askOnRisk ? 'ask' : 'refuse' } : {}),
+      reviewers: operatorKeys !== undefined,
       ...(serviceJournal !== undefined ? { operationJournal: serviceJournal.journal } : {}),
       ...(historyJournals.length > 0 ? { historyJournals } : {}),
       ...(refusedHistory.length > 0 ? { refusedHistoryNamespaces: refusedHistory } : {}),
@@ -1756,7 +1787,7 @@ export async function buildServer(options: ServerOptions = {}): Promise<FastifyI
               tenantId?: unknown;
             }
           | undefined;
-        const action = typeof body?.action === 'string' ? body.action : undefined;
+        const action = typeof body?.action === 'string' ? checkActionOf(body.action) : undefined;
         if (action === undefined || !CHECK_ACTIONS.has(action)) {
           return reply.status(400).send({
             error: {
@@ -2321,9 +2352,9 @@ export async function buildServer(options: ServerOptions = {}): Promise<FastifyI
           throw new ServiceError(...FLOOR_OPERATOR_REQUIRED);
         requireOwnership(sessionId, tenantOf(request));
         const nonAct = await service.getApprovalKind(sessionId, tokenId);
-        // Where a human decides with their own key (ADR-036), no other key reviews an action.
+        // Where a human decides with their own key (ADR-036, ADR-037), no other key reviews an action.
         if (
-          (nonAct !== undefined || grants !== undefined) &&
+          (nonAct !== undefined || grants !== undefined || profile === 'hosted') &&
           request.principal?.actor !== 'human-operator'
         )
           throw new ServiceError(...FLOOR_OPERATOR_REQUIRED);

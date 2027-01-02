@@ -6,6 +6,7 @@
  */
 
 export * from './action-navigation.js';
+export * from './api-protocol.js';
 export * from './application.js';
 export * from './autofill.js';
 export * from './contracts.js';

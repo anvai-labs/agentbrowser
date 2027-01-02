@@ -1,3 +1,4 @@
+import { API_PROTOCOL, API_PROTOCOL_HEADER } from '@agentbrowser/protocol';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import type { AgentBrowserService } from './service.js';
 import { ServiceError } from './service.js';
@@ -76,6 +77,7 @@ export function registerScopeTraceStream(
         'content-type': 'text/event-stream; charset=utf-8',
         'cache-control': 'no-store',
         'x-accel-buffering': 'no',
+        [API_PROTOCOL_HEADER]: String(API_PROTOCOL),
       });
       reply.raw.on('close', () => close());
       reply.raw.on('error', () => close('server-shutdown'));

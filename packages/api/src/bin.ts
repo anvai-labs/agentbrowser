@@ -27,6 +27,23 @@ if (args.kind === 'help') {
     process.stderr.write(`agentbrowser-server: ${(error as Error).message}\n`);
     process.exitCode = 1;
   }
+} else if (args.kind === 'policy-migrate') {
+  try {
+    const { readFile } = await import('node:fs/promises');
+    const { parsePolicyDocument } = await import('@agentbrowser/protocol');
+    const { migratePolicyDocument } = await import('@agentbrowser/policy-engine');
+    const document = parsePolicyDocument(JSON.parse(await readFile(args.path, 'utf8')));
+    if (document.version !== 'agentbrowser-policy/v1')
+      throw new Error('the policy is version 2 already');
+    process.stdout.write(`${JSON.stringify(migratePolicyDocument(document), null, 2)}\n`);
+  } catch (error) {
+    const message =
+      error instanceof SyntaxError
+        ? 'the file is not valid JSON'
+        : String((error as Error).message);
+    process.stderr.write(`agentbrowser-server: ${message}\n`);
+    process.exitCode = 1;
+  }
 } else if (args.kind === 'config-check') {
   const { checkConfig } = await import('./config-check.js');
   const { lines, problems } = await checkConfig(process.env, args.path);

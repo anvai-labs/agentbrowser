@@ -17,6 +17,7 @@ import {
   type AuthorizationRequest,
   type Authorizer,
   approvalModeOf,
+  asksOperator,
   type CapabilityAction,
   combineControls,
   egressExceptionsOf,
@@ -34,8 +35,8 @@ export interface PolicyEdition {
   /** The `policyVersion` that clients know. Absent where no policy is loaded. */
   readonly version?: string | undefined;
   readonly authorizer: Authorizer & {
-    readonly healthy?: boolean;
-    readonly shadowHealthy?: boolean;
+    readonly healthy?: boolean | undefined;
+    readonly shadowHealthy?: boolean | undefined;
   };
   readonly risk: ActionRiskPolicy;
   readonly extractMaxBytes: number;
@@ -75,9 +76,10 @@ const highest = <T>(values: readonly T[], rank: (value: T) => number): T =>
 const riskRank = (effect: ActionDecision['risk']): number =>
   isHighRiskEffect(effect) ? EFFECTS.length : EFFECTS.indexOf(effect);
 
-/** A rule's no, then a no that nobody wrote, then a yes that nobody wrote, then a rule's yes. */
+/** A rule's no, a no that nobody wrote, the operator's to say, a yes that nobody wrote, a rule's yes. */
 const strictness = (decision: PolicyDecision): number => {
-  if (!decision.allowed) return isDefaultRefusal(decision) ? 2 : 3;
+  if (asksOperator(decision)) return 2;
+  if (!decision.allowed) return isDefaultRefusal(decision) ? 3 : 4;
   return isDefaultCapability(decision) ? 1 : 0;
 };
 
@@ -85,6 +87,8 @@ const strictness = (decision: PolicyDecision): number => {
 export class SessionRules implements Authorizer {
   /** What was granted once, when the session began, and cannot be taken back. */
   readonly granted = new Set<CapabilityAction>();
+  /** The part of it that the operator said yes to. */
+  readonly approved = new Set<CapabilityAction>();
   private readonly editions: PolicyEdition[] = [];
   private readonly asked: Authorizer[] = [];
   private readonly connections = new MemoizedAuthorizer({
@@ -199,12 +203,25 @@ export class SessionRules implements Authorizer {
   get outdated(): string[] {
     const handedOver = [...this.handedOver];
     return [
-      ...[...this.granted].filter((action) => !this.decide({ action, context: {} }).allowed),
+      ...[...this.granted].filter((action) => this.withheld(action)),
       ...(handedOver.some((domain) => this.refusesHandoff(domain)) ? ['cookie.handoff'] : []),
       ...(this.unmeasured && this.unmeasured.limit !== this.maxResponseBytes
         ? ['maxResponseBytes']
         : []),
     ];
+  }
+
+  /** No, whatever the operator says. */
+  refuses(action: CapabilityAction): boolean {
+    const decision = this.decide({ action, context: {} });
+    return !decision.allowed && !asksOperator(decision);
+  }
+
+  /** A new session could not have it, or not before the operator said yes. */
+  private withheld(action: CapabilityAction): boolean {
+    if (this.refuses(action)) return true;
+    if (ASKED_AT_USE.has(action)) return false;
+    return !this.decide({ action, context: {} }).allowed && !this.approved.has(action);
   }
 
   refusesHandoff(domain: string): boolean {

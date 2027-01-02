@@ -1,6 +1,7 @@
 /**
- * ADR-036: lets an agent ask the operator for an address on this machine or the local
- * network that no policy rule speaks about. An explicit refusal is never asked about.
+ * ADR-036: lets an agent ask the operator for an address where a rule wants that, and in the
+ * `local` profile for one on this machine or the local network that no rule speaks about. A
+ * rule that refuses is never asked about.
  */
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { policyHost } from '@agentbrowser/core';
@@ -17,7 +18,11 @@ import { askOperator, type Refusal } from './ask-operator.js';
 import { isMachineAddress } from './floor.js';
 
 /** The blocks that an approval can lift. Resolved addresses are left out: see `covers`. */
-const ASKABLE: ReadonlySet<unknown> = new Set(['blockLoopback', 'blockPrivateIPs']);
+const ASKABLE: ReadonlySet<unknown> = new Set([
+  'blockLoopback',
+  'blockPrivateIPs',
+  'requestForbidden',
+]);
 
 /** The longest name that DNS allows. */
 const MAX_HOST = 253;
@@ -40,23 +45,31 @@ export class DestinationAccess {
 
   constructor(
     private readonly grants: GrantService,
-    private readonly owner: DestinationOwner
+    private readonly owner: DestinationOwner,
+    /** Whether to ask about local addresses that no rule speaks about. */
+    private readonly onRisk: boolean
   ) {}
 
   /** The policy's own answers, and after those the operator's. */
   exceptions(base: EgressExceptions): EgressExceptions {
-    if (!base.unruled)
+    if (this.onRisk && !base.mayAsk)
       throw new Error(
-        "AGENTBROWSER_PROFILE=local needs a network policy whose exceptions have 'unruled'"
+        "AGENTBROWSER_PROFILE=local needs a network policy whose exceptions have 'mayAsk'"
       );
     const granted = (context: EgressExceptionContext): boolean =>
-      base.unruled?.(context) === true && this.covers(context);
+      base.mayAsk?.(context, this.onRisk) === true && this.covers(context);
     return Object.freeze({
       ...base,
       allowLoopback: (context: EgressExceptionContext) =>
         base.allowLoopback(context) || granted(context),
       allowPrivate: (context: EgressExceptionContext) =>
         base.allowPrivate(context) || granted(context),
+      ...(base.allowRequest
+        ? {
+            allowRequest: (context: EgressExceptionContext) =>
+              base.allowRequest?.(context) === true || granted(context),
+          }
+        : {}),
     });
   }
 
@@ -83,13 +96,15 @@ export class DestinationAccess {
     }
     const address = classifyIPAddress(host);
     const here =
+      isLoopbackName(host) ||
       refusal.details?.rule === 'blockLoopback' ||
       (address !== undefined &&
         (await isMachineAddress(address.address, address.type === 'ipv4' ? 4 : 6)));
-    const where = here ? 'this machine' : 'the local network';
+    const local = refusal.details?.rule !== 'requestForbidden' || address?.privateIP === true;
+    const where = here ? ', on this machine' : local ? ', on the local network' : '';
     askOperator(this.grants, subject, {
       summary: {
-        facts: `connect to ${show(host)}:${port}, on ${where}, from any page`,
+        facts: `connect to ${show(host)}:${port}${where}, from any page`,
       },
       what: 'this address',
       again: 'open the address again',
@@ -132,7 +147,8 @@ function meansItself(
   { phase, target, addressClasses }: EgressExceptionContext,
   host: string
 ): boolean {
-  if (phase === 'hostname') return true;
+  // A public site may move between public addresses. That leads nowhere else.
+  if (phase === 'hostname' || addressClasses.length === 0) return true;
   if (isLoopbackName(host)) return addressClasses.includes('loopback');
   const wanted = classifyIPAddress(host)?.address;
   return wanted !== undefined && wanted === classifyIPAddress(target)?.address;

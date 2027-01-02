@@ -3,6 +3,7 @@ import type { PolicyDocument, PolicyLimits } from '@agentbrowser/protocol';
 import { parsePolicyDocument } from '@agentbrowser/protocol';
 import * as cedar from '@cedar-policy/cedar-wasm/nodejs';
 import { CedarAuthorizer } from './cedar-authorizer.js';
+import { unreadDecisions } from './unread-decisions.js';
 
 /**
  * TD-BROWSER-15 phase 4: load a policy file into a `CedarAuthorizer`, refusing
@@ -104,25 +105,8 @@ export async function loadPolicyFile(
     }
   }
 
-  // With a file, Cedar alone decides: an approval rule's own `decision` only acts through a
-  // policy keyed on `context.matchedRule`. A rule carrying a decision nothing reads would be
-  // silently ignored, so it is a startup refusal (exported documents always reference theirs).
-  const unread = (document.approvalRules ?? [])
-    .map((rule, index) => ({ rule, id: rule.id ?? `rule-${index}` }))
-    .filter(
-      ({ rule, id }) =>
-        rule.decision !== undefined &&
-        !document.policies.some(
-          (policy) =>
-            policy.cedar.includes('matchedRule') && policy.cedar.includes(JSON.stringify(id))
-        )
-    )
-    .map(({ id }) => id);
-  if (unread.length > 0) {
-    throw new PolicyFileError(
-      `approval rules ${unread.map((id) => JSON.stringify(id)).join(', ')} carry a decision but no policy reads context.matchedRule for them; with a policy file only Cedar decides — add a policy keyed on that id, or drop the decision`
-    );
-  }
+  const unread = unreadDecisions(document);
+  if (unread !== undefined) throw new PolicyFileError(unread);
 
   const authorizer = new CedarAuthorizer({ document });
   return { authorizer, document, limits: document.limits ?? {} };

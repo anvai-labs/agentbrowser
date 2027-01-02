@@ -2468,7 +2468,7 @@ export function buildOpenApiDocument(options: { serverUrl?: string } = {}): obje
                 action: {
                   type: 'string',
                   description:
-                    'One of the seam actions: request, request.loopback, request.private, act, act.unattended, cdp.attach, downloads, serviceWorkers, cookie.seed, cookie.export, session.headed, cookie.handoff (whose context carries the domain).',
+                    'One of the seam actions: connect (or request), connect.loopback, connect.private, act, act.unattended, cdp.attach, downloads, serviceWorkers, cookie.seed, cookie.export, session.headed, cookie.handoff (whose context carries the domain).',
                 },
                 target: {
                   type: 'string',

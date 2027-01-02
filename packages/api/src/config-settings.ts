@@ -174,7 +174,7 @@ export const SETTINGS: readonly Setting[] = [
   setting(
     'profile',
     'PROFILE',
-    profile('local', '', (raw) => raw.trim() || 'hosted')
+    profile('local', 'hosted', (raw) => raw.trim())
   ),
 
   { path: 'listen.host', variable: 'HOST', kind: text('a host name or address') },

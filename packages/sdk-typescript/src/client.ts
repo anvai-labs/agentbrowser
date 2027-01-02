@@ -11,6 +11,9 @@ import type {
   ScopeCheckResult,
 } from '@agentbrowser/protocol';
 import {
+  API_PROTOCOL,
+  API_PROTOCOL_HEADER,
+  answerMismatch,
   createOutcomeRunReportParser,
   createPlanReportParser,
   eventReplayStream,
@@ -361,6 +364,8 @@ class HttpClient {
       const response = await fetch(`${this.baseUrl}${path}`, {
         method: init.method ?? 'GET',
         headers: {
+          // A browser would first have to ask the service whether it may send this.
+          ...('document' in globalThis ? {} : { [API_PROTOCOL_HEADER]: String(API_PROTOCOL) }),
           ...this.headers,
           ...(operationId ? { 'x-agentbrowser-operation-id': operationId } : {}),
           ...(init.body !== undefined ? { 'Content-Type': 'application/json' } : {}),
@@ -370,6 +375,20 @@ class HttpClient {
           ? AbortSignal.any([controller.signal, callerSignal])
           : controller.signal,
       });
+      const mismatch = path.startsWith('/v1/')
+        ? answerMismatch(init.method, response.headers?.get?.(API_PROTOCOL_HEADER))
+        : undefined;
+      const mismatched = (message: string) =>
+        new AgentBrowserError(
+          'PROTOCOL_MISMATCH',
+          message,
+          false,
+          operationId ? { operationId } : undefined
+        );
+      if (mismatch !== undefined && response.ok) {
+        void response.body?.cancel().catch(() => {});
+        throw mismatched(mismatch);
+      }
       if (!response.ok) {
         let error: ApiError;
         try {
@@ -400,6 +419,9 @@ class HttpClient {
             retryable: false,
           };
         }
+        // The service's own refusal is certain: nothing was done.
+        if (mismatch !== undefined && error.code !== 'PROTOCOL_MISMATCH')
+          throw mismatched(mismatch);
         throw new AgentBrowserError(
           error.code,
           error.message,

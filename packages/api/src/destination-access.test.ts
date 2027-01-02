@@ -27,11 +27,15 @@ function session(
   wrap: (policy: NetworkPolicy) => RequestPolicyChain = (policy) => policy,
   sessionId = 's1'
 ) {
-  const access = new DestinationAccess(grants, {
-    tenant: 'acme',
-    sessionId: () => sessionId,
-    chain: 'p1',
-  });
+  const access = new DestinationAccess(
+    grants,
+    {
+      tenant: 'acme',
+      sessionId: () => sessionId,
+      chain: 'p1',
+    },
+    true
+  );
   const base = new NetworkPolicy({
     blockLoopback: true,
     blockPrivateIPs: true,
@@ -118,7 +122,7 @@ describe('asking to reach an address', () => {
     const { access } = session();
     const change = (base: EgressExceptions) => access.exceptions(base);
     expect(() => new NetworkPolicy({ blockLoopback: true }).withExceptions(change)).toThrow(
-      'unruled'
+      'mayAsk'
     );
     class Shared extends NetworkPolicy {
       override snapshot() {

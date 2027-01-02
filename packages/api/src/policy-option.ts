@@ -66,7 +66,10 @@ export function serverPolicyOption(policy: EntrypointPolicy): ServerPolicy {
           identity: documentIdentity(policy.document),
           approval: {
             rules: policy.document.approvalRules,
-            unknownRisk: policy.document.unknownRisk,
+            // Cedar decides about unknown effects. Version 2 no longer has the setting.
+            ...(policy.document.version === 'agentbrowser-policy/v1'
+              ? { unknownRisk: policy.document.unknownRisk }
+              : {}),
           },
         }
       : {}),

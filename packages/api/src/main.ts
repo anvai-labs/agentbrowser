@@ -79,7 +79,12 @@ if (policyFilePath !== undefined) {
     const loaded = await loadPolicyFile(policyFilePath, options);
     // Conservative by design: warn when any loaded permit can grant the
     // loopback or private exception actions at all.
-    for (const action of ['request.loopback', 'request.private']) {
+    for (const action of [
+      'request.loopback',
+      'request.private',
+      'connect.loopback',
+      'connect.private',
+    ]) {
       if (
         loaded.document.policies.some(
           (p) => p.cedar.includes('permit(') && p.cedar.includes(`"${action}"`)

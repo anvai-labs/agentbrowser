@@ -1,4 +1,5 @@
 /** What settings need from each other. Checked before the service opens or changes anything. */
+import { profileFromEnvironment } from './cdp-config.js';
 import { isLoopbackHostname, normalizeHostname } from './request-origin-guard.js';
 
 export function requireFittingSettings(
@@ -31,9 +32,10 @@ export function requireFittingSettings(
     throw new Error(
       'AGENTBROWSER_GRANTS_FILE requires AGENTBROWSER_OPERATOR_KEYS_FILE: without an operator key nobody could approve anything'
     );
-  if (!has('AGENTBROWSER_PROFILE')) return;
-  if (env.AGENTBROWSER_PROFILE?.trim() !== 'local')
-    throw new Error("AGENTBROWSER_PROFILE must be 'local' or unset");
+  const profile = profileFromEnvironment(env);
+  if (profile === 'hosted' && !effective.apiKeys)
+    throw new Error('AGENTBROWSER_PROFILE=hosted requires AGENTBROWSER_API_KEYS');
+  if (profile !== 'local') return;
   if (!has('AGENTBROWSER_GRANTS_FILE'))
     throw new Error(
       'AGENTBROWSER_PROFILE=local requires AGENTBROWSER_GRANTS_FILE: it asks the operator, who answers there'

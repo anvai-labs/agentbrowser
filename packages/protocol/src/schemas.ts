@@ -55,6 +55,7 @@ export const ErrorCodeEnum = Type.Union([
   Type.Literal('CONTROL_REQUIRED'),
   Type.Literal('OPERATION_CONFLICT'),
   Type.Literal('INVALID_REQUEST'),
+  Type.Literal('PROTOCOL_MISMATCH'),
   Type.Literal('INVALID_TENANT_ID'),
   Type.Literal('UNAUTHORIZED'),
   Type.Literal('FORBIDDEN'),

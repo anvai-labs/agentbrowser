@@ -83,6 +83,11 @@ describe('parseLogLevel', () => {
 
   it('parses the policy export subcommand', () => {
     expect(parseServerArgs(['policy', 'export'])).toEqual({ kind: 'policy-export' });
+    expect(parseServerArgs(['policy', 'migrate', 'p.json'])).toEqual({
+      kind: 'policy-migrate',
+      path: 'p.json',
+    });
+    expect(parseServerArgs(['policy', 'migrate'])).toMatchObject({ kind: 'error' });
     expect(parseServerArgs(['policy'])).toMatchObject({ kind: 'error' });
     expect(parseServerArgs(['policy', 'export', 'extra'])).toMatchObject({ kind: 'error' });
     expect(parseServerArgs(['policy', 'import'])).toMatchObject({ kind: 'error' });

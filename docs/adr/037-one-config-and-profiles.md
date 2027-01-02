@@ -1,7 +1,6 @@
 # ADR-037: One Configuration File with Local and Hosted Profiles
 
-**Status:** Accepted (2027-01-01); in progress: the file and `config check` exist. The `local` profile
-asks on risk. The `hosted` defaults (section 2) and policy version 2 do not exist
+**Status:** Accepted (2027-01-01); built, except for the defaults that 2.0 switches (section 4)
 **Related:** [ADR-024](024-server-policy-engine-cedar.md) (policy document),
 [ADR-026](026-policy-reload-without-restart.md) (reload), [ADR-035](035-session-egress-gateway.md)
 (gateway), [ADR-036](036-grants-and-roles.md) (grants)
@@ -40,11 +39,16 @@ off, the profile is attached, or a password was filled on that site.
 
 `local` serves one tenant on a loopback bind; startup refuses it otherwise.
 
-`hosted` asks nobody: what `local` would ask about is refused unless a rule allows it.
+`hosted` asks nobody about these: what `local` would ask about is refused unless a rule allows it. Where a rule itself
+wants an approval, the operator is asked if grants are configured. Otherwise it is refused, because with a token the
+agent would only be asking itself. `AGENTBROWSER_HOSTED=true` keeps its older, narrower meaning in 1.x.
 
 ### 3. Policy document version 2
 
-- A `connect` action over host and port, with default-deny available.
+- A `connect` action over host and port, with default-deny available: `unlistedSites` says what happens to a public
+  address that no rule speaks about.
+- `connect.loopback` and `connect.private` stay separate (changed while building it). With one action for every
+  address, a rule for a site's name would also allow that name to lead to this machine.
 - Every action can be allow, ask or deny, through the same pair ADR-024 uses for `act` and
   `act.unattended`.
 - Version 1 files keep loading with their present meaning. `policy migrate` converts one, and the
