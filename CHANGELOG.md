@@ -9,6 +9,8 @@ built by `.github/workflows/release.yml` (binaries + server tarballs on GitHub R
 
 ### Fixed
 
+- **The service stops at once** when a request was still running. Before, it could take 70 seconds more, with its
+  browsers still open.
 - **Actions after a cookie handoff can be approved.** With `AGENTBROWSER_GRANTS_FILE` set, they ask the operator
   like other actions. Before, a session without a controller had nobody who could approve them.
 - **With `AGENTBROWSER_GRANTS_FILE` set, a cookie handoff asks like every other approval.** The refusal has a

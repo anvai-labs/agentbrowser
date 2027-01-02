@@ -851,6 +851,15 @@ export async function buildServer(options: ServerOptions = {}): Promise<FastifyI
     throw error;
   }
 
+  // A connection kept open after its last answer would hold up the shutdown for over a minute,
+  // and with it the browsers.
+  let closing = false;
+  fastify.addHook('preClose', async () => {
+    closing = true;
+  });
+  fastify.addHook('onSend', async (_request, reply) => {
+    if (closing) reply.header('connection', 'close');
+  });
   fastify.addHook('onClose', async () => {
     try {
       await service.shutdown();
