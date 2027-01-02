@@ -53,7 +53,7 @@ import { type UploadGuard, uploadGuardFromEnvironment } from './upload-guard.js'
  * against FakeEngine and production runs PlaywrightChromiumEngine.
  */
 
-import { createHash, randomBytes, randomUUID } from 'node:crypto';
+import { randomBytes, randomUUID } from 'node:crypto';
 import {
   RESERVED_BROWSER_ADAPTER_ID,
   type TrustedEvidenceSourceRegistry,
@@ -101,9 +101,12 @@ import {
 } from './http-publication.js';
 import { LoginBrowserService } from './login-browser-service.js';
 import { buildOpenApiDocument } from './openapi.js';
-import { operatorKeysFromEnvironment } from './operator-keys.js';
+import { operatorKeysFromEnvironment, sha256Hex } from './operator-keys.js';
+import { policyAdminKeyFromEnvironment } from './policy-admin-key.js';
+import type { ServerPolicy } from './policy-option.js';
 import { TokenBucketLimiter } from './policy-query-limiter.js';
-import { POLICY_BEARING_ENV, sessionPolicyFactoryFor } from './policy-session.js';
+import { PolicyReloader } from './policy-reload.js';
+import { POLICY_BEARING_ENV, policyEdition } from './policy-session.js';
 import { PRODUCT_VERSION } from './product-version.js';
 import {
   isLoopbackHostname,
@@ -139,6 +142,8 @@ declare module 'fastify' {
     publication?: 'guarded' | 'when-controlled' | 'lifecycle' | 'stream';
     /** TD-BROWSER-16 phase 1: human-operator keys are valid here and only here. */
     operatorRoute?: boolean;
+    /** ADR-026: the policy admin key is valid here and only here. */
+    policyAdminRoute?: boolean;
   }
   interface FastifyInstance {
     /**
@@ -187,30 +192,7 @@ export interface ServerOptions extends OperatorCdpAdmissionOptions {
    * combining it with any of them is a startup refusal that names every
    * conflict.
    */
-  policy?: {
-    /**
-     * `'file'` (default): AGENTBROWSER_POLICY_FILE — limits replace the
-     * embedder options, and combining them is a refusal. `'shadow'`:
-     * AGENTBROWSER_POLICY_SHADOW — the environment configuration still
-     * applies, the wrapper only observes alongside the deciding authorizer.
-     */
-    kind?: 'file' | 'shadow';
-    /** The loaded authorizer (CedarAuthorizer, or a shadow wrapper). */
-    authorizer: import('@agentbrowser/policy-engine').Authorizer & {
-      healthy?: boolean;
-      shadowHealthy?: boolean;
-    };
-    /** The document's SHA-256; sessions stamp it. */
-    version: string;
-    /** Limits replacing extractMaxBytes / maxResponseBytes (files only). */
-    limits: import('@agentbrowser/protocol').PolicyLimits;
-    /**
-     * The document's `approvalRules` and `unknownRisk` (files only): its rules classify each
-     * action's effect before the authorizer decides. The environment approval policy is
-     * refused alongside a file, so without this a file's rules would never classify anything.
-     */
-    approval?: import('@agentbrowser/core').ActionRiskPolicyOptions;
-  };
+  policy?: ServerPolicy;
   /** Trusted embedding source selection for private evidence-backed approval records. */
   evidenceReviewProvider?: import('./service.js').ServiceDependencies['evidenceReviewProvider'];
   /** Operator-owned rules. Client-supplied session policy can only restrict these. */
@@ -269,11 +251,6 @@ export interface ServerOptions extends OperatorCdpAdmissionOptions {
    * created, so discovery returns none and execution is refused.
    */
   applicationAdapters?: import('@agentbrowser/control').ApplicationAdapter[];
-}
-
-/** SHA-256 hex digest. */
-function sha256Hex(value: string): string {
-  return createHash('sha256').update(value).digest('hex');
 }
 
 /**
@@ -373,7 +350,9 @@ function statusFor(code: string): number {
 }
 
 export async function buildServer(options: ServerOptions = {}): Promise<FastifyInstance> {
-  let extractMaxBytes = parseExtractMaxBytes(options.extractMaxBytes ?? DEFAULT_EXTRACT_MAX_BYTES);
+  const extractMaxBytes = parseExtractMaxBytes(
+    options.extractMaxBytes ?? DEFAULT_EXTRACT_MAX_BYTES
+  );
   // Validate before allocating service resources. Own the credential map so a
   // caller clearing it later cannot switch a running service into local mode.
   const configuredKeys = options.apiKeys ?? apiKeysFromEnv();
@@ -386,6 +365,10 @@ export async function buildServer(options: ServerOptions = {}): Promise<FastifyI
   const operatorKeys = await operatorKeysFromEnvironment(process.env, {
     ...(apiKeys !== undefined ? { apiKeys } : {}),
   });
+  const policyAdminKey = await policyAdminKeyFromEnvironment(process.env, [
+    apiKeys,
+    operatorKeys?.byHash,
+  ]);
   const bindHost = resolveBindHost(options.host ?? process.env.HOST);
   const authenticated = (apiKeys?.size ?? 0) > 0;
   const egressGateway = options.egressGateway ?? egressGatewayFromEnvironment(process.env);
@@ -659,12 +642,10 @@ export async function buildServer(options: ServerOptions = {}): Promise<FastifyI
       );
     }
   }
-  if (policyIsFile) extractMaxBytes = policyLimiter.limits.extractMaxBytes ?? extractMaxBytes;
   const upstreamProxy = upstreamProxyFromEnvironment(process.env);
   if (upstreamProxy && (await isOnThisMachine(upstreamProxy))) ownPorts.add(upstreamProxy.port);
   const limitsResponses =
     Boolean(process.env.AGENTBROWSER_MAX_RESPONSE_BYTES?.trim()) ||
-    policyLimiter?.limits.maxResponseBytes !== undefined ||
     options.networkPolicy?.limitsResponses === true;
   // TD-BROWSER-16 phase 4: the login browser. Not a session: no id, no refs,
   // no pages on any agent surface — only the operator routes below touch it.
@@ -672,14 +653,13 @@ export async function buildServer(options: ServerOptions = {}): Promise<FastifyI
     enabled: options.loginBrowser === true && operatorKeys !== undefined,
   });
 
-  // TD-15 phase 4: with a policy file, every session's network policy is the
-  // floor plus the tenant-bound, per-session-memoized authorizer exceptions.
-  // No keys: nothing is bound and the authorizer's implicit Tenant::"local"
-  // decides, whatever tenantId a caller claims.
-  const sessionPolicyFactory =
-    policyLimiter === undefined
-      ? undefined
-      : sessionPolicyFactoryFor(policyLimiter, apiKeys === undefined, process.env);
+  const approvalPolicy =
+    options.approvalPolicy ??
+    (process.env.AGENTBROWSER_APPROVAL_POLICY !== undefined
+      ? JSON.parse(process.env.AGENTBROWSER_APPROVAL_POLICY)
+      : undefined);
+  const editionOf = (policy: ServerPolicy) =>
+    policyEdition(policy, { approvalPolicy, extractMaxBytes });
   // Validated before the service exists: an invalid ceiling aborts startup.
   const artifactStore = artifactStoreFromEnvironment(process.env);
   // T10 M2: an invalid engagement directory aborts startup; unset refuses scope.ledger.
@@ -811,21 +791,11 @@ export async function buildServer(options: ServerOptions = {}): Promise<FastifyI
           : {}),
       ...(policyLimiter !== undefined
         ? {
-            authorizer: policyLimiter.authorizer,
-            policyVersion: policyLimiter.version,
-            ...(sessionPolicyFactory !== undefined ? { sessionPolicyFactory } : {}),
+            policy: editionOf(policyLimiter),
             ...(apiKeys !== undefined ? { tenantsConfigured: true } : {}),
           }
         : {}),
-      ...((options.approvalPolicy ?? process.env.AGENTBROWSER_APPROVAL_POLICY) !== undefined
-        ? {
-            approvalPolicy:
-              options.approvalPolicy ??
-              JSON.parse(process.env.AGENTBROWSER_APPROVAL_POLICY ?? '{}'),
-          }
-        : policyIsFile && policyLimiter?.approval !== undefined
-          ? { approvalPolicy: policyLimiter.approval }
-          : {}),
+      ...(approvalPolicy !== undefined ? { approvalPolicy } : {}),
       ...(options.engines ? { engines: options.engines } : {}),
       metrics,
       tracer,
@@ -855,6 +825,11 @@ export async function buildServer(options: ServerOptions = {}): Promise<FastifyI
     await journalSet?.close();
     throw error;
   }
+
+  const policies = new PolicyReloader(policyLimiter, {
+    replace: (policy) => service.replacePolicy(editionOf(policy)),
+    logger: options.logger,
+  });
 
   // A connection kept open after its last answer would hold up the shutdown for over a minute,
   // and with it the browsers.
@@ -959,6 +934,7 @@ export async function buildServer(options: ServerOptions = {}): Promise<FastifyI
    */
   const httpPublication = createHttpPublication();
   const principals = new WeakMap<FastifyRequest, SessionPrincipal>();
+  const policyAdmins = new WeakSet<FastifyRequest>();
   const terminalFailure = (
     request: FastifyRequest,
     sessionId: string,
@@ -1122,8 +1098,7 @@ export async function buildServer(options: ServerOptions = {}): Promise<FastifyI
       // no reasons, no policy content.
       ...(policyLimiter !== undefined
         ? {
-            authorizerHealthy:
-              policyLimiter.authorizer.shadowHealthy ?? policyLimiter.authorizer.healthy ?? true,
+            authorizerHealthy: service.policyHealthy,
           }
         : {}),
     };
@@ -1177,6 +1152,18 @@ export async function buildServer(options: ServerOptions = {}): Promise<FastifyI
           }
           principals.set(request, { actor: 'human-operator', tenant: operatorTenant });
           (request as FastifyRequest & { tenant?: string }).tenant = operatorTenant;
+          return;
+        }
+        if (policyAdminKey !== undefined && token && sha256Hex(token) === policyAdminKey) {
+          if (request.routeOptions.config?.policyAdminRoute !== true)
+            return reply.code(403).send({
+              error: {
+                code: 'FORBIDDEN',
+                message: 'The policy admin key only reloads the policy file.',
+                retryable: false,
+              },
+            });
+          policyAdmins.add(request);
           return;
         }
         const agent = token ? service.authority.authenticate(token) : undefined;
@@ -1609,11 +1596,38 @@ export async function buildServer(options: ServerOptions = {}): Promise<FastifyI
           )
       );
 
+      // ADR-026. In the `local` profile one person owns the machine, its policy and its only
+      // tenant, so their operator key is enough. Elsewhere policy is for all tenants.
+      v1.post(
+        '/policy/reload',
+        {
+          config: { operatorRoute: askOnRisk, policyAdminRoute: true, publication: 'lifecycle' },
+        },
+        async (request, reply) => {
+          const operator = principals.get(request)?.actor === 'human-operator';
+          try {
+            if (!policyAdmins.has(request) && !operator)
+              throw new ServiceError(
+                'FORBIDDEN',
+                askOnRisk
+                  ? 'Only the operator key reloads the policy file.'
+                  : 'Only the key in AGENTBROWSER_POLICY_ADMIN_KEY_FILE reloads the policy file.',
+                false,
+                { rule: 'policy.reload.credential' }
+              );
+            return await policies.reload();
+          } catch (error) {
+            return fail(reply, error);
+          }
+        }
+      );
+
       v1.get('/policy', { config: { publication: 'lifecycle' } }, async (request, reply) => {
         if (rateLimited(request, reply)) return reply;
         return {
-          policyVersion: policyLimiter?.version ?? 'legacy',
-          limits: policyLimiter?.limits ?? {},
+          policyVersion: service.policy.version ?? 'legacy',
+          ...(policyIsFile ? { documentIdentity: service.policy.id } : {}),
+          limits: policies.limits,
           summaryFor: "a default session of the caller's tenant",
           capabilities: service.policyCapabilitySummary(tenantOf(request)),
           ...(policyIsFile

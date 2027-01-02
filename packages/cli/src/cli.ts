@@ -257,6 +257,7 @@ export interface CliClient
       | 'healthReady'
       | 'policy'
       | 'policyCheck'
+      | 'reloadPolicy'
       | 'journalStatus'
       | 'journalOperations'
     >
@@ -374,7 +375,8 @@ const DEFAULT_BASE_URL = 'http://localhost:5709';
  */
 async function readFirstKey(
   path: string,
-  err: (line: string) => void
+  err: (line: string) => void,
+  kind: 'operator' | 'admin' = 'operator'
 ): Promise<string | undefined> {
   const { readFile } = await import('node:fs/promises');
   try {
@@ -384,11 +386,16 @@ async function readFirstKey(
       .map((line) => line.trim())
       .find((line) => line !== '' && !line.startsWith('#'));
     if (first === undefined) throw new Error('empty');
+    if (kind === 'admin') return first;
     const at = first.lastIndexOf(':');
     if (at <= 0) throw new Error('bad');
     return first.slice(0, at);
   } catch {
-    err(`agentbrowser: cannot read an operator key from ${path} (key:tenant lines)`);
+    err(
+      kind === 'admin'
+        ? `agentbrowser: cannot read the policy admin key from ${path}`
+        : `agentbrowser: cannot read an operator key from ${path} (key:tenant lines)`
+    );
     return undefined;
   }
 }
@@ -3321,6 +3328,38 @@ export function buildCli(deps: CliDependencies): Cli {
             })
           );
       }
+      operator
+        .command('policy-reload')
+        .description(
+          'load the changed policy file: new sessions get it, and open ones can only lose by it'
+        )
+        .option(
+          '--admin-key-file <path>',
+          'the file that AGENTBROWSER_POLICY_ADMIN_KEY_FILE names; without it the operator key is used, which works in the local profile'
+        )
+        .action(
+          action(async (ctx, options: { adminKeyFile?: string }) => {
+            const key = options.adminKeyFile
+              ? await readFirstKey(options.adminKeyFile, deps.err, 'admin')
+              : await resolveOperatorKey(program.opts().operatorKeyFile, deps);
+            if (!key)
+              throw new UsageError(
+                'A key is required: pass --admin-key-file or --operator-key-file'
+              );
+            const client = deps.createClient({ baseUrl: ctx.baseUrl, apiKey: key });
+            if (!client.reloadPolicy) throw new UsageError('Client does not support policy reload');
+            const result = await client.reloadPolicy();
+            ctx.emit(result, () => [
+              result.changed
+                ? `policy changed; ${result.sessions} open sessions now follow it as well`
+                : 'the file says the same as before',
+              ...Object.entries(result.outdated).map(
+                ([what, count]) =>
+                  `${count} open sessions still have: ${what} (close them to end that)`
+              ),
+            ]);
+          })
+        );
       operator
         .command('approve <sessionId> <tokenId>')
         .description('approve a pending approval as the human operator; may attach a lease')

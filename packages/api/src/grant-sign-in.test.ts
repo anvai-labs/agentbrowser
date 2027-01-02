@@ -142,7 +142,7 @@ it('counts each filled field, and covers neither a payment nor another site', as
 it('keeps an action on its site while another one runs beside it', async () => {
   // A dialog that had to ask would never run beside the other action.
   await changeAccount('another-account');
-  service.actionRiskPolicy.classify = ({ action }) => ({
+  service.policy.risk.classify = ({ action }) => ({
     effect: action === 'dismissDialog' ? 'read' : 'unknown',
   });
   approve((await fill().catch((error) => error)).details.requestId, 'session');

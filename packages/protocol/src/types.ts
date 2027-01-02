@@ -235,6 +235,8 @@ export interface SessionResponse {
   warnings?: string[];
   /** TD-BROWSER-15 phase 4: the policy version the session decides under. */
   policyVersion?: string;
+  /** ADR-026: every policy document that the session has to satisfy. */
+  policyChain?: string[];
   /** ADR-035: where the network policy is enforced for this session. */
   egressEnforcement?: EgressEnforcement;
   sessionId: string;

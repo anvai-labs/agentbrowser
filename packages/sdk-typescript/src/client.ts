@@ -1322,6 +1322,18 @@ export interface PolicyAnswer {
 /**
  * AgentBrowser SDK Client
  */
+export interface PolicyReloadResult {
+  /** False when the file says the same as before. */
+  changed: boolean;
+  policyVersion: string;
+  documentIdentity: string;
+  previousDocumentIdentity: string;
+  /** Open sessions, which now follow this policy as well. */
+  sessions: number;
+  /** How many of them still have what the policy no longer allows. Only closing them ends that. */
+  outdated: Record<string, number>;
+}
+
 export class AgentBrowserClient {
   readonly baseUrl: string;
   readonly timeout: number;
@@ -1359,12 +1371,23 @@ export class AgentBrowserClient {
    */
   async policy(): Promise<{
     policyVersion: string;
+    /** Of the whole policy file, limits included. */
+    documentIdentity?: string;
     limits?: Record<string, number>;
     summaryFor: string;
     capabilities: Record<string, PolicyAnswer>;
     unconditional?: string;
   }> {
     return this.http.requestJson('/v1/policy');
+  }
+
+  /**
+   * ADR-026: load the changed policy file. New sessions get it; open ones must satisfy it as well,
+   * so it can only take something away from them. The client's key must be the policy admin key,
+   * or the operator key in the `local` profile.
+   */
+  async reloadPolicy(): Promise<PolicyReloadResult> {
+    return this.http.requestJson('/v1/policy/reload', { method: 'POST' });
   }
 
   /**

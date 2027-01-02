@@ -604,6 +604,7 @@ describe('the lease over HTTP (TD-BROWSER-16 phase 5)', () => {
         'POST /v1/operator/login/reset',
         'POST /v1/operator/login/read',
         'POST /v1/policy/check',
+        'POST /v1/policy/reload',
       ]);
       const routes = (server.registeredRoutes as Array<{ method: string; url: string }>)
         .map((route) => `${route.method} ${route.url}`)

@@ -75,6 +75,7 @@ const decisionSchema = Type.Object({
 /** MCP `policy` without an action: the loaded policy's summary for the caller. */
 export const PolicySummarySchema = Type.Object({
   policyVersion: Type.String(),
+  documentIdentity: Type.Optional(Type.String()),
   summaryFor: Type.String(),
   capabilities: Type.Record(Type.String(), decisionSchema),
   limits: Type.Optional(Type.Record(Type.String(), Type.Number())),

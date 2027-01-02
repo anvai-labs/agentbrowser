@@ -27,7 +27,10 @@ export interface OperatorKeys {
   readonly tenant: string;
 }
 
-const KEY_ID = /^[A-Za-z0-9][A-Za-z0-9._-]{15,127}$/;
+export const sha256Hex = (value: string): string =>
+  createHash('sha256').update(value, 'utf8').digest('hex');
+
+export const KEY_ID = /^[A-Za-z0-9][A-Za-z0-9._-]{15,127}$/;
 
 export async function operatorKeysFromEnvironment(
   env: { AGENTBROWSER_OPERATOR_KEYS_FILE?: string | undefined } = process.env,
@@ -80,7 +83,7 @@ export async function operatorKeysFromFile(
         `Invalid operator keys file: line ${index + 1} names tenant ${JSON.stringify(entryTenant)} but an earlier line names ${JSON.stringify(tenant)}; every operator key must map to the single configured tenant`
       );
     }
-    const hash = createHash('sha256').update(key).digest('hex');
+    const hash = sha256Hex(key);
     if (byHash.has(hash)) {
       throw new OperatorKeysError(`Invalid operator keys file: line ${index + 1} duplicates a key`);
     }

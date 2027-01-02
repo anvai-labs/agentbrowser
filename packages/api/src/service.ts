@@ -87,6 +87,13 @@ import {
 } from './scope-amendments.js';
 import { SessionAuthority } from './session-authority.js';
 import {
+  type ActionDecision,
+  type PolicyChange,
+  type PolicyEdition,
+  PolicyEditions,
+  type SessionRules,
+} from './session-rules.js';
+import {
   actingAsOperator,
   isOrdinary,
   mayArriveSignedIn,
@@ -153,12 +160,10 @@ import type {
 } from '@agentbrowser/core';
 import {
   ActionExecutor,
-  type ActionRiskClassification,
   ActionRiskPolicy,
   type ActionRiskPolicyOptions,
   ApprovalError,
   ApprovalGate,
-  type ApprovalMode,
   type ApprovalToken,
   ArtifactStore,
   assertCookieRequestSize,
@@ -177,7 +182,6 @@ import {
   SecretManager,
   SessionCoordinator,
   SessionState,
-  tightenApprovalMode,
   usableHost,
 } from '@agentbrowser/core';
 import {
@@ -222,14 +226,11 @@ import {
 } from '@agentbrowser/policy';
 import {
   type Authorizer,
-  approvalModeOf,
   type CapabilityAction,
-  combineControls,
   isDefaultCapability,
   LegacyAuthorizer,
   type OperatorAnswers,
   operatorCheck,
-  TenantBindingAuthorizer,
 } from '@agentbrowser/policy-engine';
 import type {
   ActionNavigationObservation,
@@ -413,6 +414,8 @@ interface ActiveActionLease {
   remainingActions: number;
   /** The audit event fires once, at the exhaustion actually observed. */
   exhaustedLogged: boolean;
+  /** The rules it was granted under. Others end it. */
+  rules: string;
 }
 
 /** Lease bounds from ADR-025 §5. */
@@ -705,15 +708,10 @@ export interface ServiceDependencies {
    */
   tenantsConfigured?: boolean;
   /**
-   * TD-BROWSER-15 phase 4: when a policy file is loaded, each session's
-   * network policy is built per tenant — floor blocks plus the policy
-   * authorizer's exceptions, memoized per session. Returning a clear()
-   * disposer that closeSession calls.
+   * TD-BROWSER-15 phase 4: a loaded policy. It decides instead of `authorizer`, `policyVersion`,
+   * `approvalPolicy` and `extractMaxBytes`, and about the network instead of `networkPolicy`.
    */
-  sessionPolicyFactory?: (tenantId: string | undefined) => {
-    networkPolicy: NetworkPolicy;
-    clear: () => void;
-  };
+  policy?: PolicyEdition;
   engine: BrowserEngine;
   /**
    * TD-BROWSER-7 Phase 1: named auxiliary engines. createSession routes by
@@ -1018,7 +1016,6 @@ export class AgentBrowserService {
   private readonly scopeTraffic = new Map<string, ScopeTraffic>();
   private readonly pageCostHistory = new PageCostHistory();
   private readonly engine: BrowserEngine;
-  private readonly extractMaxBytes: number;
   private readonly engines: Map<string, BrowserEngine> = new Map();
   private readonly coordinator: SessionCoordinator;
   private readonly normalizer: ObservationNormalizer;
@@ -1035,11 +1032,10 @@ export class AgentBrowserService {
   private readonly downloadFolder: DownloadFolder;
   private readonly downloadLimits: DownloadLimits;
   private readonly downloadInspection: DownloadInspection;
-  private readonly sessionPolicyFactory:
-    | ((tenantId: string | undefined) => { networkPolicy: NetworkPolicy; clear: () => void })
-    | undefined;
-  private readonly policyVersion: string | undefined;
-  private readonly tenantsConfigured: boolean;
+  /** TD-BROWSER-15: operator decisions go through one seam; legacy until a policy file. */
+  private readonly policies: PolicyEditions;
+  private readonly policyDecidesNetwork: boolean;
+  private readonly sessionRules = new Map<string, SessionRules>();
   private readonly approvalGate: ApprovalGate;
   private readonly grants: GrantService | undefined;
   private readonly askOnRisk: boolean;
@@ -1147,13 +1143,9 @@ export class AgentBrowserService {
    * handoff's floor.handoff.websocket guard.
    */
   private readonly webSocketPolicyDefaultDeny = true;
-  private readonly actionRiskPolicy: ActionRiskPolicy;
-  private readonly ruledControls: readonly RuledControl[];
   private readonly controlDecisions = new BoundedCache<string, ControlDecision[]>({
     maxEntries: 256,
   });
-  /** TD-BROWSER-15: operator decisions go through one seam; legacy until a policy file. */
-  private readonly authorizer: Authorizer;
   private readonly pages = new Map<string, PageContext>();
   private pageCounter = 0;
   /** Audit log of sessions terminated by engine crashes (TD-024). */
@@ -1189,7 +1181,6 @@ export class AgentBrowserService {
     this.cdpAttachAdmission = deps.cdpAttachAdmission ?? 'disabled';
     this.attachmentHints = deps.attachmentIdentity;
     this.loginBrowser = deps.loginBrowser;
-    this.extractMaxBytes = parseExtractMaxBytes(deps.extractMaxBytes ?? DEFAULT_EXTRACT_MAX_BYTES);
     const { evidenceReviewProvider, evidenceSourceRegistry, evidenceSourceRegistryProvider } = deps;
     if (evidenceReviewProvider !== undefined && typeof evidenceReviewProvider !== 'function')
       throw new Error('Invalid evidence review provider');
@@ -1260,14 +1251,11 @@ export class AgentBrowserService {
     } else {
       this.evidenceSourceRegistry = evidenceSourceRegistry;
     }
-    this.actionRiskPolicy = new ActionRiskPolicy(deps.approvalPolicy);
-    this.authorizer =
-      deps.authorizer ??
-      new LegacyAuthorizer({ unknownRisk: this.actionRiskPolicy.unknownRiskMode });
-    this.ruledControls = combineControls([
-      ...this.actionRiskPolicy.ruledControls,
-      ...(this.authorizer.ruledControls ?? []),
-    ]);
+    this.policies = new PolicyEditions(
+      deps.policy ?? editionOfDependencies(deps),
+      deps.tenantsConfigured ?? false
+    );
+    this.policyDecidesNetwork = deps.policy !== undefined;
     this.engine = deps.engine;
     for (const [name, engine] of Object.entries(deps.engines ?? {})) {
       this.engines.set(name, engine);
@@ -1285,9 +1273,6 @@ export class AgentBrowserService {
         // console.error, invisible in a production log pipeline.
         ...(deps.logger !== undefined ? { logger: deps.logger } : {}),
       });
-    this.sessionPolicyFactory = deps.sessionPolicyFactory;
-    this.policyVersion = deps.policyVersion;
-    this.tenantsConfigured = deps.tenantsConfigured ?? false;
     this.normalizer = deps.normalizer ?? new ObservationNormalizer();
     this.executor = deps.executor ?? new ActionExecutor(this.normalizer);
     // SSRF defenses are on by default (ADR-006): loopback, private ranges and
@@ -1416,6 +1401,8 @@ export class AgentBrowserService {
     }
     this.sessionPolicyDisposers.get(sessionId)?.();
     this.sessionPolicyDisposers.delete(sessionId);
+    this.sessionRules.get(sessionId)?.end();
+    this.sessionRules.delete(sessionId);
     this.eventListeners.delete(sessionId);
     this.eventHistory.delete(sessionId);
     this.requestHistory.delete(sessionId);
@@ -2362,7 +2349,7 @@ export class AgentBrowserService {
           'ENGINE_UNSUPPORTED',
           'The selected engine cannot classify asset requests'
         );
-      const chain = this.policyVersion ?? 'legacy';
+      const chain = this.rulesOf(sessionId).identity;
       const session = { tenant: principal.tenant ?? '', sessionId, chain };
       try {
         const status = await amendScope({
@@ -2376,7 +2363,7 @@ export class AgentBrowserService {
                 () => new ServiceError('INVALID_REQUEST', 'Ask for fewer hosts in one request')
               )
             : byOperator,
-          evidence: { tenantId: principal.tenant, policyVersion: chain },
+          evidence: { tenantId: principal.tenant, ...this.policyEvidence(sessionId) },
           current,
           notRecorded: () =>
             new ServiceError(
@@ -2530,8 +2517,9 @@ export class AgentBrowserService {
             { rule: 'reseed.coverage' }
           );
       }
+      const unchanged = this.rulesUnchanged(sessionId);
       for (const domain of domains) {
-        const decision = this.authorizer.decide({
+        const decision = this.rulesOf(sessionId).decide({
           action: 'cookie.handoff',
           context: { domain, tenantId: principal.tenant },
         });
@@ -2550,7 +2538,7 @@ export class AgentBrowserService {
         domains,
         authorizedBy: 'human-operator',
         tenantId: principal.tenant,
-        policyVersion: this.policyVersion ?? 'legacy',
+        ...this.policyEvidence(sessionId),
       };
       // Gate 1: durable authorization before any state change.
       await ledger.appendCritical('auth.reseed.authorized', evidence);
@@ -2586,6 +2574,12 @@ export class AgentBrowserService {
           }
           await new Promise((resolve) => setTimeout(resolve, 25));
         }
+        try {
+          unchanged();
+        } catch (error) {
+          ledger.append('auth.reseed.aborted', { ...evidence, stage: 'policy' });
+          throw error;
+        }
         // Gate 4: the auth generation — prepared authority dies BEFORE the write.
         const invalidated =
           this.approvalGate.invalidateSessionTokens(sessionId) +
@@ -2603,6 +2597,7 @@ export class AgentBrowserService {
           cookies.map((cookie) => cookie.value)
         );
         this.markOperatorCredentialSource(sessionId);
+        this.rulesOf(sessionId).noteHandoff(domains);
         // Gate 6: the qualified replacement. A failure here may leave the jar
         // cleared — old authority is already gone, so the scope stops.
         try {
@@ -2847,29 +2842,34 @@ export class AgentBrowserService {
     // Validate tenant ID format (lightweight security)
     this.validateTenantId(request.tenantId);
 
-    return this.traced('session.create', { tenantId: request.tenantId ?? '' }, async () => {
+    const rules = this.policies.begin(request.tenantId);
+    const create = async () => {
       if (this.shuttingDown)
         throw new ServiceError('SESSION_NOT_FOUND', 'Service is shutting down');
       // Snapshot before awaiting engine creation; all session consumers share it.
       // With a policy file loaded (TD-15 phase 4), each session's policy is
       // the floor plus the tenant-bound authorizer's exceptions, memoized.
       let recordOwnerId: string | undefined;
-      const policyBuild = this.sessionPolicyFactory?.(request.tenantId);
-      const sessionDisposer = policyBuild?.clear;
-      const sharedPolicy = policyBuild
-        ? policyBuild.networkPolicy
+      const sharedPolicy = this.policyDecidesNetwork
+        ? rules.networkPolicy()
         : request.allowDownloads
           ? this.networkPolicy.snapshot()
           : this.networkPolicy;
       const asking = this.askOnRisk ? this.grants : undefined;
-      const grantOwner = {
+      const grantOwner = <Id>(sessionId: Id) => ({
         tenant: request.tenantId ?? '',
-        chain: this.policyVersion ?? 'legacy',
-      };
+        sessionId,
+        get chain() {
+          return rules.identity;
+        },
+      });
       // A scope or bounty session reaches only what its rules allow.
       const access =
         asking && !request.scope && request.mode !== 'bounty'
-          ? new DestinationAccess(asking, { ...grantOwner, sessionId: () => recordOwnerId })
+          ? new DestinationAccess(
+              asking,
+              grantOwner(() => recordOwnerId)
+            )
           : undefined;
       const basePolicy = access
         ? sharedPolicy.withExceptions((exceptions) => access.exceptions(exceptions))
@@ -3025,15 +3025,18 @@ export class AgentBrowserService {
           request.headless === false || (alwaysHeaded && request.headless !== true),
         ],
       ] as const) {
-        if (requested) this.requireCapability(action, request.tenantId);
+        if (requested) {
+          this.requireCapability(action, rules);
+          rules.granted.add(action);
+        }
       }
       const askForWorkers = (how: 'find' | 'take') => {
         if (
           asking &&
           request.allowServiceWorkers === true &&
-          this.isUnruled('serviceWorkers', request.tenantId)
+          this.isUnruled('serviceWorkers', rules)
         )
-          serviceWorkers(asking, grantOwner, refuseForOperator, how);
+          serviceWorkers(asking, grantOwner(undefined), refuseForOperator, how);
       };
       askForWorkers('find');
       if (request.viewport !== undefined) engineRequest.viewport = request.viewport;
@@ -3082,10 +3085,14 @@ export class AgentBrowserService {
               capabilities.egressProxy === true &&
               sessionPolicy.checkDestination !== undefined
             ? // What a connection does not show: paths, and how many requests or bytes.
-              request.scope || pacing || this.limitsResponses
+              request.scope ||
+              pacing ||
+              this.limitsResponses ||
+              rules.maxResponseBytes !== undefined
               ? 'gateway+routed'
               : 'gateway'
             : 'routed';
+      if (!enforcement.endsWith('routed')) rules.noteUnmeasured();
       // Connecting directly would pass by the proxy that the operator has to use.
       if (this.upstreamProxy && !enforcement.startsWith('gateway') && !request.cdpAttach)
         throw new ServiceError(
@@ -3221,6 +3228,7 @@ export class AgentBrowserService {
           maxDownloadBytes: this.downloadLimitFor(request),
         });
         this.sessionPolicies.set(session.sessionId, sessionPolicy);
+        this.sessionRules.set(session.sessionId, rules);
         this.egressEnforcement.set(session.sessionId, enforcement);
         if (access) this.destinationAccess.set(session.sessionId, access);
         if (asking)
@@ -3228,7 +3236,7 @@ export class AgentBrowserService {
             session.sessionId,
             new SiteAccess(
               asking,
-              { ...grantOwner, sessionId: session.sessionId },
+              grantOwner(session.sessionId),
               refuseForOperator,
               mayArriveSignedIn(request)
             )
@@ -3301,11 +3309,8 @@ export class AgentBrowserService {
             ledgerFeed.ledger = ledger;
           }
         }
-        if (sessionDisposer !== undefined || pacing !== undefined)
-          this.sessionPolicyDisposers.set(session.sessionId, () => {
-            pacing?.stop();
-            sessionDisposer?.();
-          });
+        if (pacing !== undefined)
+          this.sessionPolicyDisposers.set(session.sessionId, () => pacing.stop());
         this.sessionApprovalPolicies.set(session.sessionId, { ...request.approval });
         // TD-BROWSER-16 phase 5: the marking and the session's own allowlist
         // (request + engagement scope), which bounds any lease the operator
@@ -3336,6 +3341,15 @@ export class AgentBrowserService {
         if (!finalInspection || finalInspection.context !== context || context.signal.aborted) {
           throw new ServiceError('SESSION_NOT_FOUND', 'Session ended during creation');
         }
+        // The rules may have changed while the browser started.
+        const [outdated] = rules.outdated;
+        if (outdated !== undefined)
+          throw new ServiceError(
+            'POLICY_DENIED',
+            `The operator's rules changed while this session was created, and no longer allow: ${outdated}`,
+            true,
+            { action: outdated, rule: 'policy.reloaded' }
+          );
         this.initializingEvidence.delete(session.sessionId);
         const result = this.sessionView(context, finalInspection.lease, true);
         this.metrics?.incrementCounter('sessions_created_total');
@@ -3365,7 +3379,13 @@ export class AgentBrowserService {
         }
         throw failure;
       }
-    });
+    };
+    return this.traced('session.create', { tenantId: request.tenantId ?? '' }, create).catch(
+      (error) => {
+        rules.end();
+        throw error;
+      }
+    );
   }
 
   /** Live pages are keyed by pageId and carry their owning sessionId. */
@@ -3424,7 +3444,7 @@ export class AgentBrowserService {
         false,
         { rule: 'scope.evidence.ledger' }
       );
-    this.requireCapability('cookie.seed', principal.tenant);
+    this.requireCapability('cookie.seed', this.policies.preview(principal.tenant));
     let selected = request.origins;
     if (!selected) {
       const urls = await Promise.all(
@@ -3460,7 +3480,7 @@ export class AgentBrowserService {
       );
     }
     for (const origin of origins) {
-      const decision = this.authorizer.decide({
+      const decision = this.rulesOf(sourceId).decide({
         action: 'cookie.handoff',
         context: { domain: new URL(origin).hostname, tenantId: principal.tenant },
       });
@@ -3537,21 +3557,47 @@ export class AgentBrowserService {
           ]);
           const ledger = this.sessionLedgers.get(id);
           if (!ledger) throw new ServiceError('POLICY_DENIED', 'Evidence ledger unavailable');
+          const targetRules = this.rulesOf(id);
+          // The browser took its time to start, and the rules may have changed.
+          const stillAllowed = () => {
+            if (
+              !targetRules.decide({ action: 'cookie.seed', context: {} }).allowed ||
+              origins
+                .map((origin) => new URL(origin).hostname)
+                .some(
+                  (domain) =>
+                    targetRules.refusesHandoff(domain) ||
+                    this.rulesOf(sourceId).refusesHandoff(domain)
+                )
+            )
+              throw new ServiceError(
+                'POLICY_DENIED',
+                'Operator policy denies state transfer',
+                false,
+                { rule: 'floor.evidence.policy' }
+              );
+          };
+          stillAllowed();
           const metadata = {
             sourceSessionId: sourceId,
             origins,
             scopeSha256: createHash('sha256').update(JSON.stringify(request.scope)).digest('hex'),
-            policyVersion: this.policyVersion ?? 'legacy',
+            ...this.policyEvidence(id),
             ...evidenceStateDigest(state),
           };
           try {
             await lifetime.run(() => ledger.appendCritical('state.transfer.prepared', metadata));
             currentTransfer();
             await lifetime.run(() => addScript(HANDOFF_RTC_REMOVAL_INIT_SCRIPT));
+            stillAllowed();
+            targetRules.granted.add('cookie.seed');
+            targetRules.noteHandoff(origins.map((origin) => new URL(origin).hostname));
             await lifetime.run(() => seedState(state));
             currentTransfer();
             await lifetime.run(() => ledger.appendCritical('state.transfer.completed', metadata));
-          } catch {
+          } catch (error) {
+            if (error instanceof ServiceError && error.details?.rule === 'floor.evidence.policy')
+              throw error;
             throw new ServiceError(
               'POLICY_DENIED',
               'Evidence transfer could not be durably completed',
@@ -3581,13 +3627,14 @@ export class AgentBrowserService {
   private approvalSettingWarnings(sessionId: string): string[] {
     const { transactions, externalMessages } = this.sessionApprovalPolicies.get(sessionId) ?? {};
     const tightens = (mode: string | undefined) => mode === 'required' || mode === 'deny';
+    const rules = this.rulesOf(sessionId);
     return [
-      ...(tightens(transactions) && !this.actionRiskPolicy.marks('transaction')
+      ...(tightens(transactions) && !rules.marks('transaction')
         ? [
             `approval.transactions covers only coordinate actions${this.sessionHandoffFacts.get(sessionId)?.cdpAttach ? '' : ' and fetches that change data'} here: the operator has no approval rule that marks other actions as transactions.`,
           ]
         : []),
-      ...(tightens(externalMessages) && !this.actionRiskPolicy.marks('external-message')
+      ...(tightens(externalMessages) && !rules.marks('external-message')
         ? [
             'approval.externalMessages does nothing here: the operator has no approval rule that marks an action as a message.',
           ]
@@ -3682,9 +3729,63 @@ export class AgentBrowserService {
       ...(includeTenant && context.metadata.tenantId !== undefined
         ? { tenantId: context.metadata.tenantId }
         : {}),
-      ...(this.policyVersion !== undefined ? { policyVersion: this.policyVersion } : {}),
+      ...this.rulesView(context.id),
       ...(enforcement !== undefined ? { egressEnforcement: enforcement } : {}),
     };
+  }
+
+  private rulesView(sessionId: string): Pick<ServiceSessionView, 'policyVersion' | 'policyChain'> {
+    const rules = this.sessionRules.get(sessionId);
+    return {
+      ...(rules?.first.version !== undefined ? { policyVersion: rules.first.version } : {}),
+      ...(rules && this.policyDecidesNetwork ? { policyChain: [...rules.chain] } : {}),
+    };
+  }
+
+  /** Names every policy that took part in a decision. */
+  private policyEvidence(sessionId: string): { policyVersion: string; policyChain?: string[] } {
+    const { version, chain } = this.rulesOf(sessionId);
+    return { policyVersion: version, ...(chain.length > 1 ? { policyChain: [...chain] } : {}) };
+  }
+
+  /** For work that waits after it was decided: throws when the rules have changed meanwhile. */
+  private rulesUnchanged(sessionId: string): () => void {
+    const { identity } = this.rulesOf(sessionId);
+    return () => {
+      if (this.rulesOf(sessionId).identity !== identity)
+        throw new ServiceError(
+          'POLICY_DENIED',
+          "The operator's rules changed in the meantime, so nothing was done. Send it again.",
+          true,
+          { rule: 'policy.reloaded' }
+        );
+    };
+  }
+
+  /** What one session may do. Nothing else may decide for it: the rules may have changed. */
+  private rulesOf(sessionId: string): SessionRules {
+    return (
+      this.sessionRules.get(sessionId) ??
+      this.policies.preview(this.coordinator.inspect(sessionId)?.context.metadata.tenantId)
+    );
+  }
+
+  /** The newest policy: what a new session gets. */
+  get policy(): PolicyEdition {
+    return this.policies.current;
+  }
+
+  get policyHealthy(): boolean {
+    return this.policies.healthy;
+  }
+
+  /** ADR-026: new sessions get these rules, and open ones must satisfy them as well. */
+  async replacePolicy(edition: PolicyEdition): Promise<PolicyChange> {
+    // Sessions that have run out must not count, nor stand in the way.
+    this.sweepExpiredSessions();
+    const change = this.policies.replace(edition);
+    if (change.changed) await this.recheckConnections();
+    return change;
   }
 
   private async openGateway(
@@ -3779,9 +3880,10 @@ export class AgentBrowserService {
       if (refusal !== undefined)
         return [{ classSet: 'floor', answer: { kind: 'decision', decision: refusal } }];
     }
-    const ruleDecision = this.actionRiskPolicy.decisionOf(request.context?.matchedRule);
+    const { risk, authorizer } = this.policies.current;
+    const ruleDecision = risk.decisionOf(request.context?.matchedRule);
     const context = { ...request.context, ...(ruleDecision ? { ruleDecision } : {}) };
-    return operatorCheck(this.authorizer, { ...request, context }, this.operatorAnswers());
+    return operatorCheck(authorizer, { ...request, context }, this.operatorAnswers());
   }
 
   private operatorAnswers(): OperatorAnswers {
@@ -3887,6 +3989,7 @@ export class AgentBrowserService {
    */
   policyCapabilitySummary(tenantId: string | undefined): Record<string, PolicyDecision> {
     const summary: Record<string, PolicyDecision> = {};
+    const { authorizer } = this.policies.current;
     for (const action of [
       'cdp.attach',
       'downloads',
@@ -3896,7 +3999,7 @@ export class AgentBrowserService {
       'session.headed',
     ] as const) {
       const [entry] = operatorCheck(
-        this.authorizer,
+        authorizer,
         { action, ...(tenantId === undefined ? {} : { tenantId }) },
         this.operatorAnswers()
       );
@@ -3909,7 +4012,7 @@ export class AgentBrowserService {
     // time. A policy file's per-domain rules are raw Cedar text; enumerating
     // grants from arbitrary text is not sound, so the default + check pair
     // IS the per-domain surface.
-    const handoff = this.authorizer.decide({
+    const handoff = authorizer.decide({
       action: 'cookie.handoff',
       context: { domain: '*', ...(tenantId !== undefined ? { tenantId } : {}) },
     });
@@ -3920,44 +4023,24 @@ export class AgentBrowserService {
     return summary;
   }
 
-  /**
-   * The authorizer for one session's approval questions, tenant-bound when
-   * keys configure tenants (TD-15 review of the phase-7 docs): per-tenant act
-   * rules must match, and enforcement must agree with `policy check`, which
-   * already answers as the authenticated tenant. Without keys nothing binds —
-   * the implicit local tenant decides, whatever a caller claims.
-   */
-  private approvalAuthorizerFor(sessionId: string): Authorizer {
-    if (!this.tenantsConfigured) return this.authorizer;
-    const tenantId = this.coordinator.inspect(sessionId)?.context.metadata.tenantId;
-    if (tenantId === undefined) return this.authorizer;
-    return new TenantBindingAuthorizer(this.authorizer, tenantId);
-  }
-
   /** Allowed only because nobody wrote a rule; `policy export` writes that default by name. */
-  private isUnruled(action: CapabilityAction, tenantId: string | undefined): boolean {
-    return isDefaultCapability(this.decideCapability(action, tenantId));
+  private isUnruled(action: CapabilityAction, rules: SessionRules): boolean {
+    return isDefaultCapability(rules.decide({ action, context: {} }));
   }
 
-  /** The session's questions about downloads, unless the operator's rules already answer them. */
+  /**
+   * The session's questions about downloads, unless the operator's rules already answer them.
+   * Throws when the rules no longer allow any.
+   */
   private downloadQuestions(sessionId: string): SiteAccess | undefined {
-    const sites = this.siteAccess.get(sessionId);
-    return sites && this.isUnruled('downloads', this.getSession(sessionId)?.tenantId)
-      ? sites
-      : undefined;
-  }
-
-  private decideCapability(action: CapabilityAction, tenantId: string | undefined) {
-    // Without API keys a tenantId is a claim, not an identity (TD-15 phase 4
-    // review): no tenant reaches the policy, and the implicit local tenant
-    // decides.
-    const context = this.tenantsConfigured && tenantId !== undefined ? { tenantId } : {};
-    return this.authorizer.decide({ action, context });
+    const rules = this.rulesOf(sessionId);
+    this.requireCapability('downloads', rules);
+    return this.isUnruled('downloads', rules) ? this.siteAccess.get(sessionId) : undefined;
   }
 
   /** Refuse, naming the deciding rule, unless the authorizer grants the capability. */
-  private requireCapability(action: CapabilityAction, tenantId: string | undefined): void {
-    const decision = this.decideCapability(action, tenantId);
+  private requireCapability(action: CapabilityAction, rules: SessionRules): void {
+    const decision = rules.decide({ action, context: {} });
     if (decision.allowed === true) return;
     throw new ServiceError(
       'POLICY_DENIED',
@@ -3977,13 +4060,13 @@ export class AgentBrowserService {
     // An unknown session keeps its existing refusal (from the export below,
     // unchanged); only a session that exists is asked about.
     const view = this.getSession(sessionId);
-    if (view) this.requireCapability('cookie.export', view.tenantId);
+    if (view) this.requireCapability('cookie.export', this.rulesOf(sessionId));
     this.refuseExportIfMarked(sessionId);
     const cookies = await this.coordinator.cookies(sessionId).catch((error) => {
       throw this.mapError(error);
     });
     const sites = this.siteAccess.get(sessionId);
-    if (sites && view && this.isUnruled('cookie.export', view.tenantId))
+    if (sites && view && this.isUnruled('cookie.export', this.rulesOf(sessionId)))
       sites.exportCookies(cookies.map(({ domain }) => domain));
     return cookies;
   }
@@ -4117,14 +4200,12 @@ export class AgentBrowserService {
         : (await page.enginePage.observe({})).url;
       const leased = this.leaseCoversHost(sessionId, hostOf(currentUrl));
       const answered = leased ? undefined : this.asOperator(sessionId, currentUrl);
-      const usual = this.actionRiskPolicy.classify({ action: 'fill', url: currentUrl });
-      const mode = tightenApprovalMode(
-        usual.effect,
-        approvalModeOf(this.approvalAuthorizerFor(sessionId), usual),
+      const usual = this.rulesOf(sessionId).actionDecision(
+        { action: 'fill', url: currentUrl },
         this.sessionApprovalPolicies.get(sessionId)
       );
       // Ask before any field is written, unless the policy would ask for each field anyway.
-      if (usual.effect === 'unknown' && mode === 'allow') answered?.check();
+      if (usual.risk === 'unknown' && usual.decision === 'allow') answered?.check();
       if (!leased && !answered)
         throw new ServiceError(
           'POLICY_DENIED',
@@ -7641,19 +7722,18 @@ export class AgentBrowserService {
     }
   ): Promise<import('@agentbrowser/engine').ExtractionResult> {
     return this.traced('extract', { sessionId, pageId, format: request.format }, async () => {
+      const { extractMaxBytes } = this.rulesOf(sessionId);
       let maxBytes: number;
       try {
         maxBytes =
-          request.maxBytes === undefined
-            ? this.extractMaxBytes
-            : parseExtractMaxBytes(request.maxBytes);
-        if (maxBytes > this.extractMaxBytes) throw new Error();
+          request.maxBytes === undefined ? extractMaxBytes : parseExtractMaxBytes(request.maxBytes);
+        if (maxBytes > extractMaxBytes) throw new Error();
       } catch {
         throw new ServiceError(
           'INVALID_REQUEST',
           'Extraction maxBytes must be a positive safe integer within the server ceiling.',
           false,
-          { serverMaxBytes: this.extractMaxBytes }
+          { serverMaxBytes: extractMaxBytes }
         );
       }
       const raw = await this.readPageSource(
@@ -7721,7 +7801,7 @@ export class AgentBrowserService {
           'OUTPUT_TRUNCATED',
           'Extraction exceeds maxBytes; no partial result returned. Increase the limit within the server ceiling or narrow the extraction.',
           false,
-          { maxBytes, serverMaxBytes: this.extractMaxBytes, actualBytes }
+          { maxBytes, serverMaxBytes: extractMaxBytes, actualBytes }
         );
       return result;
     });
@@ -8368,6 +8448,7 @@ export class AgentBrowserService {
       maxActions: input.maxActions,
       remainingActions: input.maxActions,
       exhaustedLogged: false,
+      rules: this.rulesOf(sessionId).identity,
     };
     this.actionLeases.set(sessionId, lease);
     this.logger?.info('lease.granted', {
@@ -8382,7 +8463,7 @@ export class AgentBrowserService {
   /** The lease if it is still live; expiry exhaustion is audited once, here. */
   private activeLeaseFor(sessionId: string): ActiveActionLease | undefined {
     const lease = this.actionLeases.get(sessionId);
-    if (lease === undefined) return undefined;
+    if (lease === undefined || lease.rules !== this.rulesOf(sessionId).identity) return undefined;
     if (Date.now() >= lease.expiresAt) {
       this.auditLeaseExhausted(sessionId, lease, 'expiry');
       return undefined;
@@ -8411,40 +8492,29 @@ export class AgentBrowserService {
     url: string,
     control: RuledControl
   ): ControlDecision {
-    return this.tightened(sessionId, this.ruleOn(sessionId, action, url, control));
-  }
-
-  private ruleOn(
-    sessionId: string,
-    action: string,
-    url: string,
-    control: RuledControl
-  ): ControlDecision {
     const element = { ref: '', visible: true, enabled: true, ...control };
-    const classification = this.actionRiskPolicy.classify({ action, url, element });
-    const decision = approvalModeOf(this.approvalAuthorizerFor(sessionId), classification);
-    return { risk: classification.effect, decision };
-  }
-
-  private tightened(sessionId: string, { risk, decision }: ControlDecision): ControlDecision {
-    const own = this.sessionApprovalPolicies.get(sessionId);
-    return { risk, decision: tightenApprovalMode(risk, decision, own) };
+    return this.rulesOf(sessionId).actionDecision(
+      { action, url, element },
+      this.sessionApprovalPolicies.get(sessionId)
+    );
   }
 
   /** The different answers for the controls that rules single out. They last as long as the rules. */
   private controlsHeldAt(sessionId: string, action: string, url: string): ControlDecision[] {
-    if (this.ruledControls.length === 0) return [];
+    const rules = this.rulesOf(sessionId);
+    if (rules.ruledControls.length === 0) return [];
     const tenant = this.coordinator.inspect(sessionId)?.context.metadata.tenantId ?? '';
-    const key = JSON.stringify([tenant, action, hostOf(url)]);
+    const own = this.sessionApprovalPolicies.get(sessionId);
+    const key = JSON.stringify([rules.identity, tenant, own ?? {}, action, hostOf(url)]);
     let found = this.controlDecisions.get(key);
     if (!found) {
-      const answers = this.ruledControls.map((control) =>
-        this.ruleOn(sessionId, action, url, control)
+      const answers = rules.ruledControls.map((control) =>
+        this.decideControl(sessionId, action, url, control)
       );
       found = [...new Map(answers.map((answer) => [JSON.stringify(answer), answer])).values()];
       this.controlDecisions.set(key, found);
     }
-    return found.map((answer) => this.tightened(sessionId, answer));
+    return found;
   }
 
   /** The strictest of the answers that hold an action back. */
@@ -8470,7 +8540,7 @@ export class AgentBrowserService {
         true
       );
     const own = as(element?.role ?? '');
-    const roles = new Set(this.ruledControls.map(({ role }) => role));
+    const roles = new Set(this.rulesOf(sessionId).ruledControls.map(({ role }) => role));
     return [...roles].some((role) => as(role) > own) ? true : 'name';
   }
 
@@ -8521,7 +8591,7 @@ export class AgentBrowserService {
     const owner = {
       tenant: this.coordinator.inspect(sessionId)?.context.metadata.tenantId ?? '',
       sessionId,
-      chain: this.policyVersion ?? 'legacy',
+      chain: this.rulesOf(sessionId).identity,
     };
     return actingAsOperator(
       this.grants,
@@ -8730,8 +8800,9 @@ export class AgentBrowserService {
       // --- step 2: policy, one decision per domain ------------------------
       const tenantId = inspection.context.metadata.tenantId;
       const rulesMatched: string[] = [];
+      const unchanged = this.rulesUnchanged(sessionId);
       for (const domain of domains) {
-        const decision = this.authorizer.decide({
+        const decision = this.rulesOf(sessionId).decide({
           action: 'cookie.handoff',
           context: { domain, ...(tenantId !== undefined ? { tenantId } : {}) },
         });
@@ -8777,7 +8848,7 @@ export class AgentBrowserService {
           action: { type: 'cookie.handoff' },
           domains: [...domains],
           counts,
-          policyVersion: this.policyVersion ?? 'legacy',
+          policyVersion: this.rulesOf(sessionId).identity,
         });
         return token.tokenId;
       };
@@ -8793,7 +8864,7 @@ export class AgentBrowserService {
           token.decidedOutcome === 'approve' &&
           Date.now() < token.expiresAt &&
           JSON.stringify(token.domains ?? []) === JSON.stringify(domains) &&
-          token.policyVersion === (this.policyVersion ?? 'legacy')
+          token.policyVersion === this.rulesOf(sessionId).identity
         ) {
           decided = token;
         }
@@ -8810,7 +8881,7 @@ export class AgentBrowserService {
         handoffGrant(this.grants, {
           tenant: tenantId ?? '',
           sessionId,
-          chain: this.policyVersion ?? 'legacy',
+          chain: this.rulesOf(sessionId).identity,
           domains,
           counts: countsOf(loginRead),
           refuse: (code, message, details) =>
@@ -8891,11 +8962,13 @@ export class AgentBrowserService {
 
       await assertNothingOpened();
       this.assertSessionOpen(sessionId);
+      unchanged();
       // Nothing below waits before the mark, so a used approval is never left without one.
       const allowedBy = grant?.use() ?? decided?.tokenId;
       // --- the mark; then apply-and-write ------------------------------------
       // Each answer about a copy names its own domains, so the others still hold.
       this.markOperatorCredentialSource(sessionId, 'cookie.handoff');
+      this.rulesOf(sessionId).noteHandoff(domains);
       if (decided?.lease !== undefined) await this.grantActionLease(sessionId, decided.lease);
       await engineSession.addCookies(
         reCookies.map((cookie) => ({
@@ -8999,15 +9072,18 @@ export class AgentBrowserService {
   private async prepareApproval(
     ...args: Parameters<AgentBrowserService['settleApproval']>
   ): ReturnType<AgentBrowserService['settleApproval']> {
-    const plan = await this.settleApproval(...args);
     const [sessionId, , page, request] = args;
-    const sites = this.siteAccess.get(sessionId);
-    if (!sites || !this.mayTypeSecret(page, request)) return plan;
+    const unchanged = this.rulesUnchanged(sessionId);
+    const plan = await this.settleApproval(...args);
     return {
-      ...plan,
+      revalidate: async () => {
+        unchanged();
+        await plan.revalidate();
+      },
       commit: async () => {
+        unchanged();
         await plan.commit();
-        sites.noteSignIn();
+        if (this.mayTypeSecret(page, request)) this.siteAccess.get(sessionId)?.noteSignIn();
       },
     };
   }
@@ -9048,11 +9124,6 @@ export class AgentBrowserService {
       limits.onOrigin = URL.canParse(currentUrl) ? new URL(currentUrl).origin : 'null';
     // Classify (first-match operator rule), decide through the Authorizer seam,
     // then let the session's own approval policy tighten (never relax) it.
-    const classification = this.actionRiskPolicy.classify({
-      action: request.action,
-      url: currentUrl,
-      ...(element ? { element } : {}),
-    });
     const coordinate = request.action === 'clickAt' || request.action === 'uploadAt';
     // ADR-030: a probe's effect follows its HTTP method — GET/HEAD/OPTIONS are
     // method-convention reads (credential-review floors still apply); every
@@ -9064,18 +9135,20 @@ export class AgentBrowserService {
         : undefined;
     const unsafeProbe =
       probeMethod !== undefined && !['GET', 'HEAD', 'OPTIONS'].includes(probeMethod);
-    let risk = coordinate
+    const known = coordinate
       ? 'transaction'
       : probeMethod !== undefined
         ? unsafeProbe
           ? 'transaction'
           : 'read'
-        : classification.effect;
-    let decision = tightenApprovalMode(
-      risk,
-      approvalModeOf(this.approvalAuthorizerFor(sessionId), { ...classification, effect: risk }),
-      this.sessionApprovalPolicies.get(sessionId)
+        : undefined;
+    const rules = this.rulesOf(sessionId);
+    const answer = rules.actionDecision(
+      { action: request.action, url: currentUrl, ...(element ? { element } : {}) },
+      this.sessionApprovalPolicies.get(sessionId),
+      known
     );
+    let { risk, decision } = answer;
     if ((coordinate || unsafeProbe) && decision === 'allow') decision = 'required';
     const marked = this.sessionCredentialSources.get(sessionId) === 'operator';
     let uncertain = false;
@@ -9096,6 +9169,8 @@ export class AgentBrowserService {
           ...(request.value !== undefined ? { value: request.value } : {}),
           // An answer to one question is none to the other.
           ...(uncertain ? { mayReachOthers: true } : {}),
+          // Nor is one that was given under other rules.
+          ...(rules.chain.length > 1 ? { policy: rules.identity } : {}),
         },
       };
     };
@@ -9103,7 +9178,7 @@ export class AgentBrowserService {
       actionGrant(grants, {
         tenant: this.coordinator.inspect(sessionId)?.context.metadata.tenantId ?? '',
         sessionId,
-        chain: this.policyVersion ?? 'legacy',
+        chain: this.rulesOf(sessionId).identity,
         fingerprint: this.approvalGate.fingerprint(asked),
         summary: describeAction({
           action: request.action,
@@ -9224,7 +9299,7 @@ export class AgentBrowserService {
       }
       if (!(isHighRiskEffect(risk) || risk === 'unknown') && decision === 'allow') return none;
     } else if (decision === 'allow') {
-      if (risk === 'unknown' && !classification.rule) {
+      if (answer.unruled) {
         const sites = this.siteAccess.get(sessionId);
         if (request.action === 'upload') sites?.upload(currentUrl, request.paths ?? []);
         else sites?.change(currentUrl);
@@ -9535,10 +9610,19 @@ function redactUrl(url: string): string {
 }
 
 /** How far one allowed action may go. */
-interface ControlDecision {
-  readonly risk: ActionRiskClassification['effect'];
-  readonly decision: ApprovalMode;
+type ControlDecision = Pick<ActionDecision, 'risk' | 'decision'>;
+/** What decides where nobody loaded a policy. */
+function editionOfDependencies(deps: ServiceDependencies): PolicyEdition {
+  const risk = new ActionRiskPolicy(deps.approvalPolicy);
+  return {
+    id: deps.policyVersion ?? 'legacy',
+    version: deps.policyVersion,
+    authorizer: deps.authorizer ?? new LegacyAuthorizer({ unknownRisk: risk.unknownRiskMode }),
+    risk,
+    extractMaxBytes: parseExtractMaxBytes(deps.extractMaxBytes ?? DEFAULT_EXTRACT_MAX_BYTES),
+  };
 }
+
 const weightOf = ({ risk, decision }: ControlDecision, marked: boolean): number =>
   ['allow', 'required', 'deny'].indexOf(decision) * 2 +
   // The operator's sign-in makes a high risk ask, whatever a rule allows.

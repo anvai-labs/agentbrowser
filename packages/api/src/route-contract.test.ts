@@ -121,6 +121,7 @@ describe('route contract metadata', () => {
       // TD-15 phase 5: server-level query routes, not session-scoped; the
       // sessions-collection kind (lifecycle) is the closest transport class.
       ['GET /v1/policy', 'lifecycle'],
+      ['POST /v1/policy/reload', 'lifecycle'],
       // T5 J3c part 1: operator-only recovery writes, server-level, not session-scoped.
       ['POST /v1/journal/operations/:operationId/close', 'lifecycle'],
       ['POST /v1/journal/operations/:operationId/settle', 'lifecycle'],

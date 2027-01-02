@@ -104,7 +104,11 @@ export class CedarAuthorizer implements Authorizer {
       validationSettings: { mode: 'strict' },
     });
     if (validated.type !== 'success' || validated.validationErrors.length > 0) {
-      throw new Error('Invalid policy document: Cedar validation failed');
+      const key =
+        validated.type === 'success' ? validated.validationErrors[0]?.policyId : undefined;
+      throw new Error(
+        `Invalid policy document: Cedar validation failed${key === undefined ? '' : ` for policy ${JSON.stringify(key)}`}`
+      );
     }
     // A condition Cedar proves always false (often a misspelled attribute behind
     // `has`) is only a warning, but the rule would silently never apply: refuse it
@@ -358,6 +362,14 @@ function actContext(
     ...(name !== undefined ? { name } : {}),
     ...(tenantId !== undefined ? { tenantId } : {}),
   };
+}
+
+/** Of the whole document: `documentVersion` leaves the limits out. */
+export function documentIdentity(document: PolicyDocument): string {
+  const limits = Object.entries(document.limits ?? {}).sort(([a], [b]) => (a < b ? -1 : 1));
+  return createHash('sha256')
+    .update(JSON.stringify([documentVersion(document), limits]))
+    .digest('hex');
 }
 
 /** The document's version: a SHA-256 over its canonical form, baseline included. */
