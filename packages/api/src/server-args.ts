@@ -11,6 +11,7 @@ export type ServerArgs =
   | { kind: 'help' }
   | { kind: 'version' }
   | { kind: 'policy-export' }
+  | { kind: 'policy-migrate'; path: string }
   | { kind: 'config-check'; path?: string }
   | { kind: 'error'; message: string };
 
@@ -22,6 +23,9 @@ Usage:
   agentbrowser-server policy export
                                 write the policy document for today's
                                 environment configuration to stdout
+  agentbrowser-server policy migrate FILE
+                                write a version 1 policy as version 2 to
+                                stdout, if both decide the same
   agentbrowser-server config check [FILE]
                                 check the settings without starting, and
                                 print them without secrets
@@ -49,10 +53,12 @@ export function parseServerArgs(argv: readonly string[]): ServerArgs {
   if (argv.includes('--version') || argv.includes('-v')) return { kind: 'version' };
   if (argv[0] === 'policy') {
     if (argv[1] === 'export' && argv.length === 2) return { kind: 'policy-export' };
+    if (argv[1] === 'migrate' && argv[2] !== undefined && argv.length === 3)
+      return { kind: 'policy-migrate', path: argv[2] };
     return {
       kind: 'error',
       message:
-        "agentbrowser-server: usage: agentbrowser-server policy export. Writes the policy document for today's environment configuration to stdout.",
+        "agentbrowser-server: usage: agentbrowser-server policy export | policy migrate FILE. Writes the policy document for today's environment configuration, or FILE as policy version 2, to stdout.",
     };
   }
   if (argv[0] === 'config') {

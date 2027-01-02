@@ -36,6 +36,9 @@ import {
 } from '@agentbrowser/core/local-artifacts';
 import { buildEngagementSarif, checkEngagementFindings } from '@agentbrowser/engagement';
 import {
+  API_PROTOCOL,
+  API_PROTOCOL_HEADER,
+  answerMismatch,
   DELIVERED_OBSERVATION_INCLUDES,
   DELIVERED_PROJECTION_FIELDS,
   type GrantDecisionBody,
@@ -153,18 +156,23 @@ async function fetchOrUsageError(
   what: string,
   url: string,
   timeoutMs: number,
-  init: RequestInit = {}
+  init: Omit<RequestInit, 'headers'> & { headers?: Record<string, string> } = {}
 ) {
   // Compose, never silently replace: a caller-supplied abort (shutdown, Ctrl-C) must
   // still cancel alongside the helper's timeout.
   const signal = init.signal
     ? AbortSignal.any([init.signal, AbortSignal.timeout(timeoutMs)])
     : AbortSignal.timeout(timeoutMs);
-  const res = await fetch(url, { ...init, signal });
+  const headers = { ...init.headers, [API_PROTOCOL_HEADER]: String(API_PROTOCOL) };
+  const res = await fetch(url, { ...init, headers, signal });
+  const mismatch = answerMismatch(init.method, res.headers?.get?.(API_PROTOCOL_HEADER));
+  if (mismatch !== undefined && res.ok) throw new UsageError(`${what}: ${mismatch}`);
   if (!res.ok) {
     const body = (await res.json().catch(() => ({}))) as {
       error?: { code?: string; message?: string };
     };
+    if (mismatch !== undefined && body.error?.code !== 'PROTOCOL_MISMATCH')
+      throw new UsageError(`${what}: ${mismatch}`);
     throw new UsageError(
       `${what} failed (${res.status} ${body.error?.code ?? ''}): ${body.error?.message ?? 'request rejected'}`
     );
@@ -3768,7 +3776,7 @@ export function buildCli(deps: CliDependencies): Cli {
         )
         .argument(
           '<action>',
-          'request | request.loopback | request.private | act | act.unattended | a capability'
+          'connect (or request) | connect.loopback | connect.private | act | act.unattended | a capability'
         )
         .argument('[target]', 'an IP literal or hostname')
         .option('--port <port>', 'destination port for request questions (default 443)')

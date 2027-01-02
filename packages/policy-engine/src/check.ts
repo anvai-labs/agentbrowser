@@ -35,6 +35,17 @@ export type CheckAction =
   | 'cookie.handoff'
   | CapabilityAction;
 
+/** What version 2 of the policy calls the questions about a destination. */
+const CONNECT_NAMES = {
+  connect: 'request',
+  'connect.loopback': 'request.loopback',
+  'connect.private': 'request.private',
+} as const;
+
+/** Both versions' names mean the same question, whichever version is loaded. */
+export const checkActionOf = (name: string): string =>
+  Object.hasOwn(CONNECT_NAMES, name) ? CONNECT_NAMES[name as keyof typeof CONNECT_NAMES] : name;
+
 export interface PolicyCheckRequest {
   action: CheckAction;
   /** An IP literal or a hostname; never resolved. */

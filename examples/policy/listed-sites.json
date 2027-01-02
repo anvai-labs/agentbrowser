@@ -1,0 +1,44 @@
+{
+  "version": "agentbrowser-policy/v2",
+  "unlistedSites": "deny",
+  "approvalRules": [
+    {
+      "id": "shop-place-order",
+      "hostname": "shop.example.com",
+      "name": "Place order",
+      "effect": "transaction"
+    }
+  ],
+  "policies": [
+    {
+      "key": "operator.sites",
+      "ruleId": "operator.sites",
+      "cedar": "@rule(\"operator.sites\") permit(principal, action in [AgentBrowser::Action::\"connect\", AgentBrowser::Action::\"connect.unattended\"], resource) when { context has host && [\"shop.example.com\", \"cdn.example.com\"].contains(context.host) };"
+    },
+    {
+      "key": "operator.ask-mail",
+      "ruleId": "operator.ask-mail",
+      "cedar": "@rule(\"operator.ask-mail\") permit(principal, action == AgentBrowser::Action::\"connect\", resource) when { context has host && context.host == \"mail.example.com\" };"
+    },
+    {
+      "key": "operator.dev-server",
+      "ruleId": "operator.dev-server",
+      "cedar": "@rule(\"operator.dev-server\") permit(principal, action in [AgentBrowser::Action::\"connect.loopback\", AgentBrowser::Action::\"connect.loopback.unattended\"], resource) when { context has port && context.port == 3000 };"
+    },
+    {
+      "key": "operator.act",
+      "ruleId": "operator.act",
+      "cedar": "@rule(\"operator.act\") permit(principal, action in [AgentBrowser::Action::\"act\", AgentBrowser::Action::\"act.unattended\"], resource) when { [\"read\", \"write-local\", \"unknown\"].contains(context.effect) };"
+    },
+    {
+      "key": "operator.act-high-risk",
+      "ruleId": "operator.act-high-risk",
+      "cedar": "@rule(\"operator.act-high-risk\") permit(principal, action == AgentBrowser::Action::\"act\", resource);"
+    },
+    {
+      "key": "operator.ask-downloads",
+      "ruleId": "operator.ask-downloads",
+      "cedar": "@rule(\"operator.ask-downloads\") permit(principal, action == AgentBrowser::Action::\"downloads\", resource);"
+    }
+  ]
+}

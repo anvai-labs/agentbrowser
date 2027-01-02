@@ -95,11 +95,12 @@ import {
 } from './session-rules.js';
 import {
   actingAsOperator,
+  askForNewSession,
   isOrdinary,
   mayArriveSignedIn,
   mayType,
+  type OnRisk,
   SiteAccess,
-  serviceWorkers,
   takesTurn,
   worksControls,
 } from './site-access.js';
@@ -226,11 +227,14 @@ import {
 } from '@agentbrowser/policy';
 import {
   type Authorizer,
+  asksOnRisk,
+  asksOperator,
   type CapabilityAction,
-  isDefaultCapability,
+  HOSTED_RULE,
   LegacyAuthorizer,
   type OperatorAnswers,
   operatorCheck,
+  UnruledRefusedAuthorizer,
 } from '@agentbrowser/policy-engine';
 import type {
   ActionNavigationObservation,
@@ -741,8 +745,10 @@ export interface ServiceDependencies {
   approvalGate?: ApprovalGate;
   /** ADR-036: a human decides actions that need approval; without it the caller's token does. */
   grants?: GrantService;
-  /** `local` profile: ask the operator about risky things that no policy rule covers. */
-  askOnRisk?: boolean;
+  /** Risky things that no policy rule covers: `local` asks the operator, `hosted` refuses. */
+  onRisk?: OnRisk;
+  /** Somebody has an operator key, so a detailed review can be answered. */
+  reviewers?: boolean;
   /** Secret registry; values are redacted from every service output. */
   secretManager?: SecretManager;
   /** Operator startup opt-in: disable the loopback block for local-machine
@@ -986,8 +992,10 @@ interface AdoptedPopup {
   startPump: boolean;
 }
 
+const NOBODY_TO_ASK =
+  'the policy wants the operator asked, and nobody can be: set AGENTBROWSER_GRANTS_FILE';
 const refuseForOperator: Refusal = (code, message, details) =>
-  new ServiceError(code, message, false, { ...details, review: 'operator' });
+  new ServiceError(code, message, false, { review: 'operator', ...details });
 
 /** Older adapters fall back to a live observation, never an empty or stale URL. */
 const currentUrlOf = async ({ enginePage }: PageContext): Promise<string> =>
@@ -1038,7 +1046,8 @@ export class AgentBrowserService {
   private readonly sessionRules = new Map<string, SessionRules>();
   private readonly approvalGate: ApprovalGate;
   private readonly grants: GrantService | undefined;
-  private readonly askOnRisk: boolean;
+  private readonly onRisk: OnRisk | undefined;
+  private readonly reviewers: boolean;
   private readonly destinationAccess = new Map<string, DestinationAccess>();
   private readonly siteAccess = new Map<string, SiteAccess>();
   private readonly pageTurns = new Map<string, Promise<void>>();
@@ -1251,8 +1260,10 @@ export class AgentBrowserService {
     } else {
       this.evidenceSourceRegistry = evidenceSourceRegistry;
     }
+    this.onRisk = deps.onRisk;
+    this.reviewers = deps.reviewers === true;
     this.policies = new PolicyEditions(
-      deps.policy ?? editionOfDependencies(deps),
+      this.withProfile(deps.policy ?? editionOfDependencies(deps)),
       deps.tenantsConfigured ?? false
     );
     this.policyDecidesNetwork = deps.policy !== undefined;
@@ -1309,7 +1320,6 @@ export class AgentBrowserService {
         ...(deps.logger !== undefined ? { logger: deps.logger } : {}),
       });
     this.grants = deps.grants;
-    this.askOnRisk = deps.askOnRisk === true;
     // An empty registry redacts nothing; a populated one is enforced at every
     // output boundary (observations, error messages, error details).
     this.secretManager = deps.secretManager ?? new SecretManager();
@@ -2855,7 +2865,7 @@ export class AgentBrowserService {
         : request.allowDownloads
           ? this.networkPolicy.snapshot()
           : this.networkPolicy;
-      const asking = this.askOnRisk ? this.grants : undefined;
+      const asking = this.grants;
       const grantOwner = <Id>(sessionId: Id) => ({
         tenant: request.tenantId ?? '',
         sessionId,
@@ -2865,10 +2875,14 @@ export class AgentBrowserService {
       });
       // A scope or bounty session reaches only what its rules allow.
       const access =
-        asking && !request.scope && request.mode !== 'bounty'
+        asking &&
+        (this.onRisk === 'ask' || this.policyDecidesNetwork) &&
+        !request.scope &&
+        request.mode !== 'bounty'
           ? new DestinationAccess(
               asking,
-              grantOwner(() => recordOwnerId)
+              grantOwner(() => recordOwnerId),
+              this.onRisk === 'ask'
             )
           : undefined;
       const basePolicy = access
@@ -3030,15 +3044,16 @@ export class AgentBrowserService {
           rules.granted.add(action);
         }
       }
-      const askForWorkers = (how: 'find' | 'take') => {
-        if (
-          asking &&
-          request.allowServiceWorkers === true &&
-          this.isUnruled('serviceWorkers', rules)
-        )
-          serviceWorkers(asking, grantOwner(undefined), refuseForOperator, how);
+      const askForThese = (how: 'find' | 'take') => {
+        if (!asking) return;
+        // Downloads are asked about one site at a time, when they are made.
+        for (const action of rules.granted)
+          if (action !== 'downloads' && action !== 'cookie.export' && this.isAsked(action, rules)) {
+            askForNewSession(asking, grantOwner(undefined), action, refuseForOperator, how);
+            if (how === 'take') rules.approved.add(action);
+          }
       };
-      askForWorkers('find');
+      askForThese('find');
       if (request.viewport !== undefined) engineRequest.viewport = request.viewport;
       if (request.locale !== undefined) engineRequest.locale = request.locale;
       if (request.timezoneId !== undefined) engineRequest.timezoneId = request.timezoneId;
@@ -3182,7 +3197,7 @@ export class AgentBrowserService {
         // Nothing may run under the belief that the gateway decides when it does not.
         if (gateway && context.engineSession.egressProxied !== true)
           throw new ServiceError('INTERNAL', 'The browser did not accept its gateway');
-        askForWorkers('take');
+        askForThese('take');
         // A late old allocation must not publish cleanup into a replacement
         // owner's textual session id. Fence every owner-indexed publication.
         if (disposeSecrets) this.sessionSecretDisposers.set(session.sessionId, disposeSecrets);
@@ -3231,14 +3246,15 @@ export class AgentBrowserService {
         this.sessionRules.set(session.sessionId, rules);
         this.egressEnforcement.set(session.sessionId, enforcement);
         if (access) this.destinationAccess.set(session.sessionId, access);
-        if (asking)
+        if (asking || this.onRisk === 'refuse')
           this.siteAccess.set(
             session.sessionId,
             new SiteAccess(
               asking,
               grantOwner(session.sessionId),
               refuseForOperator,
-              mayArriveSignedIn(request)
+              mayArriveSignedIn(request),
+              this.onRisk
             )
           );
         traceSessionId = session.sessionId;
@@ -3561,7 +3577,7 @@ export class AgentBrowserService {
           // The browser took its time to start, and the rules may have changed.
           const stillAllowed = () => {
             if (
-              !targetRules.decide({ action: 'cookie.seed', context: {} }).allowed ||
+              targetRules.refuses('cookie.seed') ||
               origins
                 .map((origin) => new URL(origin).hostname)
                 .some(
@@ -3591,6 +3607,8 @@ export class AgentBrowserService {
             await lifetime.run(() => addScript(HANDOFF_RTC_REMOVAL_INIT_SCRIPT));
             stillAllowed();
             targetRules.granted.add('cookie.seed');
+            // Only the operator can make this request, so it is their approval as well.
+            targetRules.approved.add('cookie.seed');
             targetRules.noteHandoff(origins.map((origin) => new URL(origin).hostname));
             await lifetime.run(() => seedState(state));
             currentTransfer();
@@ -3783,7 +3801,7 @@ export class AgentBrowserService {
   async replacePolicy(edition: PolicyEdition): Promise<PolicyChange> {
     // Sessions that have run out must not count, nor stand in the way.
     this.sweepExpiredSessions();
-    const change = this.policies.replace(edition);
+    const change = this.policies.replace(this.withProfile(edition));
     if (change.changed) await this.recheckConnections();
     return change;
   }
@@ -3889,7 +3907,7 @@ export class AgentBrowserService {
   private operatorAnswers(): OperatorAnswers {
     return {
       approvals: this.grants !== undefined,
-      onRisk: this.askOnRisk,
+      onRisk: this.onRisk,
       handoff: this.loginBrowser?.isEnabled === true,
     };
   }
@@ -4023,9 +4041,16 @@ export class AgentBrowserService {
     return summary;
   }
 
-  /** Allowed only because nobody wrote a rule; `policy export` writes that default by name. */
-  private isUnruled(action: CapabilityAction, rules: SessionRules): boolean {
-    return isDefaultCapability(rules.decide({ action, context: {} }));
+  private withProfile(edition: PolicyEdition): PolicyEdition {
+    return this.onRisk === 'refuse'
+      ? { ...edition, authorizer: new UnruledRefusedAuthorizer(edition.authorizer) }
+      : edition;
+  }
+
+  /** Whether a rule wants the operator asked, or the `local` profile does where no rule speaks. */
+  private isAsked(action: CapabilityAction, rules: SessionRules): boolean {
+    const decision = rules.decide({ action, context: {} });
+    return asksOperator(decision) || (this.onRisk === 'ask' && asksOnRisk(action, decision));
   }
 
   /**
@@ -4035,16 +4060,42 @@ export class AgentBrowserService {
   private downloadQuestions(sessionId: string): SiteAccess | undefined {
     const rules = this.rulesOf(sessionId);
     this.requireCapability('downloads', rules);
-    return this.isUnruled('downloads', rules) ? this.siteAccess.get(sessionId) : undefined;
+    return this.isAsked('downloads', rules) ? this.questionsOf(sessionId) : undefined;
   }
 
-  /** Refuse, naming the deciding rule, unless the authorizer grants the capability. */
+  /** What takes the session's questions to the operator. Without it, nothing that is asked may run. */
+  private questionsOf(sessionId: string): SiteAccess {
+    const sites = this.siteAccess.get(sessionId);
+    if (!sites) throw new ServiceError('SESSION_NOT_FOUND', 'Session not found');
+    return sites;
+  }
+
+  /** The operator's question about an address that the agent wanted, when a yes would open it. */
+  private async askForAddress(sessionId: string, url: string): Promise<void> {
+    const access = this.destinationAccess.get(sessionId);
+    const policy = this.sessionPolicies.get(sessionId);
+    const hostname = this.hostnameOf(url);
+    if (!access || !policy || !hostname) return;
+    const check = async () => policy.checkRequest({ hostname, url });
+    try {
+      await check();
+    } catch (error) {
+      await access.ask(error, url, check, refuseForOperator);
+    }
+  }
+
+  /**
+   * Refuse, naming the deciding rule, unless the authorizer grants the capability. Where the
+   * operator is to be asked, the caller does that next: see `isAsked`.
+   */
   private requireCapability(action: CapabilityAction, rules: SessionRules): void {
     const decision = rules.decide({ action, context: {} });
     if (decision.allowed === true) return;
+    const asked = asksOperator(decision);
+    if (asked && this.grants) return;
     throw new ServiceError(
       'POLICY_DENIED',
-      `Capability ${action} is not granted: ${decision.reason}`,
+      `Capability ${action} is not granted: ${asked ? NOBODY_TO_ASK : decision.reason}`,
       false,
       {
         ...(decision.ruleMatched !== undefined ? { rule: decision.ruleMatched } : {}),
@@ -4059,15 +4110,19 @@ export class AgentBrowserService {
   ): Promise<import('@agentbrowser/engine').NormalizedCookie[]> {
     // An unknown session keeps its existing refusal (from the export below,
     // unchanged); only a session that exists is asked about.
-    const view = this.getSession(sessionId);
-    if (view) this.requireCapability('cookie.export', this.rulesOf(sessionId));
+    const rules = this.getSession(sessionId) ? this.rulesOf(sessionId) : undefined;
+    if (rules) this.requireCapability('cookie.export', rules);
     this.refuseExportIfMarked(sessionId);
     const cookies = await this.coordinator.cookies(sessionId).catch((error) => {
       throw this.mapError(error);
     });
-    const sites = this.siteAccess.get(sessionId);
-    if (sites && view && this.isUnruled('cookie.export', this.rulesOf(sessionId)))
-      sites.exportCookies(cookies.map(({ domain }) => domain));
+    // All of it again: meanwhile the session can have ended, or its rules changed.
+    this.requireSession(sessionId);
+    if (!rules) throw new ServiceError('SESSION_NOT_FOUND', 'Session not found');
+    this.requireCapability('cookie.export', rules);
+    this.refuseExportIfMarked(sessionId);
+    if (this.isAsked('cookie.export', rules))
+      this.questionsOf(sessionId).exportCookies(cookies.map(({ domain }) => domain));
     return cookies;
   }
 
@@ -7370,7 +7425,8 @@ export class AgentBrowserService {
             onRedirect,
           })
           // The transport reports only that it failed.
-          .catch((error) => {
+          .catch(async (error) => {
+            if (question === undefined) await this.askForAddress(sessionId, request.url);
             throw question ?? error;
           });
         try {
@@ -8580,7 +8636,10 @@ export class AgentBrowserService {
 
   private answersPerSite(sessionId: string): boolean {
     const asOperator = this.sessionCredentialSources.get(sessionId) === 'operator';
-    return this.siteAccess.has(sessionId) || (this.grants !== undefined && asOperator);
+    return (
+      this.siteAccess.get(sessionId)?.onRisk !== undefined ||
+      (this.grants !== undefined && asOperator)
+    );
   }
 
   /** The operator's answer about acting with their own sign-in, where people give answers. */
@@ -9300,7 +9359,7 @@ export class AgentBrowserService {
       if (!(isHighRiskEffect(risk) || risk === 'unknown') && decision === 'allow') return none;
     } else if (decision === 'allow') {
       if (answer.unruled) {
-        const sites = this.siteAccess.get(sessionId);
+        const sites = this.onRisk && this.questionsOf(sessionId);
         if (request.action === 'upload') sites?.upload(currentUrl, request.paths ?? []);
         else sites?.change(currentUrl);
       }
@@ -9327,6 +9386,15 @@ export class AgentBrowserService {
       : identity;
 
     const approvalRequest = askedFor(risk, approvalIdentity);
+
+    // With a token, the agent would only be asking itself.
+    if (this.onRisk === 'refuse' && !(reviewed ? this.reviewers : this.grants))
+      throw new ServiceError(
+        'POLICY_DENIED',
+        `The hosted profile refuses '${risk}' actions that need an approval, because nobody can be asked: ${reviewed ? 'AGENTBROWSER_OPERATOR_KEYS_FILE' : 'AGENTBROWSER_GRANTS_FILE'} is not set.`,
+        false,
+        { effect: risk, ref, rule: HOSTED_RULE }
+      );
 
     if (reviewed) {
       const context = this.reviewContext(sessionId);

@@ -114,7 +114,8 @@ Set `AGENTBROWSER_POLICY_FILE=/path/to/policy.json` and the server loads the doc
 and never reads the policy-bearing environment variables again — combining the two is a startup
 refusal that names every conflict. The document carries:
 
-- `version` — `agentbrowser-policy/v1`.
+- `version` — `agentbrowser-policy/v1`, or `agentbrowser-policy/v2` for the [newer form](#version-2-allow-ask-or-refuse).
+  This list describes version 1.
 - `baseline` — `agentbrowser:baseline/v1` for a generated document, or `none` for a fully
   hand-written one (the server then warns that no public-egress permit exists — advisory only,
   since the floor permits public egress by default).
@@ -242,10 +243,68 @@ Check the startup banner (it prints the loaded policy version) and `agentbrowser
 active summary — with a file loaded it prints the document hash. Restart the service again to
 confirm the configuration survives regeneration; upgrades never touch any of it.
 
+## Version 2: allow, ask or refuse
+
+A policy with `"version": "agentbrowser-policy/v2"` can refuse every site that it does not list, and can send any
+decision to the operator. Version 1 files keep working and keep their meaning.
+
+Every action has a second one that ends in `.unattended`:
+
+| Permitted | Outcome |
+| --- | --- |
+| `downloads` and `downloads.unattended` | allowed |
+| only `downloads` | the operator is asked |
+| not `downloads` | refused |
+
+- **The actions** are `connect`, `connect.loopback`, `connect.private`, `act`, `cdp.attach`, `downloads`,
+  `serviceWorkers`, `cookie.seed`, `cookie.export` and `session.headed`. `cookie.handoff` has no second one: the
+  operator always decides about a copy of their sign-in.
+- **`unlistedSites`** is required: `allow`, `ask` or `deny`. It decides about a public address that no `connect` rule
+  speaks about.
+- **Local addresses need their own rule,** `connect.loopback` for this machine and `connect.private` for the local
+  network. A rule for a name never lets that name lead there. Both also obey a `connect` rule that forbids.
+- **A name in your network** is first asked about as a name. With `"unlistedSites": "deny"` it therefore needs a
+  `connect` rule for the name and a `connect.private` rule for its address. That second rule needs the
+  `.unattended` action too: the operator can be asked about an address itself and about `localhost` names, but not about
+  where another name leads, because that can change after they said yes.
+- **Parts of a page count too.** With `deny` or `ask`, also list the other hosts that a site loads scripts, styles and
+  pictures from. Only an address that the agent opens or downloads itself is asked about. Anything else
+  that is not listed just fails, and so does a redirect to it.
+- **Without somebody to ask,** "ask" means refuse. Set `AGENTBROWSER_GRANTS_FILE`, see
+  [approving actions yourself](operations.md#approving-actions-yourself). Sessions with a scope, and bounty
+  sessions, are never asked about addresses.
+- **Approval rules** only say what a control is, so they have no `decision`. There is no `unknownRisk` either.
+
+This rule opens one site without questions, and the next one asks first:
+
+```cedar
+@rule("operator.shop")
+permit(principal, action in [AgentBrowser::Action::"connect", AgentBrowser::Action::"connect.unattended"], resource)
+when { context has host && context.host == "shop.example.com" };
+
+@rule("operator.ask-mail")
+permit(principal, action == AgentBrowser::Action::"connect", resource)
+when { context has host && context.host == "mail.example.com" };
+```
+
+[`examples/policy/listed-sites.json`](https://github.com/anvai-labs/agentbrowser/blob/develop/examples/policy/listed-sites.json)
+is a complete file that refuses unlisted sites.
+
+To convert a version 1 file:
+
+```sh
+agentbrowser-server policy migrate policy.json > policy-v2.json
+```
+
+It renames the actions in each rule and keeps the conditions. Before it writes anything, it asks both versions the same
+questions, built from the values in your rules, and stops if an answer differs. Of a large policy it asks a sample, and
+that can take a minute or more. Comments in the Cedar text are lost. A
+rule that names actions inside `when` or `unless` must be rewritten by hand first.
+
 ## The Cedar schema
 
-The schema is the versioned contract `CEDAR_SCHEMA` (`agentbrowser-cedar/v1`) in
-`@agentbrowser/protocol`. Its actions are the decision seam's actions:
+This is the schema of version 1, the versioned contract `CEDAR_SCHEMA` (`agentbrowser-cedar/v1`) in
+`@agentbrowser/protocol`. Version 2 has `CEDAR_SCHEMA_V2`, where the same facts are known about each action. Its actions are the decision seam's actions:
 
 - `request` — asked for **every** destination the floor and the exception actions admit. Only a
   `forbid` has an effect: with no matching rule the destination stays reachable, so no permit is
@@ -327,15 +386,17 @@ agentbrowser policy-check act --effect transaction --hostname bank.example
 ```
 
 or `POST /v1/policy/check`, or the read-only `policy` MCP tool, or the SDK's
-`client.policyCheck()`. A `request` question is about port 443 unless you name another. Answers come by **enumeration, never DNS resolution**: an IP literal is
+`client.policyCheck()`. `connect` means the same as `request`, with either version. A `request` question is about port 443 unless you name another. Answers come by **enumeration, never DNS resolution**: an IP literal is
 classified and answered exactly as enforcement would answer it; a hostname passes the name-level
 rules (metadata names are floor-denied; `localhost` answers by name) and then gets one answer per
 class set — the public set is decided, and the loopback/private sets honestly answer
 *depends on the resolved address*. 
 An answer with `approval: "operator"` needs a person: AgentBrowser asks the operator when it happens, and they have
-the last word. `allowed` is what the rules say without them. It is set for page actions that need approval where
+the last word. `allowed` is what the rules say without them. It is set where a version 2 rule asks, for page actions that need approval where
 human approvals are on, for local addresses, downloads, service workers and cookie export that no rule speaks about
-in the `local` profile, and for every permitted cookie handoff. The check knows no session or page, so it cannot
+in the `local` profile, and for every permitted cookie handoff. In the
+`hosted` profile the check answers what it refuses, but not that a click is refused once a session may be signed in.
+The check knows no session or page, so it cannot
 see approvals already given, a session's own limits, that sessions with your sign-in ask about more, that `fetch`
 asks unless it only reads, or that an action which names no control asks when a rule holds back a named one.
 
@@ -360,7 +421,8 @@ agentbrowser operator policy-reload --admin-key-file policy-admin.key
   new one for that, or approve single requests where human approvals are on.
 - **A file that is not valid** changes nothing. The answer says what is wrong with it.
 - **Some things cannot be taken back** from an open session: a visible window, service workers, cookies it was given,
-  and an attached browser. `outdated` in the answer counts the sessions that still have them, and those that cannot
+  and an attached browser. `outdated` in the answer counts the sessions that still have them although a new
+  session could not, or only after you said yes, and those that cannot
   follow a new `maxResponseBytes`: only sessions that route their requests can. `egressEnforcement` in a session's
   details ends in `routed` for these. Close the others to end that.
 - **Connections** that the policy no longer allows are cut in sessions that use the

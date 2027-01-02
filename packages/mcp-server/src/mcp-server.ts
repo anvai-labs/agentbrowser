@@ -613,7 +613,7 @@ export function buildTools(
           action: {
             type: 'string',
             description:
-              'Optional: request, request.loopback, request.private, act, act.unattended, or a capability name. Absent returns the summary.',
+              'Optional: connect (or request), connect.loopback, connect.private, act, act.unattended, or a capability name. Absent returns the summary.',
           },
           target: { type: 'string', description: 'An IP literal or hostname; never resolved.' },
           port: {

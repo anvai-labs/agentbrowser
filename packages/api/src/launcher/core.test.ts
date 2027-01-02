@@ -47,6 +47,11 @@ describe('launcher arguments', () => {
     expect(parseLauncherArgs([])).toEqual({ kind: 'run' });
     expect(parseLauncherArgs(['policy', 'export'])).toEqual({ kind: 'policy-export' });
     expect(passedOn({ kind: 'policy-export' }, '/here')).toEqual(['policy', 'export']);
+    expect(passedOn(parseLauncherArgs(['policy', 'migrate', 'p.json']), '/here')).toEqual([
+      'policy',
+      'migrate',
+      resolve('/here', 'p.json'),
+    ]);
     expect(passedOn({ kind: 'config-check', path: 'a.json' }, resolve('/here'))).toEqual([
       'config',
       'check',

@@ -124,7 +124,7 @@ describe('the configuration file', () => {
     expect(env).toMatchObject({
       PORT: '5710',
       AGENTBROWSER_HOSTED: 'true',
-      AGENTBROWSER_PROFILE: '',
+      AGENTBROWSER_PROFILE: 'hosted',
       AGENTBROWSER_ALLOWED_HOSTS: 'a.example,b.example',
       AGENTBROWSER_EGRESS_GATEWAY: 'on',
       AGENTBROWSER_CHROMIUM_SANDBOX: '0',

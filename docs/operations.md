@@ -302,6 +302,21 @@ instead. You answer in the same places as above.
   If the page itself goes to another site meanwhile, AgentBrowser stops typing. The page may already have got a
   key that was on its way.
 
+#### The `hosted` profile
+
+`AGENTBROWSER_PROFILE=hosted` is for a service that others use. It includes `AGENTBROWSER_HOSTED=true`, needs
+`AGENTBROWSER_API_KEYS`, and makes the service refuse what the `local` profile would ask you about:
+
+| Refused | Unless |
+| --- | --- |
+| Downloads, service workers, reading the session's cookies | a rule in the policy file allows it. The default that `policy export` writes does not count. |
+| Attaching files to a page | an approval rule says what the action does |
+| Clicks, typing and changes where the session may be signed in | an approval rule says what the action does |
+| Actions that need an approval | an operator can answer, because `AGENTBROWSER_GRANTS_FILE` is set, or `AGENTBROWSER_OPERATOR_KEYS_FILE` for sessions that chose the detailed review. An API key cannot approve anything. |
+
+Refusals name the rule `profile.hosted`. Local and private addresses stay refused without a rule, as everywhere.
+`AGENTBROWSER_HOSTED=true` alone changes none of this.
+
 #### Durable application writes (T5 C4b)
 
 With the `AGENTBROWSER_JOURNAL_*` variables configured (see [Configuration](#configuration)),
@@ -588,7 +603,7 @@ the durable journal and of engagements open.
 - **Rules belong in the policy file.** The deprecated policy variables, and `AGENTBROWSER_EXTRACT_MAX_BYTES`, have no
   setting here.
 - `profile` is `local` or `hosted`. `local` is described [above](#starting-with-the-local-profile) and only works on a
-  loopback address; `hosted` is `AGENTBROWSER_HOSTED=true`.
+  loopback address; `hosted` is described [there too](#the-hosted-profile).
 - Lists are JSON lists and switches are `true` or `false`. Changes need a restart. Each variable is described
   in the table further down.
 - **Docker:** the image itself sets `HOST`, `PORT` and `AGENTBROWSER_ALLOW_UNAUTHENTICATED_BIND`. Leave these three out of
@@ -707,7 +722,7 @@ and `ClientOptions.apiKey`; the SDK does not read these environment variables.
 | `AGENTBROWSER_LOGIN_BROWSER` | service entrypoint | **Trusted operator configuration** (ADR-025): `1` enables the operator login browser and adds the WebRTC IP-handling flag to the shared headless pool's launches. Requires `AGENTBROWSER_OPERATOR_KEYS_FILE` (startup refuses otherwise); hosted deployments refuse the open route. See [use your login safely](use-your-login-safely.md). |
 | `AGENTBROWSER_OPERATOR_KEYS_FILE` | service | **Trusted operator configuration** (ADR-025): a file of `key:tenant` lines authenticating the human operator on operator routes only (login browser, non-act approvals, leases). Exactly one tenant, no overlap with API keys, and API keys must be configured — violations abort startup. The key is never an environment variable value; only its file path is. Keep the file readable by you alone (`chmod 600`); the service warns at startup when it is not. |
 | `AGENTBROWSER_EGRESS_GATEWAY` | service entrypoint | `on`: each launched Chromium session connects through its own gateway, which applies your network rules to every connection. WebSockets and server-sent events then work; see [Connections through a gateway](#connections-through-a-gateway). `off` or unset: requests are checked inside the browser, and WebSockets are closed. |
-| `AGENTBROWSER_PROFILE` | service | Optional, **trusted operator configuration**: `local` lets agents ask you to open loopback and private addresses that no rule covers. Only with a loopback `HOST`. See [letting agents ask for local addresses](#letting-agents-ask-for-local-addresses). Makes the keys and the grants file itself if you set none: see [starting with the `local` profile](#starting-with-the-local-profile). |
+| `AGENTBROWSER_PROFILE` | service | Optional, **trusted operator configuration**: `local` lets agents ask you to open loopback and private addresses that no rule covers. Only with a loopback `HOST`. See [letting agents ask for local addresses](#letting-agents-ask-for-local-addresses). Makes the keys and the grants file itself if you set none: see [starting with the `local` profile](#starting-with-the-local-profile). `hosted` refuses those and other risky things unless a rule allows them, for a service that others use: see [the `hosted` profile](#the-hosted-profile). |
 | `AGENTBROWSER_GRANTS_FILE` | service | Optional, **trusted operator configuration** (ADR-036): the absolute path of a file that records human decisions. Setting it means that an action needing approval is decided with an operator key, not by the agent. See [approving actions yourself](#approving-actions-yourself). Requires `AGENTBROWSER_OPERATOR_KEYS_FILE`. The service creates the file readable by you alone, and refuses to start if it is damaged, shared with other users, or in use by another server. Its folder must exist and be on a local disk. Needs Node.js 22.13 or later. |
 | `AGENTBROWSER_JOURNAL_DIR` | service | **Trusted operator configuration** (T5 C4b): an existing, private (`0700`), local directory for the durable operation journal's SQLite store. Set together with the other required variables below (`_ANCHOR_DIR`, `_KEY_FILE`, `_RESTORE_GENERATION`, `_ACCEPT_UNTIL`) or not at all; a partial set aborts startup. Without them, durable application execution is not offered and nothing changes. |
 | `AGENTBROWSER_JOURNAL_ANCHOR_DIR` | service | **Trusted operator configuration**: a separate existing, private, local directory for the journal's commit anchor. A layout the store refuses aborts startup; follow the [operator reconciliation procedure](spec/design/t5-operator-reconciliation.md), never edit the files. |
@@ -1785,6 +1800,7 @@ authority model and the acceptance fixture
 | Symptom | Likely cause / fix |
 | --- | --- |
 | Startup warns `/v1 is UNAUTHENTICATED` | `AGENTBROWSER_API_KEYS` unset — set `key:tenant` pairs before exposing the service. |
+| `PROTOCOL_MISMATCH` | The CLI, SDK or MCP server and the service come from releases that do not fit together. Update the side that the message names. Normally the service refuses before anything happens; if the message says that a write may have executed, check before repeating it. `agentbrowser health` shows the service's release. |
 | `404 SESSION_NOT_FOUND` for a session that existed | The session TTL/idle expired (4.4 h / 10 min defaults). Create a fresh session; seed cookies if continuity matters. |
 | `operator login-browser open` takes tens of seconds | Usually **endpoint-security software**: an antivirus/EDR *EndpointSecurity system extension* authorizing the process launch. Measured on one machine, branded Chrome under `brew services`: **23 s with such an extension active, 1.0 s with it disabled** — while the same launch from a shell was 1.1 s either way, so the penalty fell on the `launchd`-spawned child specifically. Check System Settings → General → Login Items & Extensions → Endpoint Security Extensions first. Profile size is not a factor (a 52 MB profile opened in 3.2 s, faster than a fresh one). The elapsed time is logged on every open, with a warning past 10 s; raise `AGENTBROWSER_LOGIN_LAUNCH_TIMEOUT_MS` if it approaches the budget, or set `AGENTBROWSER_PREFER_BUNDLED=1` for a lighter bundle. See [the login guide](use-your-login-safely.md#when-something-goes-wrong). |
 | The login-browser window opens but does not respond | First check the logged open time: if it hit `AGENTBROWSER_LOGIN_LAUNCH_TIMEOUT_MS`, the launch was aborted *after* Chrome drew its window, so nothing is driving it — raise the budget and reopen. Otherwise kill the Chrome, remove `SingletonLock`, `SingletonSocket` and `SingletonCookie` from the profile directory, and restart the service. |

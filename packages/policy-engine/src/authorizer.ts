@@ -109,6 +109,10 @@ export const isDefaultRefusal = ({ allowed, ruleMatched, rulesMatched }: PolicyD
 export const isDefaultCapability = ({ ruleMatched, rulesMatched }: PolicyDecision): boolean =>
   (rulesMatched ?? [ruleMatched]).every((rule) => rule === 'env.capability.default');
 
+/** Refused until the operator says yes, because a rule wants them asked (policy version 2). */
+export const asksOperator = ({ allowed, approval }: PolicyDecision): boolean =>
+  !allowed && approval === 'operator';
+
 /** NetworkPolicy's exception hook, answered by an Authorizer. */
 export function egressExceptionsOf(authorizer: Authorizer): EgressExceptions {
   return Object.freeze({
@@ -118,10 +122,12 @@ export function egressExceptionsOf(authorizer: Authorizer): EgressExceptions {
       authorizer.decide({ action: 'request.private', context }).allowed,
     allowRequest: (context: EgressExceptionContext) =>
       authorizer.decide({ action: 'request', context }).allowed,
-    unruled: (context: EgressExceptionContext) =>
-      context.addressClasses.every((type) => {
-        const decision = authorizer.decide({ action: `request.${type}`, context });
-        return decision.allowed || isDefaultRefusal(decision);
-      }),
+    mayAsk: (context: EgressExceptionContext, orUnruled: boolean) =>
+      (['request', ...context.addressClasses.map((type) => `request.${type}` as const)] as const)
+        .map((action) => authorizer.decide({ action, context }))
+        .every(
+          (decision) =>
+            decision.allowed || asksOperator(decision) || (orUnruled && isDefaultRefusal(decision))
+        ),
   });
 }

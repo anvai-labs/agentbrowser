@@ -44,8 +44,9 @@ export function parseLauncherArgs(argv: readonly string[]): LauncherArgs {
 /** Commands that the server answers and then ends: no browser to install, nothing to supervise. */
 export function passedOn(args: LauncherArgs, cwd: string): string[] | undefined {
   if (args.kind === 'policy-export') return ['policy', 'export'];
-  if (args.kind !== 'config-check') return undefined;
   // The server runs in another folder.
+  if (args.kind === 'policy-migrate') return ['policy', 'migrate', resolve(cwd, args.path)];
+  if (args.kind !== 'config-check') return undefined;
   return ['config', 'check', ...(args.path === undefined ? [] : [resolve(cwd, args.path)])];
 }
 

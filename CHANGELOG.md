@@ -9,6 +9,7 @@ built by `.github/workflows/release.yml` (binaries + server tarballs on GitHub R
 
 ### Fixed
 
+- **Stopping no longer waits for a refused live connection.** The service now closes its socket at once.
 - **A website can no longer fill the disk with an endless download.** Chromium now stops a file soon after it passes
   the session's limit. Before, its size was checked only once it was complete.
 - **The service stops at once** when a request was still running. Before, it could take 70 seconds more, with its
@@ -72,6 +73,15 @@ built by `.github/workflows/release.yml` (binaries + server tarballs on GitHub R
 
 ### Added
 
+- **A strict profile for shared services.** `AGENTBROWSER_PROFILE=hosted` refuses downloads, service workers, cookie
+  reads, file uploads and changes in signed-in sessions unless a rule allows them, and lets no agent approve itself. See
+  [the `hosted` profile](docs/operations.md#the-hosted-profile).
+- **Policy version 2: allow, ask or refuse.** A policy file can now refuse every site that it does not list, and can
+  have the operator asked about any action. `agentbrowser-server policy migrate` converts a version 1 file and checks
+  that both decide the same. Version 1 files keep working. See [version 2](docs/policy.md#version-2-allow-ask-or-refuse).
+- **A clear error when client and service do not fit together.** Both now say which protocol they speak. If they differ,
+  the service refuses with `PROTOCOL_MISMATCH` before anything happens. The client checks the answer too, and says which
+  side to update and whether a write may have run.
 - **The policy can change while the service runs.** Edit the policy file, then run `agentbrowser operator policy-reload`.
   New sessions get the new policy, and open ones must satisfy it as well, so they can only lose by it. This needs the
   operator key in the `local` profile, and the key in `AGENTBROWSER_POLICY_ADMIN_KEY_FILE` elsewhere. See

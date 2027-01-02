@@ -67,10 +67,11 @@ export interface EgressExceptions {
    */
   allowRequest?(context: EgressExceptionContext): boolean;
   /**
-   * Whether a loopback or private destination is refused only because no rule speaks
-   * about it, and not because one forbids it. Absent: assume that it is forbidden.
+   * Whether nothing forbids this destination, so that it is allowed once the operator says yes:
+   * a rule wants them asked, or with `orUnruled`, no rule speaks about a local address.
+   * Absent: assume that it is forbidden.
    */
-  unruled?(context: EgressExceptionContext): boolean;
+  mayAsk?(context: EgressExceptionContext, orUnruled: boolean): boolean;
   /** The most bytes that a response may have now. Undefined: what the options say. */
   responseLimit?(): number | undefined;
 }

@@ -8252,7 +8252,7 @@
                 "properties": {
                   "action": {
                     "type": "string",
-                    "description": "One of the seam actions: request, request.loopback, request.private, act, act.unattended, cdp.attach, downloads, serviceWorkers, cookie.seed, cookie.export, session.headed, cookie.handoff (whose context carries the domain)."
+                    "description": "One of the seam actions: connect (or request), connect.loopback, connect.private, act, act.unattended, cdp.attach, downloads, serviceWorkers, cookie.seed, cookie.export, session.headed, cookie.handoff (whose context carries the domain)."
                   },
                   "target": {
                     "type": "string",
@@ -10752,6 +10752,10 @@
                     "type": "string"
                   },
                   {
+                    "const": "PROTOCOL_MISMATCH",
+                    "type": "string"
+                  },
+                  {
                     "const": "INVALID_TENANT_ID",
                     "type": "string"
                   },
@@ -10935,6 +10939,10 @@
               },
               {
                 "const": "INVALID_REQUEST",
+                "type": "string"
+              },
+              {
+                "const": "PROTOCOL_MISMATCH",
                 "type": "string"
               },
               {
@@ -17056,6 +17064,10 @@
                   },
                   {
                     "const": "INVALID_REQUEST",
+                    "type": "string"
+                  },
+                  {
+                    "const": "PROTOCOL_MISMATCH",
                     "type": "string"
                   },
                   {

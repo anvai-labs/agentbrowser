@@ -1,5 +1,5 @@
 /**
- * ADR-036, `local` profile: what one session may do after the operator said yes once.
+ * ADR-036 and ADR-037: what one session may do after the operator said yes once.
  * Sites are origins that the service read from the browser or the request, never page text.
  */
 import type {
@@ -8,6 +8,7 @@ import type {
   GrantService,
   GrantSummary,
 } from '@agentbrowser/grants';
+import { HOSTED_RULE } from '@agentbrowser/policy-engine';
 import { clip, oneUse, plain } from './action-grants.js';
 import { askOperator, type Refusal } from './ask-operator.js';
 
@@ -33,12 +34,18 @@ const listed = (names: readonly string[], shown: number): string =>
     ...(names.length > shown ? [`${names.length - shown} more`] : []),
   ].join(', ');
 
+/** What to do about risky things that no rule speaks about: the `local` or the `hosted` profile. */
+export type OnRisk = 'ask' | 'refuse';
+
 export class SiteAccess {
   constructor(
-    private readonly grants: GrantService,
+    /** Absent where nobody can be asked. */
+    private readonly grants: GrantService | undefined,
     private readonly owner: SessionOwner,
     private readonly refuse: Refusal,
-    private signedIn: boolean
+    private signedIn: boolean,
+    /** For changes and uploads that no rule speaks about. */
+    readonly onRisk: OnRisk | undefined
   ) {}
 
   /** A password was, or may have been, typed. It can sign in to other sites too. */
@@ -49,6 +56,7 @@ export class SiteAccess {
   change(url: string): void {
     if (!this.signedIn) return;
     const site = siteOf(url);
+    this.refuseUnruled(`changing things on ${site}, where this session may be signed in`);
     this.need('change', site, {
       facts: `click, type and change things on ${site}, where this session may be signed in`,
     });
@@ -56,6 +64,7 @@ export class SiteAccess {
 
   upload(url: string, files: readonly string[]): void {
     const site = siteOf(url);
+    this.refuseUnruled(`attaching files to pages of ${site}`);
     const names = files.map((file) => file.split(/[\\/]/).at(-1) ?? '');
     this.need('upload', site, {
       facts: `attach files to pages of ${site}: now ${listed(names, 3)}, later any file that it may read`,
@@ -70,7 +79,7 @@ export class SiteAccess {
   /** Asked for each program, by its content. */
   program({ sha256: fingerprint, size }: { sha256: string; size: number }, name: string): void {
     const subject = this.subject('download.program', { kind: 'action', fingerprint });
-    if (this.grants.take(subject)) return;
+    if (this.grants?.take(subject)) return;
     const pageText = clip(plain(name), 200);
     this.ask(subject, 'this program', 'download it again', {
       facts: `keep a downloaded program: ${size} bytes, SHA-256 ${fingerprint}`,
@@ -85,9 +94,18 @@ export class SiteAccess {
     });
   }
 
+  private refuseUnruled(what: string): void {
+    if (this.onRisk === 'refuse')
+      throw this.refuse(
+        'POLICY_DENIED',
+        `The hosted profile refuses ${what}, unless an approval rule says what the action does.`,
+        { rule: HOSTED_RULE, review: undefined }
+      );
+  }
+
   private need(action: string, site: string, summary: GrantSummary): void {
     const subject = this.subject(action, { kind: 'site', site });
-    if (!this.grants.find(subject))
+    if (!this.grants?.find(subject))
       this.ask(subject, 'this', 'send only this request or step again', summary);
   }
 
@@ -96,6 +114,7 @@ export class SiteAccess {
   }
 
   private ask(subject: AccessSubject, what: string, again: string, summary: GrantSummary): never {
+    if (!this.grants) throw this.refuse('POLICY_DENIED', `Nobody can approve ${what}.`, {});
     return askOperator(this.grants, subject, { summary, what, again, refuse: this.refuse });
   }
 }
@@ -185,10 +204,32 @@ export const mayArriveSignedIn = (request: {
   request.cdpAttach === true ||
   request.controlMode === 'delegated';
 
-/** Service workers can only be allowed when a session is made, so each new session asks. */
-export function serviceWorkers(
+/** What a session can only get when it is made, as the operator reads it. */
+const AT_CREATION = {
+  serviceWorkers: {
+    facts: 'open one new session in which sites may run service workers, outside some checks',
+    what: 'service workers',
+  },
+  'cdp.attach': {
+    facts: 'open one new session in your own browser, with everything that it is signed in to',
+    what: 'attaching to their browser',
+  },
+  'cookie.seed': {
+    facts: 'open one new session with cookies that the agent brings along',
+    what: 'a session with cookies',
+  },
+  'session.headed': {
+    facts: 'open one new session with a visible browser window',
+    what: 'a visible window',
+  },
+} as const;
+export type CreationQuestion = keyof typeof AT_CREATION;
+
+/** Each new session asks again. */
+export function askForNewSession(
   grants: GrantService,
   owner: Omit<SessionOwner, 'sessionId'>,
+  action: CreationQuestion,
   refuse: Refusal,
   /** `take` uses the approval up. Call it once the session exists. */
   how: 'find' | 'take'
@@ -196,15 +237,14 @@ export function serviceWorkers(
   const subject: AccessSubject = {
     ...owner,
     sessionId: NEW_SESSION,
-    action: 'serviceWorkers',
-    resource: { kind: 'action', fingerprint: 'service workers' },
+    action,
+    resource: { kind: 'action', fingerprint: action },
   };
   if (grants[how](subject)) return;
+  const { facts, what } = AT_CREATION[action];
   askOperator(grants, subject, {
-    summary: {
-      facts: 'open one new session in which sites may run service workers, outside some checks',
-    },
-    what: 'service workers',
+    summary: { facts },
+    what,
     again: 'create the session again',
     refuse,
   });

@@ -33,7 +33,7 @@ it('counts a forbid whatever it is called, and next to an exported default', () 
       defaultTenant: 'local',
       document: { ...exported, policies },
     });
-    expect(egressExceptionsOf(authorizer).unruled?.(at('loopback'))).toBe(false);
+    expect(egressExceptionsOf(authorizer).mayAsk?.(at('loopback'), true)).toBe(false);
   }
 });
 
@@ -41,7 +41,7 @@ it('tells a missing rule from a rule that forbids', () => {
   const unruled = (
     authorizer: CedarAuthorizer | LegacyAuthorizer,
     context: EgressExceptionContext
-  ) => egressExceptionsOf(authorizer).unruled?.(context);
+  ) => egressExceptionsOf(authorizer).mayAsk?.(context, true);
   const other = 'permit(principal, action == AgentBrowser::Action::"downloads", resource);';
   const forbid = (action: string) =>
     `forbid(principal, action == AgentBrowser::Action::"${action}", resource);`;

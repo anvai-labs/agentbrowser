@@ -2,14 +2,18 @@ import { createHash } from 'node:crypto';
 import type { ActionRiskClassification, RuledControl } from '@agentbrowser/core';
 import {
   CEDAR_SCHEMA,
+  CEDAR_SCHEMA_V2,
+  CEDAR_SCHEMA_V2_VERSION,
   CEDAR_SCHEMA_VERSION,
   type PolicyDecision,
   type PolicyDocument,
+  type PolicyDocumentV2,
 } from '@agentbrowser/protocol';
 import * as cedar from '@cedar-policy/cedar-wasm/nodejs';
 import {
   type AuthorizationRequest,
   type Authorizer,
+  asksOperator,
   type EgressAuthorizationRequest,
   REQUEST_NOT_FORBIDDEN,
   type RequestAuthorizationRequest,
@@ -54,6 +58,37 @@ const DENY_DEFAULT: PolicyDecision = Object.freeze({
   ruleMatched: 'default.deny',
 });
 
+/** Not a `default.deny`: the operator chose this, so nobody is asked about it. */
+const DENY_UNLISTED: PolicyDecision = Object.freeze({
+  allowed: false,
+  reason: 'no rule lists this site, and the policy refuses unlisted sites',
+  ruleMatched: 'default.unlisted-site',
+});
+
+const SCHEMAS = {
+  'agentbrowser-policy/v1': { name: CEDAR_SCHEMA_VERSION, text: CEDAR_SCHEMA },
+  'agentbrowser-policy/v2': { name: CEDAR_SCHEMA_V2_VERSION, text: CEDAR_SCHEMA_V2 },
+};
+
+/** What version 2 calls the questions about a destination. */
+const CONNECT = {
+  request: 'connect',
+  'request.loopback': 'connect.loopback',
+  'request.private': 'connect.private',
+} as const;
+
+const isForbidden = (decision: PolicyDecision): boolean =>
+  !decision.allowed && decision !== DENY_DEFAULT;
+
+const needsOperator = (by: PolicyDecision): PolicyDecision => ({
+  allowed: false,
+  reason: 'the operator decides about this',
+  approval: 'operator',
+  // A yes that nobody completed, or the rule that holds it back.
+  ruleMatched: by.ruleMatched ?? 'default.ask',
+  ...(by.rulesMatched ? { rulesMatched: by.rulesMatched } : {}),
+});
+
 export interface CedarAuthorizerOptions {
   /** The parsed, structurally valid document to load. */
   document: PolicyDocument;
@@ -73,6 +108,9 @@ export class CedarAuthorizer implements Authorizer {
   /** Policies annotated @internal: reported as operator.policy, no reason. */
   private readonly internalIds = new Set<string>();
   private readonly staticPolicies: Record<string, string>;
+  private readonly schemaName: string;
+  /** Set for version 2, where every action has its `.unattended`. */
+  private readonly unlistedSites: PolicyDocumentV2['unlistedSites'] | undefined;
   private trapReason: string | undefined;
   readonly ruledControls: readonly RuledControl[];
 
@@ -80,6 +118,10 @@ export class CedarAuthorizer implements Authorizer {
     const { document } = options;
     this.defaultTenant = options.defaultTenant ?? 'local';
     this.version = documentVersion(document);
+    const schemaSource = SCHEMAS[document.version] ?? SCHEMAS['agentbrowser-policy/v1'];
+    this.schemaName = schemaSource.name;
+    this.unlistedSites =
+      document.version === 'agentbrowser-policy/v2' ? document.unlistedSites : undefined;
     this.policySetId = `set:${this.version}`;
     this.rules = new Map(document.policies.map((policy) => [policy.key, policy.ruleId]));
     this.staticPolicies = Object.fromEntries(
@@ -99,7 +141,7 @@ export class CedarAuthorizer implements Authorizer {
 
     // Strict validation first: success with validation errors is a refusal.
     const validated = cedar.validate({
-      schema: CEDAR_SCHEMA,
+      schema: schemaSource.text,
       policies: { staticPolicies: this.staticPolicies },
       validationSettings: { mode: 'strict' },
     });
@@ -142,7 +184,7 @@ export class CedarAuthorizer implements Authorizer {
       }
     }
     this.ruledControls = controls;
-    const schema = cedar.preparseSchema(CEDAR_SCHEMA_VERSION, CEDAR_SCHEMA);
+    const schema = cedar.preparseSchema(schemaSource.name, schemaSource.text);
     const set = cedar.preparsePolicySet(this.policySetId, {
       staticPolicies: this.staticPolicies,
     });
@@ -170,6 +212,10 @@ export class CedarAuthorizer implements Authorizer {
         case 'request.private':
           return this.decidePrivate(request);
         case 'request.loopback':
+          return this.askBoth(
+            this.unlistedSites === undefined ? request.action : CONNECT[request.action],
+            contextFor(request)
+          );
         case 'act':
         case 'act.unattended':
         case 'cdp.attach':
@@ -179,7 +225,7 @@ export class CedarAuthorizer implements Authorizer {
         case 'cookie.export':
         case 'session.headed':
         case 'cookie.handoff':
-          return this.ask(request.action, contextFor(request));
+          return this.askBoth(request.action, contextFor(request));
       }
     } catch (error) {
       return this.trapped((error as Error).message);
@@ -188,8 +234,52 @@ export class CedarAuthorizer implements Authorizer {
 
   /** Only a deciding forbid refuses; "no policy permits this" leaves egress open. */
   private decideRequest(request: RequestAuthorizationRequest): PolicyDecision {
-    const answer = this.ask(request.action, contextFor(request));
+    const context = contextFor(request);
+    if (this.unlistedSites !== undefined)
+      return this.decideConnect(
+        context,
+        // An address here or in the local network needed a rule of its own to get this far.
+        request.context.addressClasses.length > 0 ? 'allow' : this.unlistedSites
+      );
+    const answer = this.ask(request.action, context);
     return answer === DENY_DEFAULT ? REQUEST_NOT_FORBIDDEN : answer;
+  }
+
+  /** Version 2: a rule's answer, or `unlisted` where none speaks about the destination. */
+  private decideConnect(
+    context: cedar.Context,
+    unlisted: PolicyDocumentV2['unlistedSites']
+  ): PolicyDecision {
+    const attended = this.ask('connect', context);
+    if (attended !== DENY_DEFAULT) return this.orOperator('connect', attended, context);
+    if (unlisted === 'deny') return DENY_UNLISTED;
+    const unattended = this.ask('connect.unattended', context);
+    if (isForbidden(unattended)) return this.heldBack(unattended);
+    return unlisted === 'allow' ? REQUEST_NOT_FORBIDDEN : needsOperator(DENY_UNLISTED);
+  }
+
+  /** One question, and in version 2 also whether it may happen without the operator. */
+  private askBoth(action: string, context: cedar.Context): PolicyDecision {
+    const attended = this.ask(action, context);
+    const single =
+      this.unlistedSites === undefined || action.startsWith('act') || action === 'cookie.handoff';
+    return single ? attended : this.orOperator(action, attended, context);
+  }
+
+  private orOperator(
+    action: string,
+    attended: PolicyDecision,
+    context: cedar.Context
+  ): PolicyDecision {
+    if (!attended.allowed) return attended;
+    const unattended = this.ask(`${action}.unattended`, context);
+    if (unattended.allowed) return attended;
+    return this.heldBack(isForbidden(unattended) ? unattended : attended);
+  }
+
+  /** A failed engine stays a refusal. Nobody can lift that. */
+  private heldBack(by: PolicyDecision): PolicyDecision {
+    return by === DENY_ENGINE ? by : needsOperator(by);
   }
 
   private decidePrivate(request: EgressAuthorizationRequest): PolicyDecision {
@@ -199,20 +289,23 @@ export class CedarAuthorizer implements Authorizer {
       return { allowed: true, reason: 'no private sources', ruleMatched: 'env.allowed-cidrs' };
     }
     let covered = true;
+    let asked: PolicyDecision | undefined;
     let decision: PolicyDecision = DENY_DEFAULT;
+    const action = this.unlistedSites === undefined ? request.action : CONNECT[request.action];
     for (const source of privateSources) {
       // Family-mismatched sources are refused (BlockList answers false).
       const address = normalizeSourceForCedar(source.address, source.type);
-      const answer = this.ask('request.private', {
+      const answer = this.askBoth(action, {
         ...contextFor(request),
         ip: { __extn: { fn: 'ip', arg: address } },
       });
+      if (asksOperator(answer)) asked ??= answer;
       // A forbid on any source is the answer, whatever the other sources say.
-      if (!answer.allowed && answer !== DENY_DEFAULT) return answer;
-      covered = covered && answer.allowed;
+      else if (isForbidden(answer)) return answer;
+      else covered = covered && answer.allowed;
       decision = answer;
     }
-    return covered ? decision : DENY_DEFAULT;
+    return covered ? (asked ?? decision) : DENY_DEFAULT;
   }
 
   private ask(action: string, context: cedar.Context): PolicyDecision {
@@ -225,7 +318,7 @@ export class CedarAuthorizer implements Authorizer {
       action: { type: 'AgentBrowser::Action', id: action },
       resource: { type: 'AgentBrowser::Host', id: 'default' },
       context,
-      preparsedSchemaName: CEDAR_SCHEMA_VERSION,
+      preparsedSchemaName: this.schemaName,
       preparsedPolicySetId: this.policySetId,
       validateRequest: true,
       entities: [
@@ -377,7 +470,9 @@ export function documentVersion(document: PolicyDocument): string {
   const canonical = JSON.stringify({
     version: document.version,
     ...(document.baseline !== undefined ? { baseline: document.baseline } : {}),
-    unknownRisk: document.unknownRisk,
+    ...(document.version === 'agentbrowser-policy/v2'
+      ? { unlistedSites: document.unlistedSites }
+      : { unknownRisk: document.unknownRisk }),
     approvalRules: document.approvalRules,
     policies: document.policies.map((policy) => [policy.key, policy.ruleId, policy.cedar]),
   });

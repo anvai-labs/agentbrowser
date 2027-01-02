@@ -1,6 +1,6 @@
 import { isIP } from 'node:net';
 import { type ActionRiskRule, validateActionRiskRules } from '@agentbrowser/core';
-import type { ExportedApprovalRule, PolicyDocument } from '@agentbrowser/protocol';
+import type { ExportedApprovalRule, PolicyDocumentV1 } from '@agentbrowser/protocol';
 
 /**
  * TD-BROWSER-15 phase 3: turn today's environment configuration into a Cedar
@@ -226,7 +226,7 @@ export function policyDocumentFromEnvironment(
     AGENTBROWSER_APPROVAL_POLICY?: string | undefined;
     AGENTBROWSER_MAX_RESPONSE_BYTES?: string | undefined;
   } = process.env
-): PolicyDocument {
+): PolicyDocumentV1 {
   const raw = env.AGENTBROWSER_ALLOWED_CIDRS?.trim() ?? '';
   const parsed =
     env.AGENTBROWSER_APPROVAL_POLICY !== undefined
@@ -258,7 +258,7 @@ export function policyDocumentFromEnvironment(
 }
 
 /** A document ready for `policy export`: the set plus the config it came from. */
-export function policyDocumentFromLegacyConfig(config: CedarGenerationConfig): PolicyDocument {
+export function policyDocumentFromLegacyConfig(config: CedarGenerationConfig): PolicyDocumentV1 {
   const approvalRules: ExportedApprovalRule[] = (config.rules ?? []).map((rule) => ({
     ...('id' in rule && rule.id !== undefined ? { id: rule.id } : {}),
     effect: rule.effect,

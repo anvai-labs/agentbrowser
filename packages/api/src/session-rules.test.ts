@@ -92,6 +92,17 @@ it('counts a sign-in that could not be copied any more, and a limit nobody can a
   expect(rules.outdated).toEqual(['cookie.handoff', 'maxResponseBytes']);
 });
 
+it('counts what a new session would have to ask for, unless the operator said yes', () => {
+  const editions = new PolicyEditions(edition('a', [rule('permit', 'session.headed')]), false);
+  const rules = editions.begin(undefined);
+  rules.granted.add('session.headed');
+  const decide = () => ({ allowed: false, approval: 'operator' as const, reason: 'ask' });
+  const asking = { ...edition('b'), authorizer: { version: 'b', decide } };
+  expect(editions.replace(asking).outdated).toEqual({ 'session.headed': 1 });
+  rules.approved.add('session.headed');
+  expect(rules.outdated).toEqual([]);
+});
+
 it('asks again about an address after a change', async () => {
   const permit = rule('permit', 'request.loopback');
   const editions = new PolicyEditions(edition('a', [permit]), false);
