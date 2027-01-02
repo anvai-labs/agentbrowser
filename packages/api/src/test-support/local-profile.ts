@@ -57,7 +57,6 @@ export function useLocalProfile() {
     await rm(local.dir, { recursive: true, force: true });
   }, 60_000);
 
-  /** A direct download tries only the first address of a name, so sites listen on that one. */
   const serve = async (answer: RequestListener) => {
     const server = createServer(answer);
     await new Promise<void>((resolve) => server.listen(0, 'localhost', resolve));
