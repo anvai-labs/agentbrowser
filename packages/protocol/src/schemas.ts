@@ -573,6 +573,8 @@ export const EngineCapabilitiesSchema = Type.Object({
   coordinateInput: Type.Optional(Type.Boolean()),
   /** ADR-030: scoped origin-context API probes (prepareFetch + fetch action). */
   pageFetch: Type.Optional(Type.Boolean()),
+  /** Can make sure that an action works the named control and no other. */
+  exactTarget: Type.Optional(Type.Boolean()),
   supportsScreenshots: Type.Boolean(),
   supportsPdf: Type.Boolean(),
   supportsDownloads: Type.Boolean(),

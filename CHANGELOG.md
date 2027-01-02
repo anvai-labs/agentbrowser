@@ -9,6 +9,11 @@ built by `.github/workflows/release.yml` (binaries + server tarballs on GitHub R
 
 ### Fixed
 
+- **Rules for a control by `name` or `role` also cover ways around it.** A click near its text, Enter in its form, a
+  key without a target, or a click on something around it used to run as an action that no rule knew. On sites and for
+  actions that such a rule matches, these now get the strictest answer the rule could give, and a named control is the
+  only one that an action can work. Name the element by its ref, and choose drop-down options by their text. Nothing
+  changes without such rules. See [the approval policy](docs/operations.md#operator-approval-policy).
 - **Actions after a cookie handoff can be approved.** With `AGENTBROWSER_GRANTS_FILE` set, they ask the operator
   like other actions. Before, a session without a controller had nobody who could approve them.
 - **With `AGENTBROWSER_GRANTS_FILE` set, a cookie handoff asks like every other approval.** The refusal has a

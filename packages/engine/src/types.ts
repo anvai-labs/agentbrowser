@@ -352,9 +352,10 @@ export interface EngineAction {
   onOrigin?: string;
   /**
    * Press, type or choose only in the target itself: never in a control within, around or over it.
+   * With `'name'`, one with the same visible name in or around it is fine too.
    * Refuses with reason `exact_target`, and `started: false` while the page has received nothing.
    */
-  exactTarget?: boolean;
+  exactTarget?: true | 'name';
   [key: string]: unknown;
 }
 

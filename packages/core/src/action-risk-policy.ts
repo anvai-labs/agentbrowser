@@ -12,6 +12,11 @@ export interface ActionRiskRule {
   effect: ActionEffectType;
   decision?: ApprovalMode;
 }
+/** An example of a control that some rule treats differently; empty where the rule does not care. */
+export interface RuledControl {
+  readonly role: string;
+  readonly name: string;
+}
 export interface ActionRiskPolicyOptions {
   /** Exact, operator-owned matches; first matching rule wins. No page-provided rules. */
   rules?: readonly ActionRiskRule[];
@@ -147,6 +152,13 @@ export class ActionRiskPolicy {
   /** Whether any operator rule marks actions with this effect. Real browsers never report one. */
   marks(effect: ActionEffectType): boolean {
     return this.rules.some((rule) => rule.effect === effect);
+  }
+
+  /** The controls that rules single out. */
+  get ruledControls(): readonly RuledControl[] {
+    return this.rules
+      .filter(({ name, role }) => name !== undefined || role !== undefined)
+      .map(({ name = '', role = '' }) => ({ name, role }));
   }
 
   /** First-match classification: the effect and the matching rule, without an outcome. */

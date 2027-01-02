@@ -12234,6 +12234,9 @@
                   "pageFetch": {
                     "type": "boolean"
                   },
+                  "exactTarget": {
+                    "type": "boolean"
+                  },
                   "supportsScreenshots": {
                     "type": "boolean"
                   },
@@ -12464,6 +12467,9 @@
               "pageFetch": {
                 "type": "boolean"
               },
+              "exactTarget": {
+                "type": "boolean"
+              },
               "supportsScreenshots": {
                 "type": "boolean"
               },
@@ -12666,6 +12672,9 @@
             "type": "boolean"
           },
           "pageFetch": {
+            "type": "boolean"
+          },
+          "exactTarget": {
             "type": "boolean"
           },
           "supportsScreenshots": {

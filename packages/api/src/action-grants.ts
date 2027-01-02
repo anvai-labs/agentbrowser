@@ -13,6 +13,8 @@ export interface ActionToDescribe {
   readonly element?: { readonly role?: string; readonly name?: string } | undefined;
   /** The session holds the operator's own sign-in. */
   readonly asOperator?: boolean;
+  /** It does not say which control it works, or one press can work several. */
+  readonly mayReachOthers?: boolean;
   /** Removes registered secrets. Applied before anything is shortened. */
   readonly redact: (text: string) => string;
   /** Whether a value names a stored secret that will be used in its place. */
@@ -105,6 +107,7 @@ export function describeAction(input: ActionToDescribe): GrantSummary {
   if (names.size > 0) details.push(`${names.size} more settings that AgentBrowser does not know`);
   if (action === 'press' && target === undefined)
     details.push('goes to whatever has the focus at that moment');
+  if (input.mayReachOthers) details.push('may reach another control that your rules hold back');
   if (given.at !== undefined) details.push('hits whatever is there at that moment');
   const who = input.asOperator ? ', signed in as you' : '';
   const facts = [`${action} (${effect}) on ${place(url, redact)}${who}`, details.join(', ')];

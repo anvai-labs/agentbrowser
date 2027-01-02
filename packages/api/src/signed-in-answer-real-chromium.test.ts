@@ -161,8 +161,8 @@ it.each([
 );
 
 it.each([
-  ['click', '<div role="radio" aria-label="Plan"><label>Plan</label></div>', {}],
-  ['click', '<button aria-label="Plan"><span tabindex="0">Plan</span></button>', {}],
+  ['click', '<div role="radio" aria-label="Plan"><label>Other</label></div>', {}],
+  ['click', '<button aria-label="Plan"><span tabindex="0">Other</span></button>', {}],
   [
     'typeText',
     '<div role="textbox" aria-label="Plan"><p contenteditable>x</p></div>',
@@ -172,11 +172,6 @@ it.each([
     'select',
     '<select aria-label="Plan"><option value="a">One</option></select>',
     { values: ['a'] },
-  ],
-  [
-    'select',
-    '<select aria-label="Plan"><option>Pay now</option></select>',
-    { values: ['Pay now'] },
   ],
 ])(
   'asks for a %s alone where one yes does not fit',

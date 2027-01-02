@@ -71,6 +71,7 @@ import {
   SiteAccess,
   serviceWorkers,
   takesTurn,
+  worksControls,
 } from './site-access.js';
 /**
  * AgentBrowserService - the composition root
@@ -129,13 +130,16 @@ import type {
 } from '@agentbrowser/core';
 import {
   ActionExecutor,
+  type ActionRiskClassification,
   ActionRiskPolicy,
   type ActionRiskPolicyOptions,
   ApprovalError,
   ApprovalGate,
+  type ApprovalMode,
   type ApprovalToken,
   ArtifactStore,
   assertCookieRequestSize,
+  BoundedCache,
   budgetObservation,
   canonicalJson,
   covers,
@@ -146,6 +150,7 @@ import {
   ObservationNormalizer,
   projectionActive,
   projectObservation,
+  type RuledControl,
   SecretManager,
   SessionCoordinator,
   SessionState,
@@ -193,6 +198,7 @@ import {
   type Authorizer,
   approvalModeOf,
   type CapabilityAction,
+  combineControls,
   LegacyAuthorizer,
   policyCheck,
   TenantBindingAuthorizer,
@@ -1065,6 +1071,10 @@ export class AgentBrowserService {
    */
   private readonly webSocketPolicyDefaultDeny = true;
   private readonly actionRiskPolicy: ActionRiskPolicy;
+  private readonly ruledControls: readonly RuledControl[];
+  private readonly controlDecisions = new BoundedCache<string, ControlDecision[]>({
+    maxEntries: 256,
+  });
   /** TD-BROWSER-15: operator decisions go through one seam; legacy until a policy file. */
   private readonly authorizer: Authorizer;
   private readonly pages = new Map<string, PageContext>();
@@ -1177,6 +1187,10 @@ export class AgentBrowserService {
     this.authorizer =
       deps.authorizer ??
       new LegacyAuthorizer({ unknownRisk: this.actionRiskPolicy.unknownRiskMode });
+    this.ruledControls = combineControls([
+      ...this.actionRiskPolicy.ruledControls,
+      ...(this.authorizer.ruledControls ?? []),
+    ]);
     this.engine = deps.engine;
     for (const [name, engine] of Object.entries(deps.engines ?? {})) {
       this.engines.set(name, engine);
@@ -6509,7 +6523,8 @@ export class AgentBrowserService {
         // The page has received nothing. One answer for the site does not fit this control, so ask
         // for this action alone.
         await this.prepareApproval(sessionId, pageId, page, request, identity, span, {
-          exactTarget: false,
+          askAlone: true,
+          refusal: result.error.message,
         });
       }
       if (result.error) {
@@ -8146,6 +8161,95 @@ export class AgentBrowserService {
     this.logger?.info('lease.exhausted', { sessionId, reason, maxActions: lease.maxActions });
   }
 
+  /** What the rules and the session's own policy say about this action on such a control. */
+  private decideControl(
+    sessionId: string,
+    action: string,
+    url: string,
+    control: RuledControl
+  ): ControlDecision {
+    return this.tightened(sessionId, this.ruleOn(sessionId, action, url, control));
+  }
+
+  private ruleOn(
+    sessionId: string,
+    action: string,
+    url: string,
+    control: RuledControl
+  ): ControlDecision {
+    const element = { ref: '', visible: true, enabled: true, ...control };
+    const classification = this.actionRiskPolicy.classify({ action, url, element });
+    const decision = approvalModeOf(this.approvalAuthorizerFor(sessionId), classification);
+    return { risk: classification.effect, decision };
+  }
+
+  private tightened(sessionId: string, { risk, decision }: ControlDecision): ControlDecision {
+    const own = this.sessionApprovalPolicies.get(sessionId);
+    return { risk, decision: tightenApprovalMode(risk, decision, own) };
+  }
+
+  /** The different answers for the controls that rules single out. They last as long as the rules. */
+  private controlsHeldAt(sessionId: string, action: string, url: string): ControlDecision[] {
+    if (this.ruledControls.length === 0) return [];
+    const tenant = this.coordinator.inspect(sessionId)?.context.metadata.tenantId ?? '';
+    const key = JSON.stringify([tenant, action, hostOf(url)]);
+    let found = this.controlDecisions.get(key);
+    if (!found) {
+      const answers = this.ruledControls.map((control) =>
+        this.ruleOn(sessionId, action, url, control)
+      );
+      found = [...new Map(answers.map((answer) => [JSON.stringify(answer), answer])).values()];
+      this.controlDecisions.set(key, found);
+    }
+    return found.map((answer) => this.tightened(sessionId, answer));
+  }
+
+  /** The strictest of the answers that hold an action back. */
+  private strictest(
+    found: readonly ControlDecision[],
+    marked: boolean
+  ): ControlDecision | undefined {
+    return found
+      .filter((answer) => weightOf(answer, marked) > 0)
+      .sort((a, b) => weightOf(b, marked) - weightOf(a, marked))[0];
+  }
+
+  /** Whether a link in a tab, say, may be worked as the tab: not if a rule tells the two apart. */
+  private exactness(
+    sessionId: string,
+    action: string,
+    url: string,
+    element: PageElement | undefined
+  ): true | 'name' {
+    const as = (role: string) =>
+      weightOf(
+        this.decideControl(sessionId, action, url, { role, name: element?.name ?? '' }),
+        true
+      );
+    const own = as(element?.role ?? '');
+    const roles = new Set(this.ruledControls.map(({ role }) => role));
+    return [...roles].some((role) => as(role) > own) ? true : 'name';
+  }
+
+  /** Whether a human or a token has already answered exactly this question. */
+  private async isAnswered<T extends Parameters<ApprovalGate['fingerprint']>[0]>(
+    sessionId: string,
+    { approvalToken }: ServiceActRequest,
+    reviewed: boolean,
+    asked: T,
+    grantFor: (grants: GrantService, asked: T) => { given(): boolean }
+  ): Promise<boolean> {
+    if (this.grants && !reviewed) return grantFor(this.grants, asked).given();
+    if (approvalToken === undefined) return false;
+    return reviewed
+      ? this.approvalGate.validateReviewedApproval(
+          approvalToken,
+          reviewedForm(asked),
+          this.reviewContext(sessionId)
+        )
+      : this.approvalGate.validateApprovalToken(approvalToken, asked);
+  }
+
   /** An option is known to the rules by its own text. */
   private isOrdinaryHere(
     sessionId: string,
@@ -8153,14 +8257,12 @@ export class AgentBrowserService {
     element: PageElement | undefined,
     url: string
   ): boolean {
-    const held = (name: string) =>
+    const held = (option: RuledControl) =>
       ['click', 'select'].some((action) => {
-        const option = { ref: '', role: 'option', name, visible: true, enabled: true };
-        const choice = this.actionRiskPolicy.classify({ action, url, element: option });
-        const mode = approvalModeOf(this.approvalAuthorizerFor(sessionId), choice);
-        return mode !== 'allow' || isHighRiskEffect(choice.effect);
+        const { risk, decision } = this.decideControl(sessionId, action, url, option);
+        return decision !== 'allow' || isHighRiskEffect(risk);
       });
-    return isOrdinary(request, element) && !(request.values ?? []).some(held);
+    return isOrdinary(request, element) && !optionsOf(request).some(held);
   }
 
   private answersPerSite(sessionId: string): boolean {
@@ -8717,7 +8819,7 @@ export class AgentBrowserService {
         : undefined;
     const unsafeProbe =
       probeMethod !== undefined && !['GET', 'HEAD', 'OPTIONS'].includes(probeMethod);
-    const risk = coordinate
+    let risk = coordinate
       ? 'transaction'
       : probeMethod !== undefined
         ? unsafeProbe
@@ -8729,14 +8831,110 @@ export class AgentBrowserService {
       approvalModeOf(this.approvalAuthorizerFor(sessionId), { ...classification, effect: risk }),
       this.sessionApprovalPolicies.get(sessionId)
     );
-    // Preserve an existing deny before applying the stricter exact-consent floor.
-    if ((coordinate || unsafeProbe) && decision !== 'deny') {
-      const floorDecision = tightenApprovalMode(
-        risk,
-        approvalModeOf(this.approvalAuthorizerFor(sessionId), { ...classification, effect: risk }),
-        this.sessionApprovalPolicies.get(sessionId)
-      );
-      decision = floorDecision === 'deny' ? 'deny' : 'required';
+    if ((coordinate || unsafeProbe) && decision === 'allow') decision = 'required';
+    const marked = this.sessionCredentialSources.get(sessionId) === 'operator';
+    let uncertain = false;
+    const askedFor = (effect: typeof risk, boundTo = identity) => {
+      const decoded = decodeWireAction(request);
+      if (!decoded.ok) throw new ServiceError('INVALID_REQUEST', 'Invalid approval action');
+      return {
+        sessionId,
+        action: {
+          type: request.action,
+          effect,
+          ...(ref !== undefined ? { target: { ref } } : {}),
+          pageId,
+          revision: page.revision,
+          url: currentUrl,
+          ...(boundTo !== undefined ? { identity: boundTo } : {}),
+          parameters: { ...decoded.value },
+          ...(request.value !== undefined ? { value: request.value } : {}),
+          // An answer to one question is none to the other.
+          ...(uncertain ? { mayReachOthers: true } : {}),
+        },
+      };
+    };
+    const grantFor = (grants: GrantService, asked: ReturnType<typeof askedFor>) =>
+      actionGrant(grants, {
+        tenant: this.coordinator.inspect(sessionId)?.context.metadata.tenantId ?? '',
+        sessionId,
+        chain: this.policyVersion ?? 'legacy',
+        fingerprint: this.approvalGate.fingerprint(asked),
+        summary: describeAction({
+          action: request.action,
+          effect: asked.action.effect,
+          url: currentUrl,
+          parameters: asked.action.parameters,
+          element,
+          asOperator: marked,
+          mayReachOthers: uncertain,
+          redact: (text) => this.secretManager.redactScoped(text, sessionId),
+          isSecret: (value) => this.secretManager.isReference(value),
+        }),
+        refuse: (code, message, details) => {
+          if (span)
+            this.tracer?.addEvent(span, 'approval.required', { effect: asked.action.effect, ref });
+          return new ServiceError(code, message, false, {
+            ...details,
+            effect: asked.action.effect,
+            ref,
+            review: 'operator',
+          });
+        },
+      });
+
+    // A session that chose the detailed review keeps it. One that needs review only because it
+    // holds the operator's sign-in may have no controller who could give it.
+    const reviewed =
+      this.sessionApprovalPolicies.get(sessionId)?.review === 'operator' ||
+      (!this.grants && this.usesOperatorReview(sessionId));
+    const option = this.strictest(
+      optionsOf(request).map((found) =>
+        this.decideControl(sessionId, request.action, currentUrl, found)
+      ),
+      marked
+    );
+    if (option && weightOf(option, marked) > weightOf({ risk, decision }, marked))
+      ({ risk, decision } = option);
+    // A rule about one control must not be passed by an action that may work it without naming it.
+    const held = worksControls(request)
+      ? this.strictest(this.controlsHeldAt(sessionId, request.action, currentUrl), marked)
+      : undefined;
+    if (held && decision !== 'deny') {
+      const { exactTarget } = await this.requireSession(sessionId).engine.capabilities();
+      const named = element !== undefined && !coordinate;
+      const now = { risk, decision };
+      const worst = weightOf(held, marked) > weightOf(now, marked) ? held : now;
+      // An engine without that ability is trusted to work what was named, as it always was.
+      uncertain = !named;
+      if (named && exactTarget) {
+        uncertain = true;
+        // Only an answer to the question that said so lets it reach others.
+        uncertain =
+          limits.askAlone ||
+          (await this.isAnswered(sessionId, request, reviewed, askedFor(worst.risk), grantFor));
+        if (!uncertain)
+          limits.exactTarget = this.exactness(sessionId, request.action, currentUrl, element);
+      }
+      if (uncertain) {
+        // Nobody knows whether it would reach what the rule denies, so a human may decide. Without
+        // one, the agent would only be asking itself.
+        if (worst.decision === 'deny' && !this.grants && !reviewed)
+          throw new ServiceError(
+            'POLICY_DENIED',
+            [
+              "The operator's rules hold back a control here by its name or role, and this action may reach it.",
+              limits.refusal,
+              'Name a control by its ref that has no others in or around it, and choose an option by its visible text.',
+            ]
+              .filter(Boolean)
+              .join(' '),
+            false,
+            { effect: worst.risk }
+          );
+        risk = worst.risk;
+        decision = 'required';
+      }
     }
     // A policy deny stands above everything, leases included.
     if (decision === 'deny')
@@ -8753,11 +8951,10 @@ export class AgentBrowserService {
     // enough for high-risk. read/write-local classification is untouched:
     // an allowed routine control still runs; one a rule holds for decision
     // takes the reviewed path, as in any operator-review session.
-    const marked = this.sessionCredentialSources.get(sessionId) === 'operator';
     const allowed = decision === 'allow';
     if (marked) {
       const host = hostOf(currentUrl);
-      if (risk === 'unknown' && this.leaseCoversAction(sessionId, host)) {
+      if (risk === 'unknown' && !uncertain && this.leaseCoversAction(sessionId, host)) {
         const leaseGone = () =>
           new ServiceError(
             'POLICY_DENIED',
@@ -8789,9 +8986,6 @@ export class AgentBrowserService {
       }
       return none;
     }
-    const decoded = decodeWireAction(request);
-    if (!decoded.ok) throw new ServiceError('INVALID_REQUEST', 'Invalid approval action');
-
     // A stable picture is not a stable grant: unused coordinate consent must end
     // on takeover/regrant, including repeated human takeover at the same epoch.
     const control =
@@ -8812,25 +9006,9 @@ export class AgentBrowserService {
           .digest('hex')
       : identity;
 
-    const approvalRequest = {
-      sessionId,
-      action: {
-        type: request.action,
-        effect: risk,
-        ...(ref !== undefined ? { target: { ref } } : {}),
-        pageId,
-        revision: page.revision,
-        url: currentUrl,
-        ...(approvalIdentity !== undefined ? { identity: approvalIdentity } : {}),
-        parameters: { ...decoded.value },
-        ...(request.value !== undefined ? { value: request.value } : {}),
-      },
-    };
+    const approvalRequest = askedFor(risk, approvalIdentity);
 
-    // A session that chose the detailed review keeps it. One that needs review only because it
-    // holds the operator's sign-in may have no controller who could give it.
-    const detailed = this.sessionApprovalPolicies.get(sessionId)?.review === 'operator';
-    if (detailed || (!this.grants && this.usesOperatorReview(sessionId))) {
+    if (reviewed) {
       const context = this.reviewContext(sessionId);
       // A mutable vault reference is not a value witness, and review must not expose
       // vault plaintext. Qualify this separately before supporting reviewed secrets.
@@ -8843,9 +9021,7 @@ export class AgentBrowserService {
       // the operator surface tells an act.reviewed decision from a plain act
       // token, and the token fingerprint covers the kind — one can never be
       // replayed as the other.
-      const reviewedRequest = JSON.parse(
-        canonicalJson({ ...approvalRequest, kind: 'act.reviewed' })
-      ) as typeof approvalRequest & { kind: 'act.reviewed' };
+      const reviewedRequest = reviewedForm(approvalRequest);
       this.assertReviewDisclosureSafe(reviewedRequest);
       const required = async (): Promise<never> => {
         const token = await this.approvalGate.generateReviewedApproval(reviewedRequest, context);
@@ -8899,39 +9075,14 @@ export class AgentBrowserService {
           false,
           { effect: risk }
         );
-      const summary = describeAction({
-        action: request.action,
-        effect: risk,
-        url: currentUrl,
-        parameters: { ...decoded.value },
-        element,
-        asOperator: marked,
-        redact: (text) => this.secretManager.redactScoped(text, sessionId),
-        isSecret: (value) => this.secretManager.isReference(value),
-      });
-      const grant = actionGrant(this.grants, {
-        tenant: this.coordinator.inspect(sessionId)?.context.metadata.tenantId ?? '',
-        sessionId,
-        chain: this.policyVersion ?? 'legacy',
-        fingerprint: this.approvalGate.fingerprint(approvalRequest),
-        summary,
-        refuse: (code, message, details) => {
-          if (span) this.tracer?.addEvent(span, 'approval.required', { effect: risk, ref });
-          return new ServiceError(code, message, false, {
-            ...details,
-            effect: risk,
-            ref,
-            review: 'operator',
-          });
-        },
-      });
+      const grant = grantFor(this.grants, approvalRequest);
       // Only the sign-in makes this ask. What a policy holds back is asked for one by one, and so
       // is a control that turned out not to be a plain one. That answer then goes first.
-      const plain = marked && risk === 'unknown' && allowed && limits.exactTarget !== false;
+      const plain = marked && risk === 'unknown' && allowed && !limits.askAlone;
       if (plain && !grant.given() && this.isOrdinaryHere(sessionId, request, element, currentUrl)) {
         const answered = this.asOperator(sessionId, currentUrl);
         answered?.check();
-        limits.exactTarget = true;
+        limits.exactTarget ??= this.exactness(sessionId, request.action, currentUrl, element);
         return {
           revalidate: async () => answered?.check(),
           commit: async () => void answered?.use(),
@@ -9139,7 +9290,27 @@ function redactUrl(url: string): string {
 }
 
 /** How far one allowed action may go. */
-type DispatchLimits = Pick<import('@agentbrowser/engine').EngineAction, 'onOrigin' | 'exactTarget'>;
+interface ControlDecision {
+  readonly risk: ActionRiskClassification['effect'];
+  readonly decision: ApprovalMode;
+}
+const weightOf = ({ risk, decision }: ControlDecision, marked: boolean): number =>
+  ['allow', 'required', 'deny'].indexOf(decision) * 2 +
+  // The operator's sign-in makes a high risk ask, whatever a rule allows.
+  (marked && isHighRiskEffect(risk) ? 1 : 0);
+const reviewedForm = <T extends object>(asked: T): T & { kind: 'act.reviewed' } =>
+  JSON.parse(canonicalJson({ ...asked, kind: 'act.reviewed' }));
+const optionsOf = ({ values }: ServiceActRequest): RuledControl[] =>
+  (values ?? []).map((name) => ({ role: 'option', name }));
+
+type DispatchLimits = Pick<
+  import('@agentbrowser/engine').EngineAction,
+  'onOrigin' | 'exactTarget'
+> & {
+  /** The engine could not keep to the named control, for this reason. */
+  askAlone?: boolean;
+  refusal?: string;
+};
 
 /**
  * Projects the engine page into service space: normalized refs are translated
