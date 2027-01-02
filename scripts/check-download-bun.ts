@@ -1,12 +1,12 @@
 /** Native release-runtime acceptance: the production HTTP/TLS socket handoff. */
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
-import { type RequestListener, createServer } from 'node:http';
+import { createServer, type RequestListener } from 'node:http';
 import { createServer as httpsServer } from 'node:https';
 import type { Socket } from 'node:net';
 import { DownloadBudget, DownloadTransport } from '../packages/api/dist/download-transport.js';
-import { certificates } from '../packages/api/src/test-support/tls-fixture.js';
 import { NetworkPolicy } from '../packages/policy/dist/index.js';
+import { certificates } from '../packages/testkit/src/tls-fixture.js';
 
 const trust = certificates();
 for (const secure of [false, true]) {
