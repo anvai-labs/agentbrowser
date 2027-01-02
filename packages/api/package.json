@@ -25,6 +25,7 @@
     "@agentbrowser/egress-gateway": "workspace:*",
     "@agentbrowser/engine": "workspace:*",
     "@agentbrowser/engine-playwright": "workspace:^",
+    "@agentbrowser/engine-obscura": "workspace:*",
     "@agentbrowser/engine-safari": "workspace:*",
     "@agentbrowser/extraction": "workspace:^",
     "@agentbrowser/grants": "workspace:*",

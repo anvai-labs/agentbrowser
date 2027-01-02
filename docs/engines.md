@@ -15,7 +15,7 @@ capability claims must match observed behavior.
 | Chromium (remote CDP) | `engine-playwright` (`cdpEndpoint`) | Supported | Pass | Same redirect limitation; remote network position adds a boundary |
 | Firefox / WebKit | `engine-playwright` (`browser:`) | Supported (availability-gated in CI where browsers are installed) | Pass | Routing-based checks; complete transport coverage not established |
 | FakeEngine | `testkit` | Deterministic reference | Pass (reference) | N/A (no network) |
-| Obscura v0.3.0 | `engine-obscura` | **Experimental, benchmark-only** (spec §17.2 backend #3) | Pass (data: URLs) | **Incomplete** - denied pages are blocked, but allowed ones do not load and some requests skip the check; see below |
+| Obscura v0.3.0 | `engine-obscura` | **Opt-in, read-only preview** ([ADR-038](adr/038-obscura-read-only-preview.md)) | Pass (data: URLs) | In sessions, its gateway decides every connection. Without a gateway it cannot be held to rules; see below |
 | Safari (real, via safaridriver) | `engine-safari` | **Direct-engine local use only** - macOS, always headed, driver enablement required; guarded REST creation is unsupported | Always-on mock transport/lifecycle tests + enablement-gated real Safari suite | **NOT enforceable** - policy-bearing sessions return `ENGINE_UNSUPPORTED`, reason `EGRESS_UNSUPPORTED` |
 | Native Firefox / BiDi | `engine-firefox` | **Experimental, trusted local qualification only**; separate Puppeteer driver | Focused native input/ref/lifecycle and shared UI/API outcome fixtures; full contract not claimed | **Not qualified** - policy-bearing sessions refused before launch |
 
@@ -40,13 +40,22 @@ different engine than the one requested.
 
 [Obscura](https://github.com/h4ckf0r0day/obscura) is a Rust headless
 engine with an embedded V8 and no Chromium, speaking CDP over a
-WebSocket. It is integrated per spec §17.2 as an optional experimental
-adapter and comparative-benchmark target - **not** as a production
-engine. The adapter composes the existing CDP path
-(`PlaywrightChromiumEngine({ cdpEndpoint })`); no Rust code enters this
-repository, and the Bun-compiled MCP binary is unaffected.
+WebSocket. It can open and read public pages for sessions that ask for it. It is also a target of the comparative benchmark (spec
+§17.2). The adapter composes the existing CDP path; no Rust code enters this repository, and the Bun-compiled MCP binary
+is unaffected.
 
-### Running it
+### In the service
+
+```bash
+node packages/engine-obscura/scripts/fetch.mjs   # prints where the checked program is
+AGENTBROWSER_EGRESS_GATEWAY=on AGENTBROWSER_OBSCURA_PATH=/path/to/obscura agentbrowser-server
+```
+
+Create sessions with `engine: "obscura"`. They can navigate, observe and extract. Actions, screenshots, cookies,
+downloads, scopes and limits for page responses are refused. Each session has its own process, which connects only
+through the session's gateway. [ADR-038](adr/038-obscura-read-only-preview.md) lists the limits.
+
+### Tests and benchmarks
 
 ```bash
 # Download the pinned release into .cache/obscura/ (SHA-256 verified,
@@ -85,8 +94,8 @@ authority - see the gap below for why it currently is not).
 
 ### Named gaps (checked 2027-01-01, v0.3.0)
 
-1. **Allowed pages do not load through the service.** The service always installs a request policy.
-   The engine then fetches each page with Playwright's `route.fetch`, which reads the session's
+1. **Allowed pages do not load when requests are checked in the browser**, as for a session without a
+   gateway. The engine then fetches each page with Playwright's `route.fetch`, which reads the session's
    cookies first, and Obscura does not answer that while a navigation is paused. The navigation
    times out.
 2. **Stylesheets and ES modules skip interception**, so a request policy never sees them. Request
@@ -94,33 +103,15 @@ authority - see the gap below for why it currently is not).
 3. **WebSockets do not connect**, and the page is not told.
 4. **Memory is not returned when sessions close**: almost all of it was still in use afterwards. A
    long-running process would need recycling.
-5. Obscura hides that it is automated (`navigator.webdriver` is always false), which conflicts with
-   [ADR-013](adr/013-headed-sessions-and-walled-logins.md).
+5. Obscura hides that it is automated. Sessions of the service correct it.
 
 Gaps 1 to 3 are tests in `packages/engine-obscura/src/obscura-egress.test.ts`, named `guard:`. A
 guard fails when upstream closes its gap, which is the signal to review this page.
 
 ### Posture
 
-Obscura remains an optional experimental adapter and benchmark target. It must not be used where
-egress enforcement is required. The working proxy is the promising part: a per-session gateway that
-all traffic must pass would not depend on request interception, which is where gaps 1 and 2 are.
+Gaps 1 and 2 do not matter behind the gateway, which is why sessions always have one. `createObscuraEngine(...)`, which
+tests and benchmarks call, has none and must not be used where rules have to hold.
 
-### Scope relative to ADR-013
-
-[ADR-013](adr/013-headed-sessions-and-walled-logins.md) rules out
-"stealth plugin stacks, CDP-hiding shims, or similar evasion machinery."
-Obscura is not an exception to that rule; it sits outside its scope: it
-is a separate adapter that is **not registered** in the service's engine
-registry, is never selected by a real session (`createSession` cannot
-reach it - only an explicit programmatic `createObscuraEngine(...)`
-call in tests and benchmarks can), and exists to produce comparative
-benchmark data. Its purpose is measurement, not evasion: nothing about
-it is designed to defeat a bot wall, and the ADR's de-fingerprinting
-posture (branded binary, cookie-seeding handoff) is unaffected. This
-exclusion holds only while it stays unregistered: **obscura must not be
-wired into the engine registry or any shipped binary until a follow-up
-ADR closes the tested egress-enforcement gap above** (denied requests
-still reaching their target, redirect targets escaping policy). Until
-that ADR exists, the unregistered state is the correct and intended
-one - not an oversight to be completed.
+[ADR-013](adr/013-headed-sessions-and-walled-logins.md) rules out disguises. Obscura hides that it is automated, so
+sessions undo that. Its purpose here is to use less memory, not to pass for a person.

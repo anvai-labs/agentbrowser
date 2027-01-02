@@ -509,6 +509,12 @@ export interface BrowserEngine {
   restoreSession?(snapshot: Uint8Array, options: EngineSessionOptions): Promise<EngineSession>;
 
   /**
+   * Ports on this machine through which the engine controls its browsers. Who reaches one controls
+   * that browser, so no session may.
+   */
+  controlPorts?(): Iterable<number>;
+
+  /**
    * Close engine and cleanup resources
    */
   close(): Promise<void>;

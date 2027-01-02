@@ -41,6 +41,9 @@ importers:
       '@agentbrowser/engine':
         specifier: workspace:*
         version: link:../engine
+      '@agentbrowser/engine-obscura':
+        specifier: workspace:*
+        version: link:../engine-obscura
       '@agentbrowser/engine-playwright':
         specifier: workspace:^
         version: link:../engine-playwright

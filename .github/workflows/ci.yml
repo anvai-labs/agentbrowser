@@ -373,6 +373,11 @@ jobs:
       - name: Smoke + contract + egress suites
         run: pnpm --filter @agentbrowser/engine-obscura test
 
+      - name: The read-only preview in the service
+        run: pnpm --filter @agentbrowser/api exec vitest run src/obscura-preview.test.ts
+        env:
+          OBSCURA_BIN: ${{ github.workspace }}/.cache/obscura/v0.3.0/obscura
+
   # TD-BROWSER-5: a change that breaks single-binary bundling (a new dynamic
   # import, a node-only API, a dependency regression) must fail the PR that
   # introduced it, not the release tag.

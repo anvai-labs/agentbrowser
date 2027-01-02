@@ -73,6 +73,10 @@ built by `.github/workflows/release.yml` (binaries + server tarballs on GitHub R
 
 ### Added
 
+- **Sessions can use Obscura, a small browser engine, to open and read public pages** (`engine: "obscura"`, off unless
+  `AGENTBROWSER_OBSCURA_PATH` is set). With ten sessions open it used 59% less memory than Chromium. It is a read-only
+  preview: no actions, logins, screenshots or downloads. Every connection goes through the session's gateway
+  ([ADR-038](docs/adr/038-obscura-read-only-preview.md)).
 - **A strict profile for shared services.** `AGENTBROWSER_PROFILE=hosted` refuses downloads, service workers, cookie
   reads, file uploads and changes in signed-in sessions unless a rule allows them, and lets no agent approve itself. See
   [the `hosted` profile](docs/operations.md#the-hosted-profile).

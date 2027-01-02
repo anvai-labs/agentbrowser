@@ -128,7 +128,7 @@ Engine-neutral by contract ([ADR-002](docs/adr/002-engine-neutral-protocol.md));
 | Chromium (remote CDP) | Supported | `cdpEndpoint` engine option |
 | Firefox / WebKit (Playwright) | Supported | Same contract suite |
 | **Real Safari (safaridriver)** | **Direct-engine local use only** ([TD-BROWSER-7](docs/td/TD-BROWSER-7-safari-webdriver-engine.md), [ADR-011](docs/adr/011-safari-via-safaridriver-webdriver.md)) | macOS only, always headed; guarded REST creation unsupported because egress is not enforceable |
-| Obscura (Rust) | Experimental, benchmark-only | |
+| Obscura (Rust) | Opt-in, read-only preview | Opens and reads public pages behind the session gateway ([ADR-038](docs/adr/038-obscura-read-only-preview.md)) |
 
 ### Headed sessions and credential handoff
 
@@ -222,7 +222,7 @@ authoritative graph is each package's `package.json`.*
 | `engine-playwright` | engine | Chromium / Firefox / WebKit (production default). |
 | `engine-safari` | engine | Real Safari via safaridriver (macOS, always headed). |
 | `engine-firefox` | engine | Experimental native Firefox WebDriver BiDi (trusted local). |
-| `engine-obscura` | engine | Experimental Rust engine adapter (benchmark-only). |
+| `engine-obscura` | engine | Obscura, a Rust engine: opt-in, read-only preview. |
 | `api` | surface | REST + WebSocket service; the composition root. |
 | `cli` | surface | Human + shell-agent CLI; offline command discovery. |
 | `mcp-server` | surface | MCP stdio adapter; talks to the service over HTTP. |

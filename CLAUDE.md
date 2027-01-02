@@ -235,7 +235,8 @@ The following ADRs in `docs/adr/` are critical for understanding design choices:
 26. **ADR-026**: policy reload without restart — tighten live sessions, never relax them
 27. **ADR-035**: per-session egress gateway for destination control (not implemented)
 28. **ADR-036**: grants, roles and a pending queue for human approval (opt-in; default in the `local` profile)
-29. **ADR-037**: one config file with local and hosted profiles (not implemented)
+29. **ADR-037**: one config file with local and hosted profiles (the 2.0 defaults are still to come)
+30. **ADR-038**: Obscura as an opt-in, read-only preview behind the session gateway
 
 ## Core Concepts
 

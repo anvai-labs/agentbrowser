@@ -24,6 +24,10 @@ export function requireFittingSettings(
     );
   if (has('AGENTBROWSER_UPSTREAM_PROXY') && !effective.gateway)
     throw new Error('AGENTBROWSER_UPSTREAM_PROXY requires AGENTBROWSER_EGRESS_GATEWAY=on');
+  if (has('AGENTBROWSER_OBSCURA_PATH') && !effective.gateway)
+    throw new Error(
+      'AGENTBROWSER_OBSCURA_PATH requires AGENTBROWSER_EGRESS_GATEWAY=on: nothing else can hold Obscura to your network rules'
+    );
   if (effective.loginBrowser && !effective.operatorKeys)
     throw new Error(
       'AGENTBROWSER_LOGIN_BROWSER=1 requires AGENTBROWSER_OPERATOR_KEYS_FILE; the login browser is operator-only'

@@ -1292,9 +1292,13 @@ export class AgentBrowserService {
     const ownPorts = deps.ownPorts ?? (() => noPorts);
     // A page must not reach the gateway of another session either.
     this.ownPorts = () =>
-      this.gateways.size === 0
-        ? ownPorts()
-        : new Set([...ownPorts(), ...[...this.gateways].map(({ port }) => port)]);
+      new Set([
+        ...ownPorts(),
+        ...[...this.gateways].map(({ port }) => port),
+        ...[this.engine, ...this.engines.values()].flatMap((engine) => [
+          ...(engine.controlPorts?.() ?? []),
+        ]),
+      ]);
     this.egressGateway = deps.egressGateway === true;
     this.limitsResponses = deps.limitsResponses === true;
     this.upstreamProxy = deps.upstreamProxy;

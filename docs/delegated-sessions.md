@@ -198,7 +198,7 @@ application state, not an agent's claims. Sources below were inspected during th
 | [Stagehand](https://docs.stagehand.dev/v3/references/stagehand) / [Browser Use](https://github.com/browser-use/browser-use) | Higher-level browser automation | Benchmark outside core; Victor already owns planning |
 | Application-owned APIs/MCP and [WebMCP](https://developer.chrome.com/docs/ai/webmcp/) | Explicit intended operations and business versions | Next parallel execution seam; retain UI parity tests and isolate evolving WebMCP bindings |
 | HTTP + HTML extraction | No-browser path for supported static tasks | Useful restricted fallback; cannot count as UI coverage |
-| Safari / Obscura | Existing alternate adapters | Safari cannot accept this service's policy-bearing sessions; Obscura remains experimental and Playwright-dependent |
+| Safari / Obscura | Existing alternate adapters | Safari cannot accept this service's policy-bearing sessions; Obscura is a read-only preview and Playwright-dependent |
 | New renderer, workflow framework, database | Potential future specialization | Not justified for this milestone |
 
 Firefox/WebKit through Playwright diversify renderers but share the driver. A

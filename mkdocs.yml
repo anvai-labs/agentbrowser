@@ -176,6 +176,7 @@ nav:
     - '035 Session Egress Gateway': adr/035-session-egress-gateway.md
     - '036 Grants And Roles': adr/036-grants-and-roles.md
     - '037 One Config And Profiles': adr/037-one-config-and-profiles.md
+    - '038 Obscura Read-Only Preview': adr/038-obscura-read-only-preview.md
   - Technical designs:
     - 'Td Browser 10 Session Extension Loading': td/TD-BROWSER-10-session-extension-loading.md
     - 'Td Browser 11 Session Initial Page Race': td/TD-BROWSER-11-session-initial-page-race.md

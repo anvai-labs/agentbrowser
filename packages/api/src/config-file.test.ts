@@ -69,6 +69,7 @@ const EXAMPLE = {
     sandbox: false,
     arguments: ['--one', '--two=2'],
     assumeDisplay: true,
+    obscura: resolve('/opt/obscura'),
   },
   network: {
     gateway: true,
@@ -346,6 +347,7 @@ describe('config check', () => {
       'requires AGENTBROWSER_EGRESS_GATEWAY=on',
     ],
     [{ network: { upstreamProxy: 'ftp://p.example' } }, 'AGENTBROWSER_UPSTREAM_PROXY must be'],
+    [{ browser: { obscura: resolve('/o') } }, 'requires AGENTBROWSER_EGRESS_GATEWAY=on'],
     [{ loginBrowser: { enabled: true } }, 'requires AGENTBROWSER_OPERATOR_KEYS_FILE'],
     [{ access: { grantsFile: resolve('/g') } }, 'requires AGENTBROWSER_OPERATOR_KEYS_FILE'],
     [{ access: { policyFile: resolve('/no/such') } }, 'cannot read or parse the policy file'],
