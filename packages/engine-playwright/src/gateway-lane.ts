@@ -33,6 +33,9 @@ const NOT_CONNECTED =
 
 /** For traffic that does not go through a proxy. The flags hold for the whole browser. */
 export const PROXY_ONLY_ARGS = [
+  // For windows outside the sessions, such as a person gets with Ctrl+N: a proxy that is not there.
+  '--proxy-server=http://127.0.0.1:9',
+  '--proxy-bypass-list=<-loopback>',
   // Two names for one setting: browsers without a window know the first, those with one the second.
   '--force-webrtc-ip-handling-policy=disable_non_proxied_udp',
   '--webrtc-ip-handling-policy=disable_non_proxied_udp',
@@ -40,6 +43,12 @@ export const PROXY_ONLY_ARGS = [
   // WebRTC looks up names itself, and a page could put data in them. The proxy does it for the rest.
   '--host-resolver-rules=MAP * ~NOTFOUND , EXCLUDE 127.0.0.1',
 ];
+
+/** Settings of the operator that ours replace, because Chromium takes the last one. */
+export const replacedArgs = (args: readonly string[]): string[] =>
+  args.filter((arg) =>
+    /^--(?:no-)?(?:proxy|host-resolver|(?:force-)?webrtc-ip|enable-quic)/.test(arg)
+  );
 
 const failureAt = (proxy: EgressProxy, url: URL) =>
   proxy.failureOf(url.hostname.replace(/^\[|\]$/g, ''), portOf(url));

@@ -21,6 +21,7 @@ import {
   logIn,
   PROXY_ONLY_ARGS,
   proxyOptions,
+  replacedArgs,
   watchRequests,
 } from './gateway-lane.js';
 import { InFlightRequests } from './in-flight-requests.js';
@@ -1895,6 +1896,13 @@ export class PlaywrightChromiumEngine implements BrowserEngine {
           'that browser when it starts, or drop the CDP endpoint to let agentbrowser launch it.'
       );
     }
+    const replaced = this.proxyOnly
+      ? replacedArgs(extraChromiumArgs(process.env.AGENTBROWSER_CHROMIUM_ARGS))
+      : [];
+    if (replaced.length > 0)
+      console.warn(
+        `[agentbrowser] These flags in AGENTBROWSER_CHROMIUM_ARGS have no effect while sessions have gateways: ${replaced.map((arg) => arg.split('=')[0]).join(', ')}`
+      );
     this.chromeBinaryPath = options.chromeBinaryPath ?? process.env.AGENTBROWSER_CHROME_PATH;
     this.preferBundled = options.preferBundled ?? preferBundledEnv();
     this.brandedChromeCandidates =

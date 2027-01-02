@@ -12,6 +12,7 @@ import { type AddressInfo, createServer, type Server } from 'node:net';
 import { SessionGateway } from '@agentbrowser/egress-gateway';
 import type { BrowserEngine, EnginePage, EngineSession } from '@agentbrowser/engine';
 import { PlaywrightChromiumEngine } from '@agentbrowser/engine-playwright';
+import type { BrowserContext } from 'playwright';
 import { afterAll, beforeAll, beforeEach, expect, it } from 'vitest';
 
 const PAGE = '<!doctype html><title>App</title><body><script src="/page.js"></script>';
@@ -135,6 +136,12 @@ const ways: Record<string, string> = {
   'a request the page prepares': `const l = document.createElement('link'); l.rel = 'prefetch'; l.href = 'http://' + to; document.documentElement.append(l);`,
 };
 
+/** They connect by TCP, and only the proxy stops them. */
+for (const scheme of ['turn', 'turns'])
+  ways[`a ${scheme} relay over TCP`] =
+    `const peer = new RTCPeerConnection({ iceServers: [{ urls: '${scheme}:' + to + '?transport=tcp', username: 'a', credential: 'b' }] });
+    peer.createDataChannel('x'); peer.createOffer().then((offer) => peer.setLocalDescription(offer));`;
+
 const settle = (ms = 700) => new Promise((resolve) => setTimeout(resolve, ms));
 
 /** `host` is a name of the server that only counts. */
@@ -200,9 +207,37 @@ it.each(Object.entries(udp))(
   30_000
 );
 
+/** As a person gets with Ctrl+N: a window that belongs to no session. */
+async function openOutside(session: EngineSession): Promise<void> {
+  const { context } = session as unknown as { context: BrowserContext };
+  const browser = await context.browser()?.newBrowserCDPSession();
+  await browser?.send('Target.createTarget', { url: `http://127.0.0.1:${port}/` });
+}
+
+it('connects nowhere from a window outside the session', async () => {
+  const plain = new PlaywrightChromiumEngine({ preferBundled: true });
+  try {
+    const session = await plain.createSession({ headless });
+    await openOutside(session);
+    await expect.poll(() => arrived.tcp, { timeout: 5_000 }).toBeGreaterThan(0);
+    await session.close('done');
+  } finally {
+    await plain.close();
+  }
+  Object.assign(arrived, { tcp: 0, text: '' });
+  const opened = await open(() => true);
+  try {
+    await openOutside(opened.session);
+    await settle(1_500);
+    expect(arrived.tcp).toBe(0);
+  } finally {
+    await close(opened);
+  }
+}, 30_000);
+
 it('starts a browser that looks up no names itself', async () => {
   const opened = await open(() => true);
-  // Only a browser with a window was seen to do that, for WebRTC, so a page cannot show it here.
+  // Only the setting is checked: seeing lookups would take a name server of our own.
   const running = execFileSync('ps', ['-Awwo', 'ppid=,args=']).toString().split('\n');
   const browsers = running.filter((line) => line.trim().startsWith(`${process.pid} `));
   expect(browsers.join('\n')).toContain(

@@ -179,8 +179,8 @@ built by `.github/workflows/release.yml` (binaries + server tarballs on GitHub R
   only builds the docs site.
 - Cedar moves to 4.16.0 with its packaged WebAssembly file re-pinned by hash. `re2js`, `tldts`,
   `commander`, `ajv`, the GitHub Actions and the Docker build stage (Node 24.24.0) move too.
-- **Playwright moves to 1.66.1**, with newer browsers. Its Docker base image now ships Node 26, so our image brings the
-  Node 24 that it is built and tested with.
+- **Playwright moves to 1.66.1**, with newer browsers. Its Docker base image now ships Node 26, so our image brings
+  its own Node 24.
 
 ## [1.35.1] — 2026-11-10
 

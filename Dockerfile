@@ -49,7 +49,8 @@ RUN pnpm --filter @agentbrowser/api deploy --prod /deploy \
 
 # ---------------------------------------------------------------------------
 # Runtime stage: the Playwright base ships Chromium and its system libraries.
-# Its Node is newer than the one we test, so ours comes from the build stage. Runs as the base image's non-root user (pwuser, uid 1000).
+# Its Node is newer than the one we test, so ours comes from the build stage.
+# Runs as the base image's non-root user (pwuser).
 # The service is stateless by design (ephemeral sessions, in-memory stores),
 # so the container is safe under --read-only with a tmpfs on /tmp.
 # ---------------------------------------------------------------------------
@@ -69,7 +70,7 @@ ENV NODE_ENV=production \
 
 WORKDIR /app
 
-# In front of the base image's own on PATH.
+# Instead of the base image's own.
 COPY --from=build /usr/local/bin/node /usr/local/bin/node
 COPY --from=build --chown=pwuser:pwuser /deploy ./
 

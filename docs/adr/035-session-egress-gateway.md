@@ -124,7 +124,8 @@ The gateway does not cover an attached operator Chrome, which AgentBrowser did n
 ## Results
 
 Measured 2027-01-02 on the service as it is started, gateway on and off in turn, 15 sessions each, run twice with
-the same outcome. Middle values of the first run:
+the same outcome. Middle values of the first run; the memory is one reading of each. All without windows, where
+sessions share a browser. A session with a window starts its own, so there the gateway adds little to creating one.
 
 | | Requests routed through Playwright | Gateway |
 | --- | --- | --- |
@@ -136,4 +137,7 @@ the same outcome. Middle values of the first run:
 
 Browsers with a window read the WebRTC setting under another name than those without one. Until both names were
 set, WebRTC passed by the gateway there. The tests now run with windows too, on a virtual screen in CI. They use
-Playwright's Chromium. Branded Chrome was not tested.
+Playwright's Chromium. Chrome 159 for Linux was checked by hand, and nothing passed by the gateway.
+
+A window that a person opens with Ctrl+N belongs to no session, and connected directly. Such windows now have no
+network.
