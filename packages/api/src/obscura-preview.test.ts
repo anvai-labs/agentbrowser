@@ -186,9 +186,11 @@ test('keeps sessions away from the ports that control the browsers', async () =>
 }, 60_000);
 
 const alive = () =>
-  execFileSync('ps', ['-Axo', 'ppid=,args='], { encoding: 'utf8', maxBuffer: 2 ** 26 })
+  execFileSync('ps', ['-Awwo', 'ppid=,args='], { encoding: 'utf8', maxBuffer: 2 ** 26 })
     .split('\n')
-    .filter((line) => line.trim().startsWith(`${process.pid} `) && line.includes(binary));
+    .filter((line) => line.trim().startsWith(`${process.pid} `) && line.includes(binary))
+    // Only what it was started with: where the program lies is not ours to judge.
+    .map((line) => line.slice(line.indexOf(binary) + binary.length));
 const onUnix = process.platform === 'win32' ? it.skip : test;
 
 onUnix(

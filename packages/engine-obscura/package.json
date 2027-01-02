@@ -5,6 +5,7 @@
   "type": "module",
   "description": "Obscura engine adapter: binary acquisition, process lifecycle, and a BrowserEngine composing the CDP path",
   "main": "dist/index.js",
+  "files": ["dist"],
   "types": "dist/index.d.ts",
   "scripts": {
     "build": "tsc",
