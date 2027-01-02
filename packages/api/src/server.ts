@@ -121,6 +121,7 @@ import {
   type ServiceOutcomeEvidenceContext,
   type ServiceSessionRequest,
 } from './service.js';
+import { isOnThisMachine, upstreamProxyFromEnvironment } from './upstream-proxy-config.js';
 
 /** One registered HTTP route, recorded for the contract-completeness gates. */
 export interface RegisteredRoute {
@@ -649,6 +650,10 @@ export async function buildServer(options: ServerOptions = {}): Promise<FastifyI
   }
   if (policyIsFile) extractMaxBytes = policyLimiter.limits.extractMaxBytes ?? extractMaxBytes;
   const egressGateway = options.egressGateway ?? egressGatewayFromEnvironment(process.env);
+  const upstreamProxy = upstreamProxyFromEnvironment(process.env);
+  if (upstreamProxy && !egressGateway)
+    throw new Error('AGENTBROWSER_UPSTREAM_PROXY requires AGENTBROWSER_EGRESS_GATEWAY=on');
+  if (upstreamProxy && (await isOnThisMachine(upstreamProxy))) ownPorts.add(upstreamProxy.port);
   const limitsResponses =
     process.env.AGENTBROWSER_MAX_RESPONSE_BYTES !== undefined ||
     policyLimiter?.limits.maxResponseBytes !== undefined ||
@@ -784,6 +789,7 @@ export async function buildServer(options: ServerOptions = {}): Promise<FastifyI
       ownPorts: () => ownPorts,
       egressGateway,
       limitsResponses,
+      upstreamProxy,
       uploadGuard:
         options.uploadGuard ??
         uploadGuardFromEnvironment(

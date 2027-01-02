@@ -395,6 +395,21 @@ AgentBrowser. Your network rules decide each connection there, whatever in the p
 - The browser looks up no names itself. The gateway does, after your rules have allowed the host.
 - It controls the browser's connections. It is not a sandbox for the browser process.
 
+#### Through your own proxy
+
+With `AGENTBROWSER_UPSTREAM_PROXY`, pages and downloads reach the internet through your HTTP proxy. Your network
+rules apply first. This machine and private addresses are still connected to directly.
+
+- AgentBrowser looks up each name, checks the addresses and asks the proxy for one of them. If your proxy accepts
+  only names, or only the proxy can look them up, set `AGENTBROWSER_UPSTREAM_PROXY_NAMES=proxy`. Your rules then
+  see names but not addresses, so a name that leads into the proxy's own network is not noticed. Each session
+  shows a warning about this. If the proxy runs on this machine, such names can also lead to other services here,
+  though never to AgentBrowser's own ports.
+- The proxy must allow `CONNECT`, also to port 80 for sites without TLS.
+- Firefox, WebKit and Safari sessions are refused, because they would connect directly. Your own attached Chrome
+  and the login browser do not use this setting. They connect with the proxy settings of the system.
+- `https://` and SOCKS proxies are not supported.
+
 ## Installation
 
 ### Release version consistency
@@ -575,6 +590,8 @@ and `ClientOptions.apiKey`; the SDK does not read these environment variables.
 | `AGENTBROWSER_DOWNLOAD_HOOK` | service entrypoint | Your own program that must clear every downloaded file: an absolute path, or a JSON array with its arguments, e.g. `["/usr/local/bin/check-file","--strict"]`. Startup is refused when it is missing or, except on Windows, not executable or writable by every user. Only this file is checked, not its folder or its arguments. See [your own check](#your-own-check). |
 | `AGENTBROWSER_DOWNLOAD_ROOTS` | service entrypoint | Absolute directories that downloads may be saved into, separated as in `PATH` (`:`; `;` on Windows), e.g. `/Users/me/Downloads/agent`. Unset: downloads are kept only as artifacts. A relative or empty entry aborts startup. See [saving downloads](#saving-downloads-to-a-folder). |
 | `AGENTBROWSER_UPLOAD_ROOTS` | service entrypoint | Absolute directories that `upload` and `uploadAt` may read from, separated as in `PATH` (`:`; `;` on Windows), e.g. `/Users/me/outbox`. Symbolic links are resolved first. Unset: any file the service user can read, with a startup warning. A relative or empty entry aborts startup. AgentBrowser's own key, policy, journal, engagement and login-profile files, and `/proc`, `/sys` and `/dev`, are refused either way. **The service cannot know a file that only your launcher reads (such as the Homebrew `env` file holding API keys), the profile of an attached Chrome, saved artifacts, or a hard link into one of its directories: set roots to keep them out of reach.** |
+| `AGENTBROWSER_UPSTREAM_PROXY` | service | An HTTP proxy that all connections have to leave through, e.g. `http://user:password@proxy.example:3128`. Needs `AGENTBROWSER_EGRESS_GATEWAY=on`. See [Through your own proxy](#through-your-own-proxy). |
+| `AGENTBROWSER_UPSTREAM_PROXY_NAMES` | service | `here` (default): AgentBrowser looks up host names and checks the addresses. `proxy`: only the proxy can, so **addresses are not checked**. |
 | `AGENTBROWSER_CORS_ORIGINS` | service entrypoint | Comma-separated exact browser origins (`scheme://host[:port]`) allowed to call the API and to receive CORS headers, e.g. `https://console.example`. Unset/blank: none — cross-origin browser requests are refused with `403 FORBIDDEN` and no CORS headers are sent; the same-origin [operator panel](#browser-request-guard) still works. Malformed origins or empty list entries abort startup. `*` disables the origin check (loud warning). Merged with `ServerOptions.corsOrigin`. |
 | `AGENTBROWSER_ALLOWED_HOSTS` | service entrypoint | Comma-separated hostnames (no port) accepted in the `Host` header in addition to loopback names, e.g. `agentbrowser.internal`. Without API keys only loopback names are accepted on **any** bind (DNS-rebinding defense), so Compose/LAN clients that use a container or host name must be listed here; setting the list also enables the Host check on keyed wide binds. See [browser request guard](#browser-request-guard). |
 | `AGENTBROWSER_MAX_RESPONSE_BYTES` | service entrypoint | Per-response network byte cap, default 10485760 (10 MiB). Startup-only decimal integer from 1 to 67108864 (64 MiB); unset/blank keeps the default, invalid input aborts startup. Example: 33554432 for large LinkedIn JavaScript bundles. Applies to all sessions on that server; session input cannot raise it. Host/SSRF rules remain intact. Distinct from extraction and download budgets. Playwright buffers before its actual-byte check, so this does not bound peak transport memory. |

@@ -64,11 +64,14 @@ export type IsMachineAddress = (address: string, family: 4 | 6) => Promise<boole
  */
 export function selfFloor(
   ownPorts: () => ReadonlySet<number>,
-  isMachineAddress: IsMachineAddress
+  isMachineAddress: IsMachineAddress,
+  /** Someone else looks names up, so each of them may lead here. */
+  namesMayLeadHere = false
 ): FloorRule {
   return async (host, port) => {
     if (port === undefined || !ownPorts().has(port)) return;
-    if (isLoopbackName(host) || (await isThisMachine(host, isMachineAddress)))
+    const unknown = namesMayLeadHere && classifyIPAddress(host) === undefined;
+    if (unknown || isLoopbackName(host) || (await isThisMachine(host, isMachineAddress)))
       refuse('floor.self', `AgentBrowser's own ports are always blocked: ${host}:${port}`);
   };
 }

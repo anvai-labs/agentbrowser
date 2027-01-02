@@ -9,6 +9,7 @@ import {
   ConnectionAuthority,
   ConnectionBudget,
   type SessionTcpAdmission,
+  type UpstreamProxy,
 } from '@agentbrowser/egress-gateway';
 import {
   EngineError,
@@ -93,6 +94,7 @@ interface TransportOwner {
 }
 interface TransportDependencies {
   resolve?(hostname: string): Promise<Array<{ address: string; family: number }>>;
+  upstream?: UpstreamProxy | undefined;
   /** Fixture-local trust only, never supplied by an API request. */
   ca?: string;
   fetch?(url: string, options: DownloadTransportOptions): Promise<Payload>;
@@ -137,7 +139,10 @@ export class DownloadTransport {
           owner.admission ?? owner.budget.connections.createSessionScope(owner.maxConnections ?? 8),
         ...(owner.maxConnections !== undefined ? { maxConnections: owner.maxConnections } : {}),
       },
-      dependencies.resolve ? { resolve: dependencies.resolve } : {}
+      {
+        ...(dependencies.resolve ? { resolve: dependencies.resolve } : {}),
+        upstream: dependencies.upstream,
+      }
     );
     const abort = () => this.revoke(owner.signal?.reason);
     owner.signal?.addEventListener('abort', abort, { once: true });

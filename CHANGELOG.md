@@ -70,6 +70,8 @@ built by `.github/workflows/release.yml` (binaries + server tarballs on GitHub R
 
 ### Added
 
+- **The gateway can use your own HTTP proxy** (`AGENTBROWSER_UPSTREAM_PROXY`) for pages and downloads. Names are still
+  looked up and checked here, unless you leave that to the proxy.
 - **Sessions can connect through their own gateway** (`AGENTBROWSER_EGRESS_GATEWAY=on`, launched Chromium). It applies
   your network rules to every connection, so WebSockets and server-sent events work, and withdrawing an approval
   cuts them. `egressEnforcement` in a session's details says where its rules are enforced.

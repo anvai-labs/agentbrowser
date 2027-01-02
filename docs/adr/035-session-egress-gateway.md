@@ -81,6 +81,8 @@ browser that AgentBrowser did not launch cannot receive them: asking for the gat
 
 An operator may configure an upstream proxy. When only that proxy can resolve names, resolved-address
 checks are impossible. That mode is a separate opt-in, and the session reports it.
+Otherwise names are looked up and checked here, and the proxy is asked for the checked address. Loopback and
+private addresses are always connected to directly.
 
 ### 7. Opt-in first, then the default, behind a gate
 
