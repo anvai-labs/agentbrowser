@@ -10,9 +10,9 @@ structured output contracts. An absent annotation is not a promise of read-only 
 Descriptions and annotations are hints, never authorization. Catalog presence does
 not prove a live backend, engine capability or current session grant.
 
-Catalog SHA-256 (complete descriptions and schemas): `ce08484114ef0e0d85c09ddd8da4d5f5a1bb7d889fd3194372a8ff7b77bd0cee`
+Catalog SHA-256 (complete descriptions and schemas): `97665e9a97ac1bb87d37135d2774224d04520a60e4b7f0e2dd383bc3dafbe2f3`
 
-## unbound/qa (28 tools; 128297 result bytes)
+## unbound/qa (28 tools; 128403 result bytes)
 
 | Tool | Required arguments | Output contract | Purpose |
 | --- | --- | --- | --- |
@@ -70,7 +70,7 @@ Catalog SHA-256 (complete descriptions and schemas): `ce08484114ef0e0d85c09ddd8d
 | `session_status` | none | urn:agentbrowser:session-inspection:v1 | Inspect one session's metadata, sampled service-lease deadlines and available pages without refreshing idle lifetime. |
 | `snapshot` | pageId | urn:agentbrowser:page-snapshot:v1 | Read a self-contained page snapshot with current refs. |
 
-## unbound/operations (28 tools; 128297 result bytes)
+## unbound/operations (28 tools; 128403 result bytes)
 
 | Tool | Required arguments | Output contract | Purpose |
 | --- | --- | --- | --- |
@@ -128,7 +128,7 @@ Catalog SHA-256 (complete descriptions and schemas): `ce08484114ef0e0d85c09ddd8d
 | `session_status` | none | urn:agentbrowser:session-inspection:v1 | Inspect one session's metadata, sampled service-lease deadlines and available pages without refreshing idle lifetime. |
 | `snapshot` | pageId | urn:agentbrowser:page-snapshot:v1 | Read a self-contained page snapshot with current refs. |
 
-## unbound/audit (29 tools; 123509 result bytes)
+## unbound/audit (29 tools; 123615 result bytes)
 
 | Tool | Required arguments | Output contract | Purpose |
 | --- | --- | --- | --- |
@@ -188,7 +188,7 @@ Catalog SHA-256 (complete descriptions and schemas): `ce08484114ef0e0d85c09ddd8d
 | `session_status` | none | urn:agentbrowser:session-inspection:v1 | Inspect one session's metadata, sampled service-lease deadlines and available pages without refreshing idle lifetime. |
 | `snapshot` | pageId | urn:agentbrowser:page-snapshot:v1 | Read a self-contained page snapshot with current refs. |
 
-## unbound/appsec (30 tools; 131566 result bytes)
+## unbound/appsec (30 tools; 131672 result bytes)
 
 | Tool | Required arguments | Output contract | Purpose |
 | --- | --- | --- | --- |
@@ -250,7 +250,7 @@ Catalog SHA-256 (complete descriptions and schemas): `ce08484114ef0e0d85c09ddd8d
 | `session_status` | none | urn:agentbrowser:session-inspection:v1 | Inspect one session's metadata, sampled service-lease deadlines and available pages without refreshing idle lifetime. |
 | `snapshot` | pageId | urn:agentbrowser:page-snapshot:v1 | Read a self-contained page snapshot with current refs. |
 
-## unbound/bounty (30 tools; 131566 result bytes)
+## unbound/bounty (30 tools; 131672 result bytes)
 
 | Tool | Required arguments | Output contract | Purpose |
 | --- | --- | --- | --- |
@@ -312,7 +312,7 @@ Catalog SHA-256 (complete descriptions and schemas): `ce08484114ef0e0d85c09ddd8d
 | `session_status` | none | urn:agentbrowser:session-inspection:v1 | Inspect one session's metadata, sampled service-lease deadlines and available pages without refreshing idle lifetime. |
 | `snapshot` | pageId | urn:agentbrowser:page-snapshot:v1 | Read a self-contained page snapshot with current refs. |
 
-## unbound/forms (28 tools; 128297 result bytes)
+## unbound/forms (28 tools; 128403 result bytes)
 
 | Tool | Required arguments | Output contract | Purpose |
 | --- | --- | --- | --- |

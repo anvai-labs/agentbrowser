@@ -210,7 +210,7 @@ export interface ExtractResult {
   }>;
   warnings?: string[];
   /** Where the network policy is enforced for this session. */
-  egressEnforcement?: 'none' | 'preflight' | 'routed' | 'gateway';
+  egressEnforcement?: 'none' | 'preflight' | 'routed' | 'gateway' | 'gateway+routed';
   /** Which model adapter contributed (only when one is injected). */
   modelUsed?: string;
   tokenUsage?: Record<string, unknown>;

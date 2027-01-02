@@ -89,7 +89,7 @@ import type { FastifyError, FastifyInstance, FastifyReply, FastifyRequest } from
 import Fastify from 'fastify';
 import { ArtifactAuthorizer } from './artifact-auth.js';
 import { artifactStoreFromEnvironment } from './artifact-config.js';
-import { assertNoResponseLimit, egressGatewayFromEnvironment } from './egress-gateway-config.js';
+import { egressGatewayFromEnvironment } from './egress-gateway-config.js';
 import { engagementConfigFromEnvironment } from './engagement-config.js';
 import { type GrantFile, openGrantFile } from './grant-file.js';
 import { registerGrantRoutes } from './grant-routes.js';
@@ -649,10 +649,11 @@ export async function buildServer(options: ServerOptions = {}): Promise<FastifyI
   }
   if (policyIsFile) extractMaxBytes = policyLimiter.limits.extractMaxBytes ?? extractMaxBytes;
   const egressGateway = options.egressGateway ?? egressGatewayFromEnvironment(process.env);
-  if (egressGateway) {
-    assertNoResponseLimit(process.env.AGENTBROWSER_MAX_RESPONSE_BYTES);
-    assertNoResponseLimit(policyLimiter?.limits.maxResponseBytes);
-  }
+  const limitsResponses =
+    process.env.AGENTBROWSER_MAX_RESPONSE_BYTES !== undefined ||
+    policyLimiter?.limits.maxResponseBytes !== undefined ||
+    // It may have a limit of its own, which cannot be told from the default.
+    options.networkPolicy !== undefined;
   // TD-BROWSER-16 phase 4: the login browser. Not a session: no id, no refs,
   // no pages on any agent surface — only the operator routes below touch it.
   const loginBrowser = new LoginBrowserService({
@@ -782,6 +783,7 @@ export async function buildServer(options: ServerOptions = {}): Promise<FastifyI
       cdpAttachAdmission: attachAdmission,
       ownPorts: () => ownPorts,
       egressGateway,
+      limitsResponses,
       uploadGuard:
         options.uploadGuard ??
         uploadGuardFromEnvironment(

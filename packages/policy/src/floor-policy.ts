@@ -28,7 +28,7 @@ export interface RequestPolicyChain {
   checkResponse?(response: { headers: Record<string, string> }): Promise<void>;
   checkBodySize?(bytes: number): Promise<void>;
   checkResolvedAddresses?(addresses: string[], destination?: EgressDestination): Promise<void>;
-  /** Exists only where host and port are enough to decide, which a scope needs more for. */
+  /** For a connection, of which only host and port are known. Requests may be checked as well. */
   checkDestination?(destination: Readonly<{ hostname: string; port: number }>): Promise<void>;
   /** Every redirect hop must be checked (EngagementScopePolicy); see the engine port. */
   readonly requireRedirectGuard?: boolean;

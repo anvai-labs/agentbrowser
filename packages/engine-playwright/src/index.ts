@@ -10,7 +10,14 @@ import {
   keysOnly,
   pressOnly,
 } from './exact-target.js';
-import { logIn, PROXY_ONLY_ARGS, proxyOptions, watchRequests } from './gateway-lane.js';
+import {
+  assertConnected,
+  failureBehind,
+  logIn,
+  PROXY_ONLY_ARGS,
+  proxyOptions,
+  watchRequests,
+} from './gateway-lane.js';
 import { InFlightRequests } from './in-flight-requests.js';
 import { denyWorkersInDocument } from './worker-document-policy.js';
 /**
@@ -51,6 +58,7 @@ import type {
 import {
   childEnvironment,
   classifyNavigationFailure,
+  type EgressProxy,
   EngineError,
   NATIVE_FORM_EVIDENCE_LIMITS,
   normalizeEngineError,
@@ -2046,14 +2054,17 @@ export class PlaywrightChromiumEngine implements BrowserEngine {
       this.requireOpen();
 
       const proxy = options.egressProxy;
-      if (proxy && (!this.proxyOnly || options.requestPolicy?.requireRedirectGuard === true))
+      // Names resolve only at the proxy in such a browser, so without one nothing would load.
+      if ((proxy !== undefined) !== this.proxyOnly)
         throw new EngineError(
           'ENGINE_UNSUPPORTED',
-          'This browser cannot be limited to a proxy, or the session also needs its requests checked.',
+          proxy
+            ? 'This browser cannot be limited to a proxy.'
+            : 'This browser was started for sessions with a proxy.',
           false,
           { reason: 'EGRESS_PROXY_UNSUPPORTED' }
         );
-      const egress = proxy ? undefined : (options.requestPolicy ?? this.rootEgress);
+      const egress = options.requestPolicy ?? (proxy ? undefined : this.rootEgress);
 
       // Create browser context (incognito isolation)
       const locale = options.locale || 'en-US';
@@ -2108,9 +2119,8 @@ export class PlaywrightChromiumEngine implements BrowserEngine {
         ...(options.requestRecorder !== undefined ? { record: options.requestRecorder } : {}),
       };
       if (egress !== undefined) {
-        await this.installEgress(context, egress, requestSink);
-      }
-      if (proxy) watchRequests(context, proxy, requestSink);
+        await this.installEgress(context, egress, requestSink, proxy);
+      } else if (proxy) watchRequests(context, proxy, requestSink);
 
       // Seed cookies so a caller can reuse an already-authenticated session
       // (e.g. to skip an SSO / device-trust login the headless browser cannot
@@ -2449,7 +2459,8 @@ export class PlaywrightChromiumEngine implements BrowserEngine {
   private async installEgress(
     context: BrowserContext,
     egress: RequestPolicy,
-    sink: RequestEventSink
+    sink: RequestEventSink,
+    proxy?: EgressProxy
   ): Promise<void> {
     const headersFor = (
       hostname: string,
@@ -3091,17 +3102,20 @@ export class PlaywrightChromiumEngine implements BrowserEngine {
           await route.abort('failed');
           return;
         }
-        const response = await route.fetch({
-          maxRedirects: 0,
-          ...(probeClaim !== undefined
-            ? { headers: stripNonce(requestHeaders) }
-            : override !== undefined || wasParked
-              ? { headers: requestHeaders }
+        const response = await assertConnected(
+          await route.fetch({
+            maxRedirects: 0,
+            ...(probeClaim !== undefined
+              ? { headers: stripNonce(requestHeaders) }
+              : override !== undefined || wasParked
+                ? { headers: requestHeaders }
+                : {}),
+            ...(crossOriginPostData != null && crossOriginPostData.length > 0
+              ? { postData: crossOriginPostData }
               : {}),
-          ...(crossOriginPostData != null && crossOriginPostData.length > 0
-            ? { postData: crossOriginPostData }
-            : {}),
-        });
+          }),
+          proxy
+        );
         // All-hop enforcement: the browser never sees an UNCHECKED hop.
         // The chain is walked Node-side — fresh verdict, hop cap, and loop
         // detection per hop. Allowed chains terminate in deliverTerminal
@@ -3231,21 +3245,24 @@ export class PlaywrightChromiumEngine implements BrowserEngine {
             // omitted. Once Fetch rules drop it, use the same context's request
             // jar without that fallback. A later 307 must never restore it.
             recordInjection(absolute.toString());
-            const next = bodyDropped
-              ? await context.request.fetch(absolute.toString(), {
-                  headers: hopRequestHeaders,
-                  method: nextMethod,
-                  maxRedirects: 0,
-                  maxRetries: 0,
-                })
-              : await route.fetch({
-                  // Always explicit: an omitted set would replay the browser's
-                  // original headers on the hop, another host's cookies included.
-                  headers: hopRequestHeaders,
-                  url: absolute.toString(),
-                  method: nextMethod,
-                  maxRedirects: 0,
-                });
+            const next = await assertConnected(
+              bodyDropped
+                ? await context.request.fetch(absolute.toString(), {
+                    headers: hopRequestHeaders,
+                    method: nextMethod,
+                    maxRedirects: 0,
+                    maxRetries: 0,
+                  })
+                : await route.fetch({
+                    // Always explicit: an omitted set would replay the browser's
+                    // original headers on the hop, another host's cookies included.
+                    headers: hopRequestHeaders,
+                    url: absolute.toString(),
+                    method: nextMethod,
+                    maxRedirects: 0,
+                  }),
+              proxy
+            );
             currentUrl = absolute.toString();
             currentMethod = nextMethod;
             const previous = current;
@@ -3375,15 +3392,20 @@ export class PlaywrightChromiumEngine implements BrowserEngine {
           await current.dispose();
         }
       } catch (error) {
+        const failure = failureBehind(error, url, proxy);
+        const reason = failure?.blocked
+          ? 'egress_policy'
+          : (failure?.reason ?? classifyNavigationFailure(error, 'transport'));
+        const { blocked, ...why } = { blocked: false, ...failure, reason };
         emitRequest('request.failed', request, {
-          blocked: false,
-          reason: classifyNavigationFailure(error, 'transport'),
+          blocked,
+          ...why,
           ...(probeClaim !== undefined ? { probe: true } : {}),
         });
         if (probeClaim !== undefined && !probeClaim.settled) {
           fetchLane.settle(probeClaim, {
             kind: 'failed',
-            detail: classifyNavigationFailure(error, 'transport'),
+            detail: reason,
           });
         }
         if (!terminalStarted && request.isNavigationRequest()) {
@@ -3393,8 +3415,8 @@ export class PlaywrightChromiumEngine implements BrowserEngine {
           } catch {}
           if (mainNavigation) {
             sink.navigationFailures.set(request, {
-              kind: 'failed',
-              reason: classifyNavigationFailure(error, 'transport'),
+              kind: blocked ? 'blocked' : 'failed',
+              ...why,
             });
             await fulfill({
               status: 502,

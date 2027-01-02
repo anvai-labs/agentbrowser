@@ -223,9 +223,9 @@ export interface ApprovalPolicy {
 
 /**
  * ADR-035: `none`, only addresses the agent opens (`preflight`), requests inside the browser
- * (`routed`), or connections outside of it (`gateway`).
+ * (`routed`), connections outside of it (`gateway`), or both.
  */
-export type EgressEnforcement = 'none' | 'preflight' | 'routed' | 'gateway';
+export type EgressEnforcement = 'none' | 'preflight' | 'routed' | 'gateway' | 'gateway+routed';
 
 /**
  * Session creation response

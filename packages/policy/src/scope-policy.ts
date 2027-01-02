@@ -210,7 +210,12 @@ const DENIED = 'POLICY_DENIED' as const;
  * that binds a host goes through this, so a rule binds exactly what it names; an
  * un-normalized rule would bind nothing (and an unbound path rule widens the scope).
  */
-const normalizeHost = (host: string): string => host.toLowerCase().replace(/\.+$/, '');
+/** One spelling: URLs put IPv6 addresses in brackets, and connections do not. */
+const normalizeHost = (host: string): string =>
+  host
+    .toLowerCase()
+    .replace(/^\[(.*)\]$/, '$1')
+    .replace(/\.+$/, '');
 
 /** Do two host patterns (exact or ".suffix") admit at least one common host? */
 const patternsOverlap = hostPatternsOverlap;
@@ -366,6 +371,7 @@ export class EngagementScopePolicy {
       checkResponse?(response: { headers: Record<string, string> }): Promise<void>;
       checkBodySize?(bytes: number): Promise<void>;
       checkResolvedAddresses?(addresses: string[], destination?: EgressDestination): Promise<void>;
+      checkDestination?(destination: Readonly<{ hostname: string; port: number }>): Promise<void>;
     },
     scope: EngagementScopeOptions
   ) {
@@ -854,14 +860,7 @@ export class EngagementScopePolicy {
     return ['GET', 'HEAD'].includes(method) && STATIC_ASSET_TYPES.has(resourceType);
   }
 
-  private rules(request: {
-    hostname: string;
-    url?: string;
-    method?: string;
-    headers?: Record<string, string>;
-    resourceType?: string;
-    initiatorHost?: string;
-  }): void {
+  private assertOpen(): void {
     if (this.stopped !== undefined) {
       throw scopeDenial(
         'SCOPE_LEDGER_UNAVAILABLE',
@@ -871,15 +870,26 @@ export class EngagementScopePolicy {
     if (this.expiresAt !== undefined && this.now() >= this.expiresAt) {
       throw scopeDenial('SCOPE_EXPIRED', `engagement scope expired at ${this.expiresAt}`);
     }
+  }
+
+  private rules(request: {
+    hostname: string;
+    url?: string;
+    method?: string;
+    headers?: Record<string, string>;
+    resourceType?: string;
+    initiatorHost?: string;
+  }): void {
+    this.assertOpen();
     if (this.budget !== undefined && this.spent >= this.budget) {
       throw scopeDenial(
         'SCOPE_BUDGET_EXHAUSTED',
         `request budget ${this.budget} spent (denying further traffic)`
       );
     }
-    const hostname = request.hostname.toLowerCase();
+    const hostname = normalizeHost(request.hostname);
     const program = this.allowed.some((pattern) => hostMatches(hostname, pattern));
-    const initiatorHost = request.initiatorHost;
+    const initiatorHost = request.initiatorHost && normalizeHost(request.initiatorHost);
     const assetEntry = this.assetHosts.find((entry) => hostMatches(hostname, entry.host));
     const asset = assetEntry !== undefined;
     if (!program && !(asset && this.admitsNonProgramHost(assetEntry, request, initiatorHost))) {
@@ -982,6 +992,26 @@ export class EngagementScopePolicy {
         }
       }
     }
+  }
+
+  /**
+   * For a connection, of which only host and port are known. It allows what some request there could
+   * be allowed, and spends nothing: each request still has to pass `checkRequest`.
+   */
+  async checkDestination(destination: Readonly<{ hostname: string; port: number }>): Promise<void> {
+    this.assertOpen();
+    const { port } = destination;
+    const hostname = normalizeHost(destination.hostname);
+    const named = [...this.allowed, ...this.assetHosts.map(({ host }) => host)];
+    if (
+      !named.some((pattern) => hostMatches(hostname, pattern)) ||
+      this.excludedHosts.some((pattern) => hostMatches(hostname, pattern)) ||
+      this.ports?.has(port) === false
+    )
+      throw scopeDenial('SCOPE_HOST_DENIED', `${hostname}:${port} is outside the engagement scope`);
+    if (!this.base.checkDestination)
+      throw scopeDenial('SCOPE_HOST_DENIED', 'the base policy cannot decide connections');
+    await this.base.checkDestination({ hostname, port });
   }
 
   async checkRequest(request: {

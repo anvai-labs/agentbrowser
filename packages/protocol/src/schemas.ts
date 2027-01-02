@@ -614,10 +614,11 @@ export const EgressEnforcementSchema = Type.Union(
     Type.Literal('preflight'),
     Type.Literal('routed'),
     Type.Literal('gateway'),
+    Type.Literal('gateway+routed'),
   ],
   {
     description:
-      'Where the network policy is enforced: nowhere, only for addresses the agent opens, for requests inside the browser, or for connections outside of it.',
+      'Where the network policy is enforced: nowhere, only for addresses the agent opens, for requests inside the browser, for connections outside of it, or for both.',
   }
 );
 
