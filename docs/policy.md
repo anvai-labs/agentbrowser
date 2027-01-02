@@ -331,7 +331,15 @@ or `POST /v1/policy/check`, or the read-only `policy` MCP tool, or the SDK's
 classified and answered exactly as enforcement would answer it; a hostname passes the name-level
 rules (metadata names are floor-denied; `localhost` answers by name) and then gets one answer per
 class set — the public set is decided, and the loopback/private sets honestly answer
-*depends on the resolved address*. `GET /v1/policy` summarizes the loaded policy — version,
+*depends on the resolved address*. 
+An answer with `approval: "operator"` needs a person: AgentBrowser asks the operator when it happens, and they have
+the last word. `allowed` is what the rules say without them. It is set for page actions that need approval where
+human approvals are on, for local addresses, downloads, service workers and cookie export that no rule speaks about
+in the `local` profile, and for every permitted cookie handoff. The check knows no session or page, so it cannot
+see approvals already given, a session's own limits, that sessions with your sign-in ask about more, that `fetch`
+asks unless it only reads, or that an action which names no control asks when a rule holds back a named one.
+
+`GET /v1/policy` summarizes the loaded policy — version,
 limits, and one decision per capability "for a default session of the caller's tenant". Both
 routes are rate-limited per tenant.
 

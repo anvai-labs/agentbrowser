@@ -203,8 +203,10 @@ import {
   approvalModeOf,
   type CapabilityAction,
   combineControls,
+  isDefaultCapability,
   LegacyAuthorizer,
-  policyCheck,
+  type OperatorAnswers,
+  operatorCheck,
   TenantBindingAuthorizer,
 } from '@agentbrowser/policy-engine';
 import type {
@@ -3757,7 +3759,17 @@ export class AgentBrowserService {
       if (refusal !== undefined)
         return [{ classSet: 'floor', answer: { kind: 'decision', decision: refusal } }];
     }
-    return policyCheck(this.authorizer, request);
+    const ruleDecision = this.actionRiskPolicy.decisionOf(request.context?.matchedRule);
+    const context = { ...request.context, ...(ruleDecision ? { ruleDecision } : {}) };
+    return operatorCheck(this.authorizer, { ...request, context }, this.operatorAnswers());
+  }
+
+  private operatorAnswers(): OperatorAnswers {
+    return {
+      approvals: this.grants !== undefined,
+      onRisk: this.askOnRisk,
+      handoff: this.loginBrowser?.isEnabled === true,
+    };
   }
 
   /**
@@ -3863,10 +3875,12 @@ export class AgentBrowserService {
       'cookie.export',
       'session.headed',
     ] as const) {
-      summary[action] = this.authorizer.decide({
-        action,
-        context: tenantId === undefined ? {} : { tenantId },
-      });
+      const [entry] = operatorCheck(
+        this.authorizer,
+        { action, ...(tenantId === undefined ? {} : { tenantId }) },
+        this.operatorAnswers()
+      );
+      if (entry?.answer.kind === 'decision') summary[action] = entry.answer.decision;
     }
     // TD-BROWSER-16 phase 7: the handoff entry answers the DEFAULT decision
     // (no per-domain rule engaged — the ask uses the sentinel domain '*').
@@ -3875,10 +3889,14 @@ export class AgentBrowserService {
     // time. A policy file's per-domain rules are raw Cedar text; enumerating
     // grants from arbitrary text is not sound, so the default + check pair
     // IS the per-domain surface.
-    summary['cookie.handoff'] = this.authorizer.decide({
+    const handoff = this.authorizer.decide({
       action: 'cookie.handoff',
       context: { domain: '*', ...(tenantId !== undefined ? { tenantId } : {}) },
     });
+    summary['cookie.handoff'] =
+      handoff.allowed && this.operatorAnswers().handoff
+        ? { ...handoff, approval: 'operator' }
+        : handoff;
     return summary;
   }
 
@@ -3898,8 +3916,7 @@ export class AgentBrowserService {
 
   /** Allowed only because nobody wrote a rule; `policy export` writes that default by name. */
   private isUnruled(action: CapabilityAction, tenantId: string | undefined): boolean {
-    const { ruleMatched, rulesMatched } = this.decideCapability(action, tenantId);
-    return (rulesMatched ?? [ruleMatched]).every((rule) => rule === 'env.capability.default');
+    return isDefaultCapability(this.decideCapability(action, tenantId));
   }
 
   /** The session's questions about downloads, unless the operator's rules already answer them. */

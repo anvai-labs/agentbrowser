@@ -97,6 +97,18 @@ const DEFAULT_REFUSALS: ReadonlySet<string | undefined> = new Set([
   'env.block-private',
 ]);
 
+/**
+ * Whether a refused address is refused only because no rule speaks about it. A forbid in a policy
+ * file is named in `rulesMatched`. It counts as a rule whatever its id, also where
+ * `policy export` copied a default into the file.
+ */
+export const isDefaultRefusal = ({ allowed, ruleMatched, rulesMatched }: PolicyDecision): boolean =>
+  !allowed && rulesMatched === undefined && DEFAULT_REFUSALS.has(ruleMatched);
+
+/** Whether a capability is allowed only because no rule speaks about it. */
+export const isDefaultCapability = ({ ruleMatched, rulesMatched }: PolicyDecision): boolean =>
+  (rulesMatched ?? [ruleMatched]).every((rule) => rule === 'env.capability.default');
+
 /** NetworkPolicy's exception hook, answered by an Authorizer. */
 export function egressExceptionsOf(authorizer: Authorizer): EgressExceptions {
   return Object.freeze({
@@ -108,13 +120,8 @@ export function egressExceptionsOf(authorizer: Authorizer): EgressExceptions {
       authorizer.decide({ action: 'request', context }).allowed,
     unruled: (context: EgressExceptionContext) =>
       context.addressClasses.every((type) => {
-        const { allowed, ruleMatched, rulesMatched } = authorizer.decide({
-          action: `request.${type}`,
-          context,
-        });
-        // A forbid in a policy file is named in rulesMatched. It counts as a rule whatever its
-        // id, also where `policy export` copied a default into the file.
-        return allowed || (rulesMatched === undefined && DEFAULT_REFUSALS.has(ruleMatched));
+        const decision = authorizer.decide({ action: `request.${type}`, context });
+        return decision.allowed || isDefaultRefusal(decision);
       }),
   });
 }

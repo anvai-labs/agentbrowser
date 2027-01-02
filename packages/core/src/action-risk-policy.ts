@@ -149,6 +149,11 @@ export class ActionRiskPolicy {
     return this.unknownRisk;
   }
 
+  /** What a rule says by itself. Rules that only classify say nothing. */
+  decisionOf(ruleId: string | undefined): ApprovalMode | undefined {
+    return this.rules.find(({ id }) => id === ruleId)?.decision;
+  }
+
   /** Whether any operator rule marks actions with this effect. Real browsers never report one. */
   marks(effect: ActionEffectType): boolean {
     return this.rules.some((rule) => rule.effect === effect);

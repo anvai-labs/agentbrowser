@@ -179,6 +179,10 @@ function captureInteger(value: string, flag: string): number {
 }
 
 /** Human rendering is a projection of server facts; JSON remains the full view. */
+/** `approval` comes first: with it, the operator has the last word. */
+const verdictOf = (decision?: { allowed: boolean; approval?: string }): string =>
+  decision?.approval ? 'needs the operator to approve' : decision?.allowed ? 'allowed' : 'denied';
+
 function sessionFacts(view: import('@agentbrowser/sdk-typescript').SessionResponse): string[] {
   const facts = view.diagnostics;
   const lease = view.lease;
@@ -3711,9 +3715,7 @@ export function buildCli(deps: CliDependencies): Cli {
               const lines = [result.policyVersion];
               lines.push(`summary for ${result.summaryFor}`);
               for (const [name, decision] of Object.entries(result.capabilities)) {
-                lines.push(
-                  `${name}: ${decision.allowed ? 'allowed' : 'denied'} (${decision.ruleMatched ?? 'none'})`
-                );
+                lines.push(`${name}: ${verdictOf(decision)} (${decision.ruleMatched ?? 'none'})`);
               }
               return lines;
             });
@@ -3768,7 +3770,7 @@ export function buildCli(deps: CliDependencies): Cli {
                 result.answers.map((a) => {
                   if (a.answer.kind === 'decision') {
                     const d = a.answer.decision;
-                    return `${a.classSet}: ${d?.allowed ? 'allowed' : 'denied'} (${d?.ruleMatched ?? 'none'})`;
+                    return `${a.classSet}: ${verdictOf(d)} (${d?.ruleMatched ?? 'none'})`;
                   }
                   return `${a.classSet}: depends on the resolved address`;
                 })

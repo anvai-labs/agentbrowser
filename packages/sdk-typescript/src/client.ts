@@ -1269,6 +1269,15 @@ export class SessionsClient {
   }
 }
 
+export interface PolicyAnswer {
+  /** What the rules say without a person. */
+  allowed: boolean;
+  reason?: string;
+  ruleMatched?: string;
+  /** The operator is asked when it happens, and has the last word. */
+  approval?: 'operator';
+}
+
 /**
  * AgentBrowser SDK Client
  */
@@ -1311,7 +1320,7 @@ export class AgentBrowserClient {
     policyVersion: string;
     limits?: Record<string, number>;
     summaryFor: string;
-    capabilities: Record<string, { allowed: boolean; reason?: string; ruleMatched?: string }>;
+    capabilities: Record<string, PolicyAnswer>;
     unconditional?: string;
   }> {
     return this.http.requestJson('/v1/policy');
@@ -1398,7 +1407,7 @@ export class AgentBrowserClient {
       classSet: string;
       answer: {
         kind: string;
-        decision?: { allowed: boolean; reason?: string; ruleMatched?: string };
+        decision?: PolicyAnswer;
       };
     }>;
   }> {

@@ -1,5 +1,5 @@
 import { isIPv6 } from 'node:net';
-import { policyHost, usableHost } from '@agentbrowser/core';
+import { type ApprovalMode, policyHost, usableHost } from '@agentbrowser/core';
 import {
   classifyIPAddress,
   type EgressExceptionContext,
@@ -45,6 +45,8 @@ export interface PolicyCheckRequest {
   context?: {
     effect?: string;
     matchedRule?: string;
+    /** What that rule says, where rules are not part of the policy. Set by the service. */
+    ruleDecision?: ApprovalMode;
     hostname?: string;
     action?: string;
     role?: string;
@@ -81,12 +83,19 @@ export function policyCheck(
   const tenant = request.tenantId === undefined ? undefined : { tenantId: request.tenantId };
 
   if (request.action === 'act' || request.action === 'act.unattended') {
-    const { effect, matchedRule, hostname, ...subject } = request.context ?? {};
+    const { effect, matchedRule, ruleDecision, hostname, ...subject } = request.context ?? {};
     const classification = {
       ...subject,
       ...(hostname !== undefined ? { hostname: policyHost(hostname) } : {}),
       effect: (effect ?? 'unknown') as never,
-      ...(matchedRule !== undefined ? { rule: { id: matchedRule } } : {}),
+      ...(matchedRule !== undefined
+        ? {
+            rule: {
+              id: matchedRule,
+              ...(ruleDecision !== undefined ? { decision: ruleDecision } : {}),
+            },
+          }
+        : {}),
       ...tenant,
     };
     return [
@@ -141,7 +150,7 @@ export function policyCheck(
   }
 
   // Spelled as enforcement spells it: a URL hostname, IPv6 literals bracketed.
-  const requested = request.target ?? '';
+  const requested = asUrlHost(request.target ?? '');
   const host = policyHost(requested);
   if (/[^\0-\x7f]/.test(host) || (requested.startsWith('[') && !isIPv6(host)))
     return one('invalid', FLOOR_INVALID_IP);
@@ -206,6 +215,14 @@ export function policyCheck(
       ? { allowed: false, reason: 'not a loopback address', ruleMatched: 'env.block-loopback' }
       : decide(byName(classes), byAddress(host))
   );
+}
+
+/** URLs turn `127.1`, `0x7f.1` and `2130706433` into the address they mean. */
+function asUrlHost(target: string): string {
+  // Four groups are an address already, or ambiguous, and are judged as they are.
+  if (!/^(?:0x[\da-f]*|\d+)(?:\.(?:0x[\da-f]*|\d+))*\.?$/i.test(target)) return target;
+  if (/^\d+(?:\.\d+){3}$/.test(target)) return target;
+  return URL.canParse(`http://${target}`) ? new URL(`http://${target}`).hostname : target;
 }
 
 type AddressClasses = EgressExceptionContext['addressClasses'];

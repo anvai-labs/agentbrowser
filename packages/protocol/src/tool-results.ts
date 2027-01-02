@@ -69,6 +69,7 @@ const decisionSchema = Type.Object({
   allowed: Type.Boolean(),
   reason: Type.Optional(Type.String()),
   ruleMatched: Type.Optional(Type.String()),
+  approval: Type.Optional(Type.Literal('operator')),
 });
 
 /** MCP `policy` without an action: the loaded policy's summary for the caller. */

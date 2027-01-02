@@ -70,6 +70,8 @@ built by `.github/workflows/release.yml` (binaries + server tarballs on GitHub R
 
 ### Added
 
+- **Policy answers say when the operator is asked.** `policy check`, the policy summary and MCP `policy` add
+  `approval: "operator"` where a person has the last word. `allowed` keeps its meaning.
 - **The gateway can use your own HTTP proxy** (`AGENTBROWSER_UPSTREAM_PROXY`) for pages and downloads. Names are still
   looked up and checked here, unless you leave that to the proxy.
 - **Sessions can connect through their own gateway** (`AGENTBROWSER_EGRESS_GATEWAY=on`, launched Chromium). It applies
