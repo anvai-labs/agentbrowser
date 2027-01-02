@@ -210,6 +210,7 @@ export class SessionCoordinator {
       if (request.requestPolicy !== undefined) {
         sessionOptions.requestPolicy = request.requestPolicy;
       }
+      if (request.egressProxy !== undefined) sessionOptions.egressProxy = request.egressProxy;
 
       // ADR-019: off by default; explicit per-session opt-out of the
       // service-worker block that a request policy otherwise imposes.
@@ -788,6 +789,7 @@ export class SessionCoordinator {
  */
 export type CoordinatedSessionRequest = SessionRequest & {
   requestPolicy?: import('@agentbrowser/engine').RequestPolicy;
+  egressProxy?: import('@agentbrowser/engine').EgressProxy;
   downloadPolicy?: import('@agentbrowser/engine').EngineSessionOptions['downloadPolicy'];
   allowServiceWorkers?: import('@agentbrowser/engine').EngineSessionOptions['allowServiceWorkers'];
   requestRecorder?: import('@agentbrowser/engine').EngineSessionOptions['requestRecorder'];

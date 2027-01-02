@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import type { ActionRiskClassification } from '@agentbrowser/core';
+import type { ActionRiskClassification, RuledControl } from '@agentbrowser/core';
 import {
   CEDAR_SCHEMA,
   CEDAR_SCHEMA_VERSION,
@@ -15,6 +15,7 @@ import {
   type RequestAuthorizationRequest,
 } from './authorizer.js';
 import { normalizeSourceForCedar } from './cedar-generator.js';
+import { ruledControls } from './ruled-controls.js';
 
 /**
  * TD-BROWSER-15 phase 3b: an `Authorizer` decided by Cedar, applying every
@@ -73,6 +74,7 @@ export class CedarAuthorizer implements Authorizer {
   private readonly internalIds = new Set<string>();
   private readonly staticPolicies: Record<string, string>;
   private trapReason: string | undefined;
+  readonly ruledControls: readonly RuledControl[];
 
   constructor(options: CedarAuthorizerOptions) {
     const { document } = options;
@@ -119,8 +121,10 @@ export class CedarAuthorizer implements Authorizer {
     }
     // Every policy's @rule annotation must match the document's ruleId;
     // @internal annotations are collected for confidential reporting.
+    const controls: RuledControl[] = [];
     for (const [key, text] of Object.entries(this.staticPolicies)) {
       const json = cedar.policyToJson(text);
+      if (json.type === 'success') controls.push(...ruledControls(json.json));
       const annotation =
         json.type === 'success' ? json.json.annotations?.rule?.toString() : undefined;
       if (annotation !== this.rules.get(key)) {
@@ -133,6 +137,7 @@ export class CedarAuthorizer implements Authorizer {
         if (id !== undefined) this.internalIds.add(id);
       }
     }
+    this.ruledControls = controls;
     const schema = cedar.preparseSchema(CEDAR_SCHEMA_VERSION, CEDAR_SCHEMA);
     const set = cedar.preparsePolicySet(this.policySetId, {
       staticPolicies: this.staticPolicies,

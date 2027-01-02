@@ -128,6 +128,22 @@ export const isOrdinary = (
     // A line break is the Enter key.
     (action === 'typeText' && !/[\r\n]/.test(String(value))));
 
+/** Input that can work a control on the page. Without an element, some keys only move about. */
+export const worksControls = ({
+  action,
+  key,
+  target,
+}: {
+  action: string;
+  key?: string | undefined;
+  target?: unknown;
+}): boolean =>
+  action === 'press'
+    ? target !== undefined || !/^(?:Shift\+)?(?:Tab|Escape|PageUp|PageDown)$/.test(key ?? '')
+    : /^(?:click|dblclick|clickAt|check|uncheck|select|fill|typeText|clear|upload|uploadAt)$/.test(
+        action
+      );
+
 /** One action at a time for each page, except those that another one may be waiting for. */
 export const takesTurn = (action: string | undefined): boolean =>
   !['wait', 'acceptDialog', 'dismissDialog'].includes(action ?? '');

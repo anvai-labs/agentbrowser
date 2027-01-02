@@ -573,6 +573,8 @@ export const EngineCapabilitiesSchema = Type.Object({
   coordinateInput: Type.Optional(Type.Boolean()),
   /** ADR-030: scoped origin-context API probes (prepareFetch + fetch action). */
   pageFetch: Type.Optional(Type.Boolean()),
+  /** Can make sure that an action works the named control and no other. */
+  exactTarget: Type.Optional(Type.Boolean()),
   supportsScreenshots: Type.Boolean(),
   supportsPdf: Type.Boolean(),
   supportsDownloads: Type.Boolean(),
@@ -586,6 +588,8 @@ export const EngineCapabilitiesSchema = Type.Object({
   supportsCdpAttach: Type.Optional(Type.Boolean()),
   requestRecording: Type.Optional(Type.Boolean()),
   assetRequestClassification: Type.Optional(Type.Boolean()),
+  /** ADR-035: can send all traffic of a session through a proxy. */
+  egressProxy: Type.Optional(Type.Boolean()),
   requestHeaderInjection: Type.Optional(Type.Boolean()),
   userAgentOverride: Type.Optional(Type.Boolean()),
   supportedObservationModes: Type.Array(ObservationModeSchema, { minItems: 1 }),
@@ -604,10 +608,24 @@ export const EngineInfoSchema = Type.Object({
 // Response Schemas
 // ============================================================================
 
+export const EgressEnforcementSchema = Type.Union(
+  [
+    Type.Literal('none'),
+    Type.Literal('preflight'),
+    Type.Literal('routed'),
+    Type.Literal('gateway'),
+  ],
+  {
+    description:
+      'Where the network policy is enforced: nowhere, only for addresses the agent opens, for requests inside the browser, or for connections outside of it.',
+  }
+);
+
 export const SessionResponseSchema = Type.Object({
   trace: Type.Optional(ScopeTraceModeSchema),
   traceDropped: Type.Optional(Type.Integer({ minimum: 0 })),
   policyVersion: Type.Optional(Type.String()),
+  egressEnforcement: Type.Optional(EgressEnforcementSchema),
   warnings: Type.Optional(Type.Array(Type.String())),
   sessionId: Type.String({ pattern: '^ses_[a-zA-Z0-9_]+$' }),
   engine: EngineInfoSchema,

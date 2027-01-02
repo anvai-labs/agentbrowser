@@ -20,6 +20,7 @@ import {
 import { deploymentModeFromEnvironment } from './cdp-config.js';
 import { operatorCdpFromEnvironment } from './cdp-startup.js';
 import { clamdAddressFromEnvironment, clamdStartupWarning } from './clamd-inspector.js';
+import { egressGatewayFromEnvironment } from './egress-gateway-config.js';
 import { extractMaxBytesFromEnvironment } from './extraction-config.js';
 import { downloadHookFromEnvironment } from './hook-inspector.js';
 import { localSetup } from './local-setup.js';
@@ -133,6 +134,7 @@ const engine = new PlaywrightChromiumEngine({
   // ADR-025 §3: while the login browser is enabled, the shared pool
   // launches with the WebRTC IP-handling policy pinned (phase 6).
   ...(loginBrowserEnabled ? { forceWebrtcIpHandlingPolicy: true } : {}),
+  egressProxy: egressGatewayFromEnvironment(process.env),
 });
 if (operatorCdp)
   console.warn(

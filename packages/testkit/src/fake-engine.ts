@@ -80,6 +80,8 @@ export class FakeEngine implements BrowserEngine {
       supportsPersistentStorage: true,
       supportsAccessibilityTree: true,
       supportsCdp: false,
+      // Nothing is in or around another element here.
+      exactTarget: true,
       // No network traffic, so every (zero) request outcome is recorded.
       requestRecording: true,
       supportedObservationModes: [...DELIVERED_OBSERVATION_MODES],

@@ -231,6 +231,11 @@ export class NetworkPolicy {
     if (this.options.enableLogging) this.logRequest({ ...request, action: 'allowed' });
   }
 
+  /** For a connection of which only host and port are known, such as a tunnel. */
+  async checkDestination(destination: Readonly<{ hostname: string; port: number }>): Promise<void> {
+    this.checkDestinationHost(destination);
+  }
+
   private checkDestinationHost(destination: EgressDestination): void {
     const hostname = canonicalHostname(destination.hostname);
     const address = classifyIPAddress(hostname);
@@ -655,6 +660,15 @@ export class SessionHostPolicy {
       hostname,
       ...(request.url !== undefined ? { url: request.url } : {}),
     });
+  }
+
+  async checkDestination({
+    hostname,
+    port,
+  }: Readonly<{ hostname: string; port: number }>): Promise<void> {
+    const host = hostname.toLowerCase();
+    this.hosts.check(host);
+    await this.base.checkDestination({ hostname: host, port });
   }
 
   snapshotForGateway(options: GatewayPolicyOptions = {}): GatewayPolicySnapshot<SessionHostPolicy> {

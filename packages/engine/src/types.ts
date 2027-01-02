@@ -43,7 +43,32 @@ export interface EngineRequestRecord {
   data: Record<string, unknown>;
 }
 
+/** ADR-035: the only way out for a session's browser. What stands behind it is not said. */
+export interface EgressProxy {
+  readonly server: string;
+  readonly username: string;
+  readonly password: string;
+  /** Answered by the proxy itself, once, so that the browser can log in before any page exists. */
+  readonly greeting: string;
+  /** Why the latest connection there failed, if it did. */
+  failureOf(
+    hostname: string,
+    port: number
+  ):
+    | { readonly blocked: true; readonly rule?: string }
+    | {
+        readonly blocked: false;
+        readonly reason: import('@agentbrowser/protocol').NavigationFailureReason;
+      }
+    | undefined;
+}
+
 export interface EngineSessionOptions {
+  /**
+   * Makes every connection of the session, instead of `requestPolicy` inside the browser. Engines
+   * advertising `egressProxy` honour it; creation fails where it cannot be made to hold.
+   */
+  egressProxy?: EgressProxy;
   /**
    * T10 M2: called for every request outcome in the session — any page,
    * popup or worker, before any page attribution — so an engagement ledger
@@ -352,9 +377,10 @@ export interface EngineAction {
   onOrigin?: string;
   /**
    * Press, type or choose only in the target itself: never in a control within, around or over it.
+   * With `'name'`, one with the same visible name in or around it is fine too.
    * Refuses with reason `exact_target`, and `started: false` while the page has received nothing.
    */
-  exactTarget?: boolean;
+  exactTarget?: true | 'name';
   [key: string]: unknown;
 }
 
@@ -504,6 +530,8 @@ export interface EngineSession {
   readonly disconnected?: AbortSignal | undefined;
   /** Immutable launch/context facts, captured by the adapter that owns them. */
   readonly diagnostics?: import('@agentbrowser/protocol').SessionDiagnostics | undefined;
+  /** Set when `egressProxy` was applied; a session without it may connect by itself. */
+  readonly egressProxied?: true;
   /** Diagnostics from the engine host, shared by all consumption surfaces. */
   readonly warnings?: readonly string[];
   /** Consume a captured download by unique ID, or an unambiguous legacy filename. */

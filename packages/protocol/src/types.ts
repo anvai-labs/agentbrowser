@@ -222,6 +222,12 @@ export interface ApprovalPolicy {
 }
 
 /**
+ * ADR-035: `none`, only addresses the agent opens (`preflight`), requests inside the browser
+ * (`routed`), or connections outside of it (`gateway`).
+ */
+export type EgressEnforcement = 'none' | 'preflight' | 'routed' | 'gateway';
+
+/**
  * Session creation response
  */
 export interface SessionResponse {
@@ -229,6 +235,8 @@ export interface SessionResponse {
   warnings?: string[];
   /** TD-BROWSER-15 phase 4: the policy version the session decides under. */
   policyVersion?: string;
+  /** ADR-035: where the network policy is enforced for this session. */
+  egressEnforcement?: EgressEnforcement;
   sessionId: string;
   engine: EngineInfo;
   createdAt: string;
@@ -267,6 +275,10 @@ export interface EngineCapabilities {
   coordinateInput?: boolean;
   /** ADR-030: scoped origin-context API probes (prepareFetch + fetch action). */
   pageFetch?: boolean;
+  /** Can make sure that an action works the named control and no other. */
+  exactTarget?: boolean;
+  /** ADR-035: can send all traffic of a session through a proxy. */
+  egressProxy?: boolean;
   requestHeaderInjection?: boolean;
   userAgentOverride?: boolean;
   supportedObservationModes: ObservationMode[];

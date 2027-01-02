@@ -1,4 +1,4 @@
-import type { ActionRiskClassification, ApprovalMode } from '@agentbrowser/core';
+import type { ActionRiskClassification, ApprovalMode, RuledControl } from '@agentbrowser/core';
 import type { EgressExceptionContext, EgressExceptions } from '@agentbrowser/policy';
 import type { PolicyDecision } from '@agentbrowser/protocol';
 
@@ -69,6 +69,8 @@ export type AuthorizationRequest =
 export interface Authorizer {
   /** Identifies the policy that made a decision; stamped on sessions later. */
   readonly version: string;
+  /** The controls that `act` rules single out by name or role. */
+  readonly ruledControls?: readonly RuledControl[] | undefined;
   decide(request: AuthorizationRequest): PolicyDecision;
 }
 

@@ -69,7 +69,9 @@ export function registerGrantRoutes(
   app: FastifyInstance,
   service: GrantService | undefined,
   /** Throws when the request names no tenant. */
-  callerOf: (request: FastifyRequest) => GrantCaller
+  callerOf: (request: FastifyRequest) => GrantCaller,
+  /** What a withdrawn approval allowed has to end. */
+  onRevoked: () => void
 ): void {
   const open = { config: { operatorRoute: true, publication: 'lifecycle' as const } };
   let waiting = 0;
@@ -159,6 +161,8 @@ export function registerGrantRoutes(
 
   app.delete('/grants/:id', open, async (request) => {
     const { tenant, approver } = approverOf(request);
-    return viewGrant(answer(() => grantsFor().revoke(tenant, idOf(request), approver)));
+    const revoked = answer(() => grantsFor().revoke(tenant, idOf(request), approver));
+    onRevoked();
+    return viewGrant(revoked);
   });
 }

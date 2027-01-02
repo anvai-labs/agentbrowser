@@ -28,6 +28,8 @@ export interface RequestPolicyChain {
   checkResponse?(response: { headers: Record<string, string> }): Promise<void>;
   checkBodySize?(bytes: number): Promise<void>;
   checkResolvedAddresses?(addresses: string[], destination?: EgressDestination): Promise<void>;
+  /** Exists only where host and port are enough to decide, which a scope needs more for. */
+  checkDestination?(destination: Readonly<{ hostname: string; port: number }>): Promise<void>;
   /** Every redirect hop must be checked (EngagementScopePolicy); see the engine port. */
   readonly requireRedirectGuard?: boolean;
   /** Service-side navigation preflight without spending scope budget (EngagementScopePolicy). */
@@ -100,6 +102,7 @@ export class FloorPolicy implements RequestPolicyChain {
   >;
   declare readonly preflightCheck?: NonNullable<RequestPolicyChain['preflightCheck']>;
   declare readonly requireRedirectGuard?: true;
+  declare readonly checkDestination?: NonNullable<RequestPolicyChain['checkDestination']>;
 
   declare readonly headersForRequest?: NonNullable<RequestPolicyChain['headersForRequest']>;
   declare readonly injectedHeaderNames?: NonNullable<RequestPolicyChain['injectedHeaderNames']>;
@@ -116,7 +119,14 @@ export class FloorPolicy implements RequestPolicyChain {
       checkBodySize,
       checkResolvedAddresses,
       preflightCheck,
+      checkDestination,
     } = base;
+    if (checkDestination) {
+      this.checkDestination = async (destination) => {
+        await this.checkFloor(destination.hostname, destination.port);
+        await checkDestination.call(base, destination);
+      };
+    }
     if (preflightCheck) {
       this.preflightCheck = async (request) => {
         await this.checkFloor(request.hostname, effectivePort(request.url));

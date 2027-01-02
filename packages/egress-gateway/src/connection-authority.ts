@@ -1,11 +1,17 @@
 import { randomUUID } from 'node:crypto';
 import { lookup } from 'node:dns/promises';
 import { BlockList, isIP, Socket } from 'node:net';
-import { EngineError, type ProtocolErrorCode, type RequestPolicy } from '@agentbrowser/engine';
+import {
+  classifyNavigationFailure,
+  EngineError,
+  type ProtocolErrorCode,
+  type RequestPolicy,
+} from '@agentbrowser/engine';
 import type { DestinationPolicy } from '@agentbrowser/policy';
 import {
   ErrorCode,
   isScopeDenialCode,
+  type NavigationFailureReason,
   refusalRule,
   type ScopeDenialCode,
 } from '@agentbrowser/protocol';
@@ -13,6 +19,8 @@ import {
 // Internal TCP ownership primitive.
 // No browser, HTTP, TLS, redirects, proxy or session integration lives here.
 const MAX_TIMER_MS = 2_147_483_647;
+/** How long an address may stay silent while there are others to try. */
+const PATIENCE_MS = 1_000;
 const codes = new Set<string>(Object.values(ErrorCode));
 type Stage = 'admission' | 'policy' | 'dns' | 'addressPolicy' | 'tcp' | 'lease';
 type Endpoint = Readonly<{ address: string; family: 4 | 6; port: number }>;
@@ -45,13 +53,13 @@ function error(
   stage: Stage,
   reason: string,
   scope?: ScopeDenialCode,
-  refusal: { rule?: string } = {}
+  known: { rule?: string; failure?: NavigationFailureReason } = {}
 ): EngineError {
   return new EngineError(code, 'Connection failed', false, {
     stage,
     reason,
     ...(scope !== undefined ? { scope } : {}),
-    ...refusal,
+    ...known,
   });
 }
 
@@ -64,12 +72,16 @@ function safeFailure(cause: unknown, stage: Stage, reason: string): EngineError 
       : undefined;
   const code = candidate?.code;
   const scope = candidate?.details?.scope;
+  const failure = classifyNavigationFailure(cause, stage === 'dns' ? 'dns' : 'transport');
   return error(
     typeof code === 'string' && codes.has(code) ? (code as ProtocolErrorCode) : 'INTERNAL',
     stage,
     reason,
     isScopeDenialCode(scope) ? scope : undefined,
-    refusalRule(candidate?.details)
+    {
+      ...refusalRule(candidate?.details),
+      ...(failure !== 'engine_error' ? { failure } : {}),
+    }
   );
 }
 
@@ -104,7 +116,8 @@ function destinationOf(
         input.port > 65535
       )
         throw new Error('Invalid tunnel destination');
-      const hostname = input.hostname;
+      // A dot at the end names the same host, so the policy does not have to know both.
+      const hostname = input.hostname.replace(/(?<=[a-z_-])\.$/i, '');
       // No WHATWG URL parser for tunnel DNS names: it accepts legacy numeric
       // hosts and would fabricate request semantics. IP syntax uses native net.
       const ip = literal(hostname);
@@ -113,7 +126,8 @@ function destinationOf(
         (hostname.length > 253 ||
           !hostname
             .split('.')
-            .every((label) => /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/i.test(label)) ||
+            // Underscores are not for host names, but real sites have them.
+            .every((label) => /^[a-z0-9_](?:[a-z0-9_-]{0,61}[a-z0-9_])?$/i.test(label)) ||
           /^(?:[0-9]+|0x[0-9a-f]+)$/i.test(hostname.split('.').at(-1) ?? ''))
       ) {
         throw new Error('Invalid tunnel hostname');
@@ -235,7 +249,11 @@ type AuthorityOptions = (
   setupTimeoutMs?: number;
 };
 interface Dependencies {
-  resolve(hostname: string): Promise<Array<{ address: string; family: number }>>;
+  /** The signal says that nobody waits for the answer any more. */
+  resolve(
+    hostname: string,
+    signal: AbortSignal
+  ): Promise<Array<{ address: string; family: number }>>;
   // Trusted, synchronous construction of an unconnected socket; not a caller port.
   createSocket(): Socket;
 }
@@ -367,7 +385,9 @@ class ConnectionAttempt {
   private socket: Socket | undefined;
   private endpoint: Endpoint | undefined;
   private workSettled = false;
-  private socketClosed = true;
+  private openSockets = 0;
+  private untried: { address: string; family: 4 | 6 }[] = [];
+  private patience: ReturnType<typeof setTimeout> | undefined;
   private drained = false;
   private delivered = false;
   private terminal: EngineError | undefined;
@@ -437,7 +457,9 @@ class ConnectionAttempt {
       const ip = literal(destination.hostname);
       const answers = ip
         ? [ip]
-        : await this.external('dns', () => dependencies.resolve(destination.hostname));
+        : await this.external('dns', () =>
+            dependencies.resolve(destination.hostname, this.controller.signal)
+          );
       this.assertActive();
       if (
         !Array.isArray(answers) ||
@@ -459,22 +481,9 @@ class ConnectionAttempt {
         )
       );
       this.assertActive();
-      const selected = validated[0];
-      if (!selected) throw error('POLICY_DENIED', 'dns', 'invalidAnswers');
-      this.endpoint = Object.freeze({ ...selected, port: destination.port });
       this.stage = 'tcp';
-      this.socket = dependencies.createSocket();
-      this.socketClosed = false;
-      this.socket.on('error', this.onError);
-      this.socket.once('close', this.onClose);
-      this.socket.once('connect', this.onConnect);
-      this.assertActive();
-      this.socket.connect({
-        host: selected.address,
-        port: destination.port,
-        family: selected.family,
-        autoSelectFamily: false,
-      });
+      this.untried = validated;
+      this.dial();
     } catch (cause) {
       this.stop(
         cause instanceof EngineError ? cause : safeFailure(cause, this.stage, 'transportFailure')
@@ -485,7 +494,58 @@ class ConnectionAttempt {
     }
   }
 
+  /** Connects to the next address. All of them passed the policy together. */
+  private dial(): void {
+    const selected = this.untried.shift();
+    if (!selected) throw error('POLICY_DENIED', 'dns', 'invalidAnswers');
+    const { destination, dependencies } = this.options;
+    this.endpoint = Object.freeze({ ...selected, port: destination.port });
+    const socket = dependencies.createSocket();
+    this.socket = socket;
+    this.openSockets += 1;
+    socket.on('error', this.onError);
+    socket.once('close', this.onClose);
+    socket.once('connect', this.onConnect);
+    this.assertActive();
+    if (this.untried.length > 0) this.patience = setTimeout(() => this.dialNext(), PATIENCE_MS);
+    socket.connect({
+      host: selected.address,
+      port: destination.port,
+      family: selected.family,
+      autoSelectFamily: false,
+    });
+  }
+
+  /** Gives up on an address that does not answer, if there is another one. */
+  private dialNext(): boolean {
+    if (this.terminal || this.delivered || this.stage !== 'tcp' || this.untried.length === 0)
+      return false;
+    clearTimeout(this.patience);
+    const last = this.socket;
+    last?.removeListener('connect', this.onConnect);
+    last?.removeListener('error', this.onError);
+    last?.removeListener('close', this.onClose);
+    last?.on('error', () => {});
+    if (last?.closed) this.openSockets -= 1;
+    else last?.once('close', this.onAbandoned);
+    last?.destroy();
+    try {
+      this.dial();
+    } catch (cause) {
+      this.stop(
+        cause instanceof EngineError ? cause : safeFailure(cause, 'tcp', 'transportFailure')
+      );
+    }
+    return true;
+  }
+
+  private onAbandoned = (): void => {
+    this.openSockets -= 1;
+    this.checkDrained();
+  };
+
   private onConnect = (): void => {
+    clearTimeout(this.patience);
     try {
       this.assertActive();
       const { socket, endpoint } = this;
@@ -521,11 +581,12 @@ class ConnectionAttempt {
   };
 
   private onError = (cause: Error): void => {
+    if (this.dialNext()) return;
     this.stop(safeFailure(cause, this.stage, 'transportFailure'));
   };
 
   private onClose = (): void => {
-    this.socketClosed = true;
+    this.openSockets -= 1;
     if (!this.terminal) this.stop(error('INTERNAL', this.stage, 'socketClosed'));
     this.checkDrained();
   };
@@ -534,6 +595,7 @@ class ConnectionAttempt {
     if (!this.terminal) {
       this.terminal = reason;
       clearTimeout(this.timer);
+      clearTimeout(this.patience);
       this.options.caller.signal?.removeEventListener('abort', this.onAbort);
       this.result.reject(reason);
       this.controller.abort(reason);
@@ -543,7 +605,7 @@ class ConnectionAttempt {
   }
 
   private checkDrained(): void {
-    if (this.drained || !this.terminal || !this.workSettled || !this.socketClosed) return;
+    if (this.drained || !this.terminal || !this.workSettled || this.openSockets > 0) return;
     this.drained = true;
     this.socket?.removeListener('error', this.onError);
     this.socket?.removeListener('close', this.onClose);

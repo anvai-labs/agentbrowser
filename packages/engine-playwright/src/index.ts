@@ -2,7 +2,15 @@ import { chromiumSandboxEnabled, explainSandboxFailure } from './chromium-sandbo
 import { CoordinateController } from './coordinate-input.js';
 import { checkDestination } from './destination-check.js';
 import { type SummaryInfo, selectDisclosureRows } from './disclosure-rows.js';
-import { assertPlainOptions, assertTakesText, pressOnly } from './exact-target.js';
+import {
+  assertField,
+  assertNoChoice,
+  assertPlainOptions,
+  assertTakesText,
+  keysOnly,
+  pressOnly,
+} from './exact-target.js';
+import { logIn, PROXY_ONLY_ARGS, proxyOptions, watchRequests } from './gateway-lane.js';
 import { InFlightRequests } from './in-flight-requests.js';
 import { denyWorkersInDocument } from './worker-document-policy.js';
 /**
@@ -1575,6 +1583,17 @@ function readFileInputNames(el: unknown): string[] | null {
 const pageKeys = new WeakMap<object, number>();
 let nextPageKey = 0;
 
+function isMainNavigation(
+  request: import('playwright').Request,
+  page: import('playwright').Page
+): boolean {
+  try {
+    return request.isNavigationRequest() && request.frame() === page.mainFrame();
+  } catch {
+    return false;
+  }
+}
+
 /** Mutable holder for routing request events out of the egress handler. */
 export interface RequestEventSink {
   /** T10 M2: every request outcome, before page attribution (the engagement ledger). */
@@ -1622,6 +1641,11 @@ export interface PlaywrightEngineOptions {
    * fixed at the shared browser's first launch (the pool is memoized).
    */
   forceWebrtcIpHandlingPolicy?: boolean;
+  /**
+   * ADR-035: launch Chromium so that sessions can have an `egressProxy` with nothing around it.
+   * Fixed for each browser at its launch, so it cannot be asked for later.
+   */
+  egressProxy?: boolean;
   /** Browser family: chromium (default), firefox, or webkit. */
   browser?: 'chromium' | 'firefox' | 'webkit';
   /**
@@ -1815,6 +1839,7 @@ export class PlaywrightChromiumEngine implements BrowserEngine {
   private readonly brandedChromeCandidates: string[];
   readonly snapshotTimeoutMs: number;
   private readonly forceWebrtcIpHandlingPolicy: boolean;
+  private readonly proxyOnly: boolean;
 
   constructor(options: PlaywrightEngineOptions = {}) {
     this.dialogGraceMs = options.dialogGraceMs ?? 5000;
@@ -1822,6 +1847,10 @@ export class PlaywrightChromiumEngine implements BrowserEngine {
     this.webSocketPolicy = options.webSocketPolicy;
     this.forceWebrtcIpHandlingPolicy = options.forceWebrtcIpHandlingPolicy === true;
     this.browserFamily = options.browser ?? 'chromium';
+    this.proxyOnly =
+      options.egressProxy === true &&
+      this.browserFamily === 'chromium' &&
+      options.cdpEndpoint === undefined;
     // Read once, here: a bad value fails at construction, not per session.
     this.chromiumSandbox = this.browserFamily === 'chromium' ? chromiumSandboxEnabled() : undefined;
     this.supportsCoordinateInput =
@@ -1894,6 +1923,8 @@ export class PlaywrightChromiumEngine implements BrowserEngine {
       // per-session availability is decided at prepareFetch — a session with
       // no engagement scope refuses the probe before input.
       ...(this.supportsPageFetch ? { pageFetch: true } : {}),
+      exactTarget: true,
+      ...(this.proxyOnly ? { egressProxy: true } : {}),
       ...(this.operatorCdp?.allowUnenforcedEgress &&
       this.browserFamily === 'chromium' &&
       this.cdpEndpoint === undefined
@@ -2014,7 +2045,15 @@ export class PlaywrightChromiumEngine implements BrowserEngine {
       browser = allocation.browser;
       this.requireOpen();
 
-      const egress = options.requestPolicy ?? this.rootEgress;
+      const proxy = options.egressProxy;
+      if (proxy && (!this.proxyOnly || options.requestPolicy?.requireRedirectGuard === true))
+        throw new EngineError(
+          'ENGINE_UNSUPPORTED',
+          'This browser cannot be limited to a proxy, or the session also needs its requests checked.',
+          false,
+          { reason: 'EGRESS_PROXY_UNSUPPORTED' }
+        );
+      const egress = proxy ? undefined : (options.requestPolicy ?? this.rootEgress);
 
       // Create browser context (incognito isolation)
       const locale = options.locale || 'en-US';
@@ -2029,7 +2068,8 @@ export class PlaywrightChromiumEngine implements BrowserEngine {
         // accept that hole for one session via allowServiceWorkers - e.g. a
         // destination whose anti-fraud tooling keys off service-worker
         // presence and rejects sessions that block it. Off by default.
-        ...(egress !== undefined && options.allowServiceWorkers !== true
+        ...(proxy ? { proxy: proxyOptions(proxy) } : {}),
+        ...((proxy ?? egress) !== undefined && options.allowServiceWorkers !== true
           ? { serviceWorkers: 'block' as const }
           : {}),
       });
@@ -2038,6 +2078,7 @@ export class PlaywrightChromiumEngine implements BrowserEngine {
       disconnectObserver = new SessionDisconnectObserver(browser, context);
       assertSessionConnected(disconnectObserver);
       this.requireOpen();
+      if (proxy) await logIn(context, proxy);
       // Sensitivity classification policy for every document in this context
       // (all frames, all navigations). Installed unconditionally, headed or
       // headless: observed-value redaction must not depend on session flavor.
@@ -2069,6 +2110,7 @@ export class PlaywrightChromiumEngine implements BrowserEngine {
       if (egress !== undefined) {
         await this.installEgress(context, egress, requestSink);
       }
+      if (proxy) watchRequests(context, proxy, requestSink);
 
       // Seed cookies so a caller can reuse an already-authenticated session
       // (e.g. to skip an SSO / device-trust login the headless browser cannot
@@ -2108,6 +2150,7 @@ export class PlaywrightChromiumEngine implements BrowserEngine {
         diagnostics,
         undefined
       );
+      if (proxy) session.egressProxied = true;
       assertSessionConnected(disconnectObserver);
       return session;
     } catch (error) {
@@ -2290,6 +2333,7 @@ export class PlaywrightChromiumEngine implements BrowserEngine {
       // honest); the login-browser flag is the one exception (ADR-025 §3).
       options = { args: ['--force-webrtc-ip-handling-policy=disable_non_proxied_udp'] };
     }
+    if (this.proxyOnly) options.args = [...(options.args ?? []), ...PROXY_ONLY_ARGS];
     const sandbox = this.chromiumSandbox;
     const launching = launcher.launch({
       headless,
@@ -3421,6 +3465,7 @@ function playwrightCookieWrite(
 }
 
 class PlaywrightSession implements EngineSession {
+  egressProxied?: true;
   readonly id: string;
   readonly diagnostics?: SessionDiagnostics;
   readonly disconnected: AbortSignal;
@@ -4488,11 +4533,22 @@ class PlaywrightPage implements EnginePage {
       await this.checkAttachedDestination(parsed);
     }
     const waitUntil = request.waitUntil || 'load';
-    const response = await this.page.goto(request.url, {
-      waitUntil: waitUntil as 'load' | 'domcontentloaded' | 'networkidle',
-    });
+    // A refused connection rejects `goto` and leaves no response, so the request is noted here.
+    let refused: import('playwright').Request | undefined;
+    const noteRefusal = (failed: import('playwright').Request) => {
+      if (this.navigationFailures?.has(failed) && isMainNavigation(failed, this.page))
+        refused = failed;
+    };
+    this.page.on('requestfailed', noteRefusal);
+    const response = await this.page
+      .goto(request.url, { waitUntil: waitUntil as 'load' | 'domcontentloaded' | 'networkidle' })
+      .catch((error) => {
+        if (refused === undefined) throw error;
+        return null;
+      })
+      .finally(() => this.page.off('requestfailed', noteRefusal));
     // A trusted receipt is correlated to this response, never an origin header.
-    const routedRequest = response?.request();
+    const routedRequest = response?.request() ?? refused;
     const failure = routedRequest ? this.navigationFailures?.get(routedRequest) : undefined;
     if (routedRequest) this.navigationFailures?.delete(routedRequest);
     if (failure?.kind === 'failed') {
@@ -6992,7 +7048,7 @@ class PlaywrightPage implements EnginePage {
     };
     assertOrigin();
     const press = (target: ElementHandle, run: () => Promise<void>) =>
-      action.exactTarget ? pressOnly(target, run) : run();
+      action.exactTarget ? pressOnly(target, run, action.exactTarget) : run();
     onDispatch();
     // Execute action based on type. Targeted actions go through the ref
     // store, addressing elements semantically; selectors never appear.
@@ -7048,6 +7104,7 @@ class PlaywrightPage implements EnginePage {
       }
       case 'fill': {
         const locator = this.locatorFor(targetRef(action));
+        if (action.exactTarget) await assertField(locator);
         const expected = action.expectValue;
         if (expected !== undefined && typeof expected !== 'string')
           throw new EngineError('INVALID_REQUEST', 'expectValue must be a string');
@@ -7264,11 +7321,17 @@ class PlaywrightPage implements EnginePage {
         const locator = action.target ? this.locatorFor(targetRef(action)) : undefined;
         let delivered = 0;
         try {
-          for (let i = 0; i < count; i += 1) {
-            assertOrigin();
-            await (locator ?? this.page.keyboard).press(String(action.key));
-            delivered += 1;
-          }
+          const pressAll = async () => {
+            for (let i = 0; i < count; i += 1) {
+              assertOrigin();
+              await (locator ?? this.page.keyboard).press(String(action.key));
+              delivered += 1;
+            }
+          };
+          if (action.exactTarget && locator) {
+            await assertNoChoice(locator, String(action.key));
+            await keysOnly(locator, pressAll, action.exactTarget);
+          } else await pressAll();
         } finally {
           // Landed presses mutated the page even if a later press failed:
           // bump so stale refs cannot be trusted after a partial run.
@@ -7321,8 +7384,9 @@ class PlaywrightPage implements EnginePage {
         const exact = action.exactTarget ? locator : undefined;
         if (exact) {
           // Before anything that would end an approval for this state of the page.
+          await assertField(exact);
           await exact.focus();
-          await assertTakesText(exact, false);
+          await assertTakesText(exact);
         }
         try {
           // focus + keyboard.type is the same event stream Playwright's
@@ -7336,12 +7400,19 @@ class PlaywrightPage implements EnginePage {
           }
           if (action.onOrigin === undefined && !exact)
             await this.page.keyboard.type(text, { delay });
-          else
-            for (const [index, character] of [...text].entries()) {
-              assertOrigin();
-              if (exact) await assertTakesText(exact, index > 0);
-              await this.page.keyboard.type(character, { delay });
-            }
+          else {
+            const typeAll = async () => {
+              for (const character of text) {
+                assertOrigin();
+                if (exact) await assertTakesText(exact);
+                await this.page.keyboard.type(character, { delay });
+              }
+            };
+            // A line break is the Enter key.
+            if (exact && action.exactTarget && /[\r\n]/.test(text))
+              await keysOnly(exact, typeAll, action.exactTarget);
+            else await typeAll();
+          }
         } finally {
           this.bumpRevision();
         }
@@ -7349,6 +7420,7 @@ class PlaywrightPage implements EnginePage {
       }
       case 'clear': {
         const locator = this.locatorFor(targetRef(action));
+        if (action.exactTarget) await assertField(locator);
         await locator.fill('');
         this.bumpRevision();
         break;

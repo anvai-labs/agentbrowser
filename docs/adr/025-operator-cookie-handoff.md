@@ -182,7 +182,8 @@ requested domains too.
 - isolated, on an egress-enforcing engine;
 - not delegated;
 - free of service workers;
-- on a deployment whose WebSocket policy is the default deny (an engine-wide setting);
+- on a deployment whose WebSocket policy is the default deny (an engine-wide setting), or behind its
+  own gateway (ADR-035), where the allowlist above also decides about every WebSocket;
 - **fresh:** no committed navigation other than `about:blank` on any page or popup, and no cookies
   for the requested domains.
 

@@ -11,6 +11,13 @@ built by `.github/workflows/release.yml` (binaries + server tarballs on GitHub R
 
 - **The service stops at once** when a request was still running. Before, it could take 70 seconds more, with its
   browsers still open.
+- **Direct downloads try every address of a name**, after checking all of them. Before, a file on `localhost` failed
+  when its server listened on only one of the two local addresses.
+- **Rules for a control by `name` or `role` also cover ways around it.** A click near its text, Enter in its form, a
+  key without a target, or a click on something around it used to run as an action that no rule knew. On sites and for
+  actions that such a rule matches, these now get the strictest answer the rule could give, and a named control is the
+  only one that an action can work. Name the element by its ref, and choose drop-down options by their text. Nothing
+  changes without such rules. See [the approval policy](docs/operations.md#operator-approval-policy).
 - **Actions after a cookie handoff can be approved.** With `AGENTBROWSER_GRANTS_FILE` set, they ask the operator
   like other actions. Before, a session without a controller had nobody who could approve them.
 - **With `AGENTBROWSER_GRANTS_FILE` set, a cookie handoff asks like every other approval.** The refusal has a
@@ -63,6 +70,9 @@ built by `.github/workflows/release.yml` (binaries + server tarballs on GitHub R
 
 ### Added
 
+- **Sessions can connect through their own gateway** (`AGENTBROWSER_EGRESS_GATEWAY=on`, launched Chromium). It applies
+  your network rules to every connection, so WebSockets and server-sent events work, and withdrawing an approval
+  cuts them. `egressEnforcement` in a session's details says where its rules are enforced.
 - **You can approve an agent's actions yourself.** Set `AGENTBROWSER_GRANTS_FILE`, and an action that needs
   approval waits for a decision made with your operator key. Without it, nothing changes: the agent can still
   confirm by sending back a token. See "Approving actions yourself" in `docs/operations.md`.
