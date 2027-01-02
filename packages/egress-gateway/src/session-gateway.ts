@@ -30,6 +30,7 @@ import {
   type ConnectionLease,
   type SessionTcpAdmission,
 } from './connection-authority.js';
+import type { UpstreamProxy } from './upstream-proxy.js';
 
 /** Browsers keep many connections open, so downloads and pages do not share limits. */
 const MAX_SESSION_CONNECTIONS = 256;
@@ -72,6 +73,7 @@ export interface SessionGatewayOptions {
   readonly onRefusal?: (refusal: GatewayRefusal) => void;
   /** The gateway stopped without being asked to. The session has no network from then on. */
   readonly onFailure?: (error: Error) => void;
+  readonly upstream?: UpstreamProxy;
   readonly resolve?: (hostname: string) => Promise<Array<{ address: string; family: number }>>;
 }
 
@@ -148,7 +150,7 @@ export class SessionGateway {
     const resolve = limitedLookups(
       options.resolve ?? ((hostname) => lookup(hostname, { all: true }))
     );
-    const dependencies = { resolve };
+    const dependencies = { resolve, upstream: options.upstream };
     this.tunnels = new ConnectionAuthority(
       { mode: 'tunnel', policy: options.destinationPolicy, ...shared },
       dependencies
@@ -235,7 +237,8 @@ export class SessionGateway {
         });
       else await destinationPolicy.checkDestination({ hostname, port });
       const policy = destination.kind === 'request' ? requestPolicy : destinationPolicy;
-      await policy.checkResolvedAddresses?.([endpoint.address], { hostname, port });
+      if (endpoint.address !== undefined)
+        await policy.checkResolvedAddresses?.([endpoint.address], { hostname, port });
     } catch (cause) {
       this.noteFailure(destination, cause);
       lease.close();

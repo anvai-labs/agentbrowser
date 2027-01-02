@@ -179,17 +179,18 @@ export function attachRequestHasOptions(
 }
 
 /** This service's own ports, refused on every address of this machine. */
-const ownPortFloor = (ownPorts: () => ReadonlySet<number>): FloorRule =>
-  selfFloor(ownPorts, isMachineAddress);
+const ownPortFloor = (ownPorts: () => ReadonlySet<number>, namesMayLeadHere = false): FloorRule =>
+  selfFloor(ownPorts, isMachineAddress, namesMayLeadHere);
 
 /** The own-port floor's answer to a policy question; undefined when it has no objection. */
 export async function ownPortRefusal(
   ownPorts: () => ReadonlySet<number>,
   target: string,
-  port = 443
+  port = 443,
+  namesMayLeadHere = false
 ): Promise<PolicyDecision | undefined> {
   try {
-    await ownPortFloor(ownPorts)(policyHost(target), port);
+    await ownPortFloor(ownPorts, namesMayLeadHere)(policyHost(target), port);
     return undefined;
   } catch (error) {
     if (!(error instanceof NetworkPolicyError)) throw error;
@@ -200,9 +201,10 @@ export async function ownPortRefusal(
 /** Every session's request policy is wrapped in the floor. */
 export function withFloor(
   chain: RequestPolicyChain,
-  ownPorts: () => ReadonlySet<number>
+  ownPorts: () => ReadonlySet<number>,
+  namesMayLeadHere = false
 ): FloorPolicy {
-  return new FloorPolicy(chain, [metadataFloor, ownPortFloor(ownPorts)]);
+  return new FloorPolicy(chain, [metadataFloor, ownPortFloor(ownPorts, namesMayLeadHere)]);
 }
 
 /**

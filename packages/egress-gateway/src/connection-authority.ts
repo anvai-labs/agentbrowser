@@ -7,25 +7,30 @@ import {
   type ProtocolErrorCode,
   type RequestPolicy,
 } from '@agentbrowser/engine';
-import type { DestinationPolicy } from '@agentbrowser/policy';
+import { type DestinationPolicy, isLoopbackName } from '@agentbrowser/policy';
 import {
   ErrorCode,
+  isNavigationFailureReason,
   isScopeDenialCode,
   type NavigationFailureReason,
   refusalRule,
   type ScopeDenialCode,
 } from '@agentbrowser/protocol';
+import { isNearby, openTunnel, type UpstreamProxy } from './upstream-proxy.js';
 
 // Internal TCP ownership primitive.
 // No browser, HTTP, TLS, redirects, proxy or session integration lives here.
 const MAX_TIMER_MS = 2_147_483_647;
 /** How long an address may stay silent while there are others to try. */
 const PATIENCE_MS = 1_000;
+/** The proxy connects as well, and may be far away. */
+const UPSTREAM_PATIENCE_MS = 3_000;
 /** All are checked, and the first few are tried. */
 const MAX_ANSWERS = 256;
 const codes = new Set<string>(Object.values(ErrorCode));
 type Stage = 'admission' | 'policy' | 'dns' | 'addressPolicy' | 'tcp' | 'lease';
-type Endpoint = Readonly<{ address: string; family: 4 | 6; port: number }>;
+/** Without an address, only an upstream proxy knows where the connection goes. */
+type Endpoint = Readonly<{ address?: string; port: number }>;
 export type ConnectionDestination = Readonly<
   | { kind: 'request'; url: string; hostname: string; port: number }
   | { kind: 'tunnel'; hostname: string; port: number }
@@ -74,7 +79,10 @@ function safeFailure(cause: unknown, stage: Stage, reason: string): EngineError 
       : undefined;
   const code = candidate?.code;
   const scope = candidate?.details?.scope;
-  const failure = classifyNavigationFailure(cause, stage === 'dns' ? 'dns' : 'transport');
+  const known = (cause as { details?: { failure?: unknown } } | undefined)?.details?.failure;
+  const failure = isNavigationFailureReason(known)
+    ? known
+    : classifyNavigationFailure(cause, stage === 'dns' ? 'dns' : 'transport');
   return error(
     typeof code === 'string' && codes.has(code) ? (code as ProtocolErrorCode) : 'INTERNAL',
     stage,
@@ -86,6 +94,8 @@ function safeFailure(cause: unknown, stage: Stage, reason: string): EngineError 
     }
   );
 }
+
+const familyName = ({ family }: { family: 4 | 6 }) => (family === 4 ? 'ipv4' : 'ipv6');
 
 function positiveInteger(value: number, name: string, max = Number.MAX_SAFE_INTEGER): number {
   if (!Number.isSafeInteger(value) || value < 1 || value > max) {
@@ -166,7 +176,13 @@ function destinationOf(
       port > 65_535
     )
       throw new Error('Invalid destination');
-    return Object.freeze({ kind: 'request', url: url.href, hostname, port });
+    return Object.freeze({
+      kind: 'request',
+      url: url.href,
+      // The same host, in the one spelling that the rules for names know.
+      hostname: hostname.replace(/\.+$/, ''),
+      port,
+    });
   } catch {
     throw error('INVALID_REQUEST', 'admission', 'invalidDestination');
   }
@@ -258,6 +274,8 @@ interface Dependencies {
   ): Promise<Array<{ address: string; family: number }>>;
   // Trusted, synchronous construction of an unconnected socket; not a caller port.
   createSocket(): Socket;
+  /** For everything that is not nearby. */
+  upstream: UpstreamProxy | undefined;
 }
 interface ConnectOptions {
   signal?: AbortSignal;
@@ -327,6 +345,7 @@ export class ConnectionAuthority {
     this.dependencies = Object.freeze({
       resolve: dependencies.resolve ?? ((hostname: string) => lookup(hostname, { all: true })),
       createSocket: dependencies.createSocket ?? (() => new Socket()),
+      upstream: dependencies.upstream,
     });
   }
 
@@ -386,6 +405,8 @@ class ConnectionAttempt {
   private timer: ReturnType<typeof setTimeout> | undefined;
   private socket: Socket | undefined;
   private endpoint: Endpoint | undefined;
+  /** Where the socket itself goes: there, or to the upstream proxy. */
+  private peer: { address: string; family: 4 | 6 } | undefined;
   private workSettled = false;
   private openSockets = 0;
   private untried: { address: string; family: 4 | 6 }[] = [];
@@ -457,6 +478,12 @@ class ConnectionAttempt {
       await this.external('policy', () => this.options.authorize(destination));
       this.assertActive();
       const ip = literal(destination.hostname);
+      const { upstream } = dependencies;
+      if (upstream?.names === 'proxy' && !ip && !isLoopbackName(destination.hostname)) {
+        this.stage = 'tcp';
+        this.endpoint = Object.freeze({ port: destination.port });
+        return this.open(upstream.hostname, upstream.port);
+      }
       const answers = ip
         ? [ip]
         : await this.external('dns', () =>
@@ -496,9 +523,19 @@ class ConnectionAttempt {
   private dial(): void {
     const selected = this.untried.shift();
     if (!selected) throw error('POLICY_DENIED', 'dns', 'invalidAnswers');
-    const { destination, dependencies } = this.options;
-    this.endpoint = Object.freeze({ ...selected, port: destination.port });
-    const socket = dependencies.createSocket();
+    const { port } = this.options.destination;
+    const { upstream } = this.options.dependencies;
+    this.endpoint = Object.freeze({ address: selected.address, port });
+    if (upstream && !isNearby(selected.address)) {
+      this.open(upstream.hostname, upstream.port);
+    } else {
+      this.peer = selected;
+      this.open(selected.address, port, selected.family);
+    }
+  }
+
+  private open(host: string, port: number, family?: 4 | 6): void {
+    const socket = this.options.dependencies.createSocket();
     this.socket = socket;
     this.openSockets += 1;
     socket.on('error', this.onError);
@@ -507,10 +544,10 @@ class ConnectionAttempt {
     this.assertActive();
     if (this.untried.length > 0) this.patience = setTimeout(() => this.dialNext(), PATIENCE_MS);
     socket.connect({
-      host: selected.address,
-      port: destination.port,
-      family: selected.family,
-      autoSelectFamily: false,
+      host,
+      port,
+      // Any address of the upstream proxy will do.
+      ...(family ? { family, autoSelectFamily: false } : { autoSelectFamily: true }),
     });
   }
 
@@ -524,6 +561,7 @@ class ConnectionAttempt {
     last?.removeListener('error', this.onError);
     last?.removeListener('close', this.onClose);
     last?.on('error', () => {});
+    this.peer = undefined;
     if (last?.closed) this.openSockets -= 1;
     else last?.once('close', this.onAbandoned);
     last?.destroy();
@@ -543,19 +581,45 @@ class ConnectionAttempt {
   };
 
   private onConnect = (): void => {
-    clearTimeout(this.patience);
     try {
       this.assertActive();
       const { socket, endpoint } = this;
-      const peer = literal(socket?.remoteAddress);
-      if (!socket || !endpoint || !peer || socket.remotePort !== endpoint.port) {
-        throw error('POLICY_DENIED', 'tcp', 'peerMismatch');
+      if (!socket || !endpoint) throw error('POLICY_DENIED', 'tcp', 'peerMismatch');
+      const { upstream } = this.options.dependencies;
+      if (!this.peer && upstream) {
+        const host = endpoint.address ?? this.options.destination.hostname;
+        clearTimeout(this.patience);
+        if (this.untried.length > 0)
+          this.patience = setTimeout(() => this.dialNext(), UPSTREAM_PATIENCE_MS);
+        openTunnel(socket, upstream, host, endpoint.port).then(
+          () => this.deliver(socket, endpoint),
+          // A late one is about a socket that was given up.
+          (cause) => socket === this.socket && this.onError(cause)
+        );
+        return;
       }
-      const selected = new BlockList();
-      selected.addAddress(endpoint.address, endpoint.family === 4 ? 'ipv4' : 'ipv6');
-      if (!selected.check(peer.address, peer.family === 4 ? 'ipv4' : 'ipv6')) {
-        throw error('POLICY_DENIED', 'tcp', 'peerMismatch');
-      }
+      this.assertPeer(socket, endpoint);
+      this.deliver(socket, endpoint);
+    } catch (cause) {
+      this.stop(
+        cause instanceof EngineError ? cause : safeFailure(cause, 'tcp', 'transportFailure')
+      );
+    }
+  };
+
+  /** The operating system has to have connected where it was told to. */
+  private assertPeer(socket: Socket, { port }: Endpoint): void {
+    const found = literal(socket.remoteAddress);
+    const selected = new BlockList();
+    if (this.peer) selected.addAddress(this.peer.address, familyName(this.peer));
+    if (!found || socket.remotePort !== port || !selected.check(found.address, familyName(found)))
+      throw error('POLICY_DENIED', 'tcp', 'peerMismatch');
+  }
+
+  private deliver(socket: Socket, endpoint: Endpoint): void {
+    try {
+      if (socket !== this.socket) return;
+      clearTimeout(this.patience);
       this.assertActive();
       this.delivered = true;
       this.stage = 'lease';
@@ -576,7 +640,7 @@ class ConnectionAttempt {
         cause instanceof EngineError ? cause : safeFailure(cause, 'tcp', 'transportFailure')
       );
     }
-  };
+  }
 
   private onError = (cause: Error): void => {
     if (this.dialNext()) return;

@@ -1,7 +1,7 @@
 /** ADR-035: sessions whose connections are decided and made outside of the browser. */
 import { createHash } from 'node:crypto';
 import { createServer, type RequestListener } from 'node:http';
-import type { AddressInfo } from 'node:net';
+import { type AddressInfo, connect } from 'node:net';
 import { PlaywrightChromiumEngine } from '@agentbrowser/engine-playwright';
 import { expect, it, vi } from 'vitest';
 import type { AgentBrowserService } from './service.js';
@@ -313,6 +313,50 @@ it.each(['gateway', 'gateway+routed'])(
   60_000
 );
 
+it.each(['gateway', 'gateway+routed'])(
+  'reaches sites through an upstream proxy (%s)',
+  async (lane) => {
+    const app = await site('<title>Through the proxy</title><button>here</button>');
+    const asked: string[] = [];
+    const proxy = await serve((_, response) => void response.writeHead(500).end());
+    proxy.server.on('connect', (request, client) => {
+      asked.push(request.url ?? '');
+      client.on('error', () => {});
+      if (request.url !== 'site.test:80') return void client.end('HTTP/1.1 502 No\r\n\r\n');
+      const upstream = connect(app.port, 'localhost', () => {
+        client.write('HTTP/1.1 200 OK\r\n\r\n');
+        upstream.pipe(client).pipe(upstream);
+      });
+      upstream.on('error', () => client.destroy());
+    });
+    vi.stubEnv('AGENTBROWSER_UPSTREAM_PROXY', proxy.url);
+    vi.stubEnv('AGENTBROWSER_UPSTREAM_PROXY_NAMES', 'proxy');
+    await start();
+    const { sessions } = local.agent;
+    const { sessionId } = await sessions.create(
+      lane === 'gateway' ? {} : { policy: { scope: { allowedHosts: ['.test'] } } }
+    );
+    const { pageId } = await sessions.createPage(sessionId);
+    const visit = (url: string) => sessions.navigate(sessionId, pageId, { url });
+    expect(await visit('http://site.test/')).toMatchObject({ status: 'success' });
+    expect((await sessions.observe(sessionId, pageId)).title).toBe('Through the proxy');
+    expect((await refused(visit('http://gone.test/'))).details).toMatchObject({
+      reason: 'connection_refused',
+    });
+    expect(new Set(asked)).toEqual(new Set(['site.test:80', 'gone.test:80']));
+    // The proxy might find this very service, or itself, under any name.
+    for (const own of [local.app.server.address() as AddressInfo, proxy])
+      expect((await refused(visit(`http://evil.test:${own.port}/`))).details).toMatchObject({
+        rule: 'floor.self',
+      });
+    expect(asked.some((to) => to.startsWith('evil.test'))).toBe(false);
+    const view = await sessions.get(sessionId);
+    expect(view).toMatchObject({ egressEnforcement: lane });
+    expect(JSON.stringify(view.warnings)).toContain('not the addresses');
+  },
+  60_000
+);
+
 it('allows an IPv6 address that the scope names', async () => {
   vi.stubEnv('AGENTBROWSER_ALLOW_LOOPBACK', '1');
   await start();
@@ -335,4 +379,11 @@ it('allows an IPv6 address that the scope names', async () => {
     six.closeAllConnections();
     six.close();
   }
+}, 60_000);
+
+it('does not start with an upstream proxy that nothing would use', async () => {
+  vi.stubEnv('AGENTBROWSER_UPSTREAM_PROXY', 'http://127.0.0.1:1');
+  await expect(
+    local.start({ engine: new PlaywrightChromiumEngine(), egressGateway: false })
+  ).rejects.toThrow('requires AGENTBROWSER_EGRESS_GATEWAY');
 }, 60_000);

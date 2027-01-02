@@ -15,7 +15,7 @@ import {
   scopeIdentityHints,
   summarizeDeniedHosts,
 } from '@agentbrowser/core';
-import { gatewayBudget, SessionGateway } from '@agentbrowser/egress-gateway';
+import { gatewayBudget, SessionGateway, type UpstreamProxy } from '@agentbrowser/egress-gateway';
 import type { GrantService } from '@agentbrowser/grants';
 import {
   attachmentIdentityKind,
@@ -682,6 +682,8 @@ export interface ServiceDependencies {
   egressGateway?: boolean;
   /** The operator limits the size of responses, which only a check inside the browser can do. */
   limitsResponses?: boolean;
+  /** ADR-035 §6: how all connections that are not nearby leave. Needs the gateway. */
+  upstreamProxy?: UpstreamProxy | undefined;
   /** Which local files an agent may attach to a page. */
   uploadGuard?: UploadGuard;
   /** Unset: downloads cannot be saved to folders. */
@@ -944,6 +946,14 @@ const currentUrlOf = async ({ enginePage }: PageContext): Promise<string> =>
   enginePage.getUrl ? enginePage.getUrl() : (await enginePage.observe({})).url;
 
 const RECHECK_MS = 30_000;
+
+const UNCHECKED_ADDRESSES_WARNING =
+  'The upstream proxy looks up host names, so the network policy checks names only, and not the addresses they lead to.';
+
+/** The gateway looks each name up once and checks the address that it then uses. */
+const withoutAddresses = (policy: FloorPolicy): RequestPolicy =>
+  Object.create(policy, { checkResolvedAddresses: { value: undefined } });
+
 export class AgentBrowserService {
   readonly authority: SessionAuthority;
   /**
@@ -967,6 +977,7 @@ export class AgentBrowserService {
   private readonly ownPorts: () => ReadonlySet<number>;
   private readonly egressGateway: boolean;
   private readonly limitsResponses: boolean;
+  private readonly upstreamProxy: UpstreamProxy | undefined;
   private readonly gateways = new Set<SessionGateway>();
   private readonly gatewayConnections = gatewayBudget();
   private readonly egressEnforcement = new Map<string, EgressEnforcement>();
@@ -1239,6 +1250,7 @@ export class AgentBrowserService {
         : new Set([...ownPorts(), ...[...this.gateways].map(({ port }) => port)]);
     this.egressGateway = deps.egressGateway === true;
     this.limitsResponses = deps.limitsResponses === true;
+    this.upstreamProxy = deps.upstreamProxy;
     this.downloadFolder =
       deps.downloadFolder ?? createDownloadFolder({ roots: [], protectedPaths: [] });
     this.uploadGuard = deps.uploadGuard ?? createUploadGuard({ protectedPaths: [] });
@@ -3035,7 +3047,11 @@ export class AgentBrowserService {
         request.mode === 'bounty' && !request.cdpAttach && !request.scope
           ? bountyPacing(scopedPolicy)
           : undefined;
-      const sessionPolicy = withFloor(pacing?.policy ?? scopedPolicy, this.ownPorts);
+      const sessionPolicy = withFloor(
+        pacing?.policy ?? scopedPolicy,
+        this.ownPorts,
+        this.upstreamProxy?.names === 'proxy'
+      );
 
       const enforcement: EgressEnforcement = request.cdpAttach
         ? 'preflight'
@@ -3049,6 +3065,14 @@ export class AgentBrowserService {
               ? 'gateway+routed'
               : 'gateway'
             : 'routed';
+      // Connecting directly would pass by the proxy that the operator has to use.
+      if (this.upstreamProxy && !enforcement.startsWith('gateway') && !request.cdpAttach)
+        throw new ServiceError(
+          'ENGINE_UNSUPPORTED',
+          'This browser cannot use the upstream proxy',
+          false,
+          { reason: 'UPSTREAM_PROXY_UNSUPPORTED' }
+        );
       const gateway =
         enforcement === 'gateway' || enforcement === 'gateway+routed'
           ? await this.openGateway(sessionPolicy, () => recordOwnerId)
@@ -3063,7 +3087,9 @@ export class AgentBrowserService {
             ...(request.idleTimeoutMs !== undefined
               ? { idleTimeoutMs: request.idleTimeoutMs }
               : {}),
-            ...(enforcement !== 'gateway' ? { requestPolicy: sessionPolicy } : {}),
+            ...(enforcement !== 'gateway'
+              ? { requestPolicy: gateway ? withoutAddresses(sessionPolicy) : sessionPolicy }
+              : {}),
             ...(gateway ? { egressProxy: gateway.forBrowser() } : {}),
           },
           engine,
@@ -3156,7 +3182,10 @@ export class AgentBrowserService {
                     this.secretManager.redact({ sessionId: session.sessionId, ...fields })
                   ),
               },
-              this.downloader ? { fetch: this.downloader } : {}
+              {
+                ...(this.downloader ? { fetch: this.downloader } : {}),
+                upstream: this.upstreamProxy,
+              }
             )
           );
 
@@ -3575,6 +3604,9 @@ export class AgentBrowserService {
     const warnings = [
       ...(context.engineSession.warnings ?? []),
       ...(facts?.cdpAttach && facts.hostLists ? [ATTACHED_HOST_LISTS_WARNING] : []),
+      ...(this.upstreamProxy?.names === 'proxy' && enforcement?.startsWith('gateway')
+        ? [UNCHECKED_ADDRESSES_WARNING]
+        : []),
       ...(seedWarnings?.owner === context ? seedWarnings.warnings : []),
       ...this.approvalSettingWarnings(context.id),
       ...(scope ? scopeIdentityHints(scope) : []),
@@ -3654,6 +3686,7 @@ export class AgentBrowserService {
       },
       destinationPolicy,
       budget: this.gatewayConnections,
+      ...(this.upstreamProxy ? { upstream: this.upstreamProxy } : {}),
       // Nothing takes its place: the session has no network from then on.
       onFailure: (error) =>
         this.logger?.warn('egress.gateway-failed', {
@@ -3715,7 +3748,12 @@ export class AgentBrowserService {
   ): Promise<import('@agentbrowser/policy-engine').PolicyCheckAnswer> {
     // The floor stands above policy, so it answers first here too.
     if (request.action === 'request' && request.target !== undefined) {
-      const refusal = await ownPortRefusal(this.ownPorts, request.target, request.port);
+      const refusal = await ownPortRefusal(
+        this.ownPorts,
+        request.target,
+        request.port,
+        this.upstreamProxy?.names === 'proxy'
+      );
       if (refusal !== undefined)
         return [{ classSet: 'floor', answer: { kind: 'decision', decision: refusal } }];
     }

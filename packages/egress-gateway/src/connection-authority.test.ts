@@ -177,7 +177,7 @@ describe('connection authority admission and lifecycle', () => {
     records[0].family = 6;
     gate.resolve();
     const lease = await pending;
-    expect(lease.endpoint).toEqual({ ...answer, port: 80 });
+    expect(lease.endpoint).toEqual({ address: answer.address, port: 80 });
     lease.close();
     await lease.closed;
     h.authority.revoke();
