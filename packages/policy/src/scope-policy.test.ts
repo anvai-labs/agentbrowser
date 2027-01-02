@@ -420,3 +420,37 @@ describe('scope/session host-matcher alignment (#588 consolidation)', () => {
     ).rejects.toMatchObject(denied('SCOPE_HOST_DENIED'));
   });
 });
+
+it('decides connections by what some request there could be allowed, and spends nothing', async () => {
+  const asked: unknown[] = [];
+  const scope = new EngagementScopePolicy(
+    {
+      checkRequest: async () => {},
+      checkDestination: async (destination) => void asked.push(destination),
+    },
+    {
+      allowedHosts: ['.app.test'],
+      assetHosts: [{ host: 'cdn.test', class: 'asset' }],
+      excludeHosts: ['admin.app.test'],
+      allowedPorts: [443],
+      allowedMethods: ['GET'],
+      requestBudget: 1,
+    } as never
+  );
+  const to = (hostname: string, port = 443) => scope.checkDestination({ hostname, port });
+  for (const hostname of ['www.app.test', 'WWW.app.test', 'cdn.test']) await to(hostname);
+  expect(asked).toHaveLength(3);
+  for (const hostname of ['other.test', 'admin.app.test'])
+    await expect(to(hostname)).rejects.toThrow();
+  await expect(to('www.app.test', 8443)).rejects.toThrow();
+  await scope.checkRequest({
+    hostname: 'www.app.test',
+    url: 'https://www.app.test/',
+    method: 'GET',
+  });
+  // The last request of a budget still needs its connection.
+  await to('www.app.test');
+  scope.stop('test');
+  await expect(to('www.app.test')).rejects.toThrow();
+  expect(asked).toHaveLength(4);
+});

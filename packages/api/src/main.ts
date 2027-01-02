@@ -21,6 +21,7 @@ import { deploymentModeFromEnvironment } from './cdp-config.js';
 import { operatorCdpFromEnvironment } from './cdp-startup.js';
 import { clamdAddressFromEnvironment, clamdStartupWarning } from './clamd-inspector.js';
 import { egressGatewayFromEnvironment } from './egress-gateway-config.js';
+import { preflight } from './engine-preflight.js';
 import { extractMaxBytesFromEnvironment } from './extraction-config.js';
 import { downloadHookFromEnvironment } from './hook-inspector.js';
 import { localSetup } from './local-setup.js';
@@ -203,12 +204,7 @@ const defaultIdleTimeoutMs = envMs('AGENTBROWSER_DEFAULT_IDLE_TIMEOUT_MS');
 // environment that launches browsers lazily or out-of-band).
 if (process.env.AGENTBROWSER_SKIP_ENGINE_PREFLIGHT !== '1') {
   try {
-    const probe = await engine.createSession({});
-    try {
-      await probe.newPage();
-    } finally {
-      await probe.close('preflight');
-    }
+    await preflight(engine);
     logger.info('engine.preflight_ok', { engine: engine.name, version: engine.version });
   } catch (error) {
     const cause = error instanceof Error ? (error.stack ?? error.message) : String(error);

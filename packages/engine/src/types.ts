@@ -51,17 +51,21 @@ export interface EgressProxy {
   /** Answered by the proxy itself, once, so that the browser can log in before any page exists. */
   readonly greeting: string;
   /** Why the latest connection there failed, if it did. */
-  failureOf(
-    hostname: string,
-    port: number
-  ):
-    | { readonly blocked: true; readonly rule?: string }
-    | {
-        readonly blocked: false;
-        readonly reason: import('@agentbrowser/protocol').NavigationFailureReason;
-      }
-    | undefined;
+  failureOf(hostname: string, port: number): EgressFailure | undefined;
+  /** The same for one answer, which is from the site unless this finds something. */
+  failureIn(headers: Readonly<Record<string, string>>): EgressFailure | undefined;
 }
+
+export type EgressFailure =
+  | {
+      readonly blocked: true;
+      readonly rule?: string;
+      readonly scope?: import('@agentbrowser/protocol').ScopeDenialCode;
+    }
+  | {
+      readonly blocked: false;
+      readonly reason: import('@agentbrowser/protocol').NavigationFailureReason;
+    };
 
 export interface EngineSessionOptions {
   /**

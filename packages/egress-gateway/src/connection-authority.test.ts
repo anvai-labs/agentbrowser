@@ -446,7 +446,7 @@ describe('connection authority destination, DNS and peer', () => {
     [answer, { address: '::1', family: 4 }],
     [answer, { address: 'fe80::1%en0', family: 6 }],
     [answer, { address: '[::1]', family: 6 }],
-    Array.from({ length: 17 }, () => answer),
+    Array.from({ length: 257 }, () => answer),
   ])('rejects malformed/excessive complete DNS set %# without dialing', async (addresses) => {
     const h = harness({ resolve: async () => addresses });
     await expect(h.authority.connect(destination, { deadline: deadline() })).rejects.toMatchObject({

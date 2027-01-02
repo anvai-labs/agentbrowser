@@ -729,6 +729,9 @@ function subtreeExpandable(host: string): boolean {
 }
 
 /** Single immutable host predicate shared by request and destination views. */
+/** URLs put IPv6 addresses in brackets, and connections do not. */
+const withoutBrackets = (host: string): string => host.replace(/^\[(.*)\]$/, '$1');
+
 class HostRules {
   private readonly allowedExact = new Set<string>();
   private readonly allowedSuffixes = new Set<string>();
@@ -751,7 +754,7 @@ class HostRules {
   private add(exact: Set<string>, suffixes: Set<string>, host: string): void {
     // Trailing dots are normalized so the entry matches the same dot-free
     // hostnames the shared matcher (hostMatchesPattern) accepts.
-    const normalized = host.toLowerCase().replace(/\.+$/, '');
+    const normalized = withoutBrackets(host.toLowerCase().replace(/\.+$/, ''));
     if (normalized.startsWith('.')) {
       suffixes.add(normalized);
     } else if (subtreeExpandable(normalized)) {
@@ -763,7 +766,7 @@ class HostRules {
   }
 
   check(requested: string): void {
-    const hostname = canonicalHostname(requested);
+    const hostname = withoutBrackets(canonicalHostname(requested));
     if (this.blockedExact.has(hostname) || this.matchesSuffix(this.blockedSuffixes, hostname)) {
       throw new NetworkPolicyError(
         'POLICY_DENIED',

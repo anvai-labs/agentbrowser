@@ -2,8 +2,8 @@
  * ADR-035: a session whose connections are made by a proxy outside the browser. Nothing is
  * intercepted here, so requests are only watched, to report them and to explain refusals.
  */
-import type { EgressProxy, EngineRequestRecord } from '@agentbrowser/engine';
-import type { BrowserContext, Request } from 'playwright';
+import type { EgressFailure, EgressProxy, EngineRequestRecord } from '@agentbrowser/engine';
+import type { APIResponse, BrowserContext, Request } from 'playwright';
 import type { RequestEventSink } from './index.js';
 
 /** Chromium leaves loopback out of a proxy unless it is told not to. */
@@ -35,7 +35,37 @@ const NOT_CONNECTED =
 export const PROXY_ONLY_ARGS = [
   '--force-webrtc-ip-handling-policy=disable_non_proxied_udp',
   '--disable-quic',
+  // WebRTC looks up names itself, and a page could put data in them. The proxy does it for the rest.
+  '--host-resolver-rules=MAP * ~NOTFOUND , EXCLUDE 127.0.0.1',
 ];
+
+const failureAt = (proxy: EgressProxy, url: URL) =>
+  proxy.failureOf(url.hostname.replace(/^\[|\]$/g, ''), portOf(url));
+
+/** The proxy did not connect. Its answer to that would otherwise pass for one of the site. */
+class NotConnected extends Error {
+  constructor(readonly failure: EgressFailure) {
+    super('The proxy did not connect');
+  }
+}
+
+/** Also for a connection that was cut later, because the rules changed. */
+export function failureBehind(error: unknown, url: string, proxy: EgressProxy | undefined) {
+  if (error instanceof NotConnected) return error.failure;
+  const latest = proxy && failureAt(proxy, new URL(url));
+  return latest?.blocked ? latest : undefined;
+}
+
+/** For requests that Playwright sends itself, through the same proxy. */
+export async function assertConnected(
+  response: APIResponse,
+  proxy: EgressProxy | undefined
+): Promise<APIResponse> {
+  const failure = proxy?.failureIn(response.headers());
+  if (!failure) return response;
+  await response.dispose();
+  throw new NotConnected(failure);
+}
 
 type Outcome = EngineRequestRecord['type'] | 'request.started';
 
@@ -75,7 +105,7 @@ export function watchRequests(
     const url = parsed(request);
     const failure =
       url && NOT_CONNECTED.test(request.failure()?.errorText ?? '')
-        ? proxy.failureOf(url.hostname.replace(/^\[|\]$/g, ''), portOf(url))
+        ? failureAt(proxy, url)
         : undefined;
     const { blocked, ...why } = failure?.blocked
       ? { ...failure, reason: 'egress_policy' as const }

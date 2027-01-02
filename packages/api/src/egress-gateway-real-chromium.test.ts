@@ -1,5 +1,7 @@
 /** ADR-035: sessions whose connections are decided and made outside of the browser. */
 import { createHash } from 'node:crypto';
+import { createServer, type RequestListener } from 'node:http';
+import type { AddressInfo } from 'node:net';
 import { PlaywrightChromiumEngine } from '@agentbrowser/engine-playwright';
 import { expect, it, vi } from 'vitest';
 import type { AgentBrowserService } from './service.js';
@@ -207,27 +209,130 @@ it('forgets a refusal once the address is approved', async () => {
 it('keeps a bounty session where its requests can be paced', async () => {
   await start();
   const { sessionId } = await local.agent.sessions.create({ mode: 'bounty', headless: true });
-  expect(await local.agent.sessions.get(sessionId)).toMatchObject({ egressEnforcement: 'routed' });
+  expect(await local.agent.sessions.get(sessionId)).toMatchObject({
+    egressEnforcement: 'gateway+routed',
+  });
 }, 60_000);
 
 it('refuses a session whose browser did not take the gateway', async () => {
   const engine = new PlaywrightChromiumEngine({ egressProxy: true });
   const create = engine.createSession.bind(engine);
-  engine.createSession = ({ egressProxy: _, ...options }) => create(options);
+  engine.createSession = async (options) =>
+    Object.assign(await create(options), { egressProxied: undefined });
   await local.start({ engine, egressGateway: true });
   expect((await refused(local.agent.sessions.create({}))).code).toBe('INTERNAL');
   expect(await local.agent.sessions.list()).toEqual([]);
 }, 60_000);
 
-it('checks requests inside the browser where a scope needs that, and says so', async () => {
+it('checks the requests of a scope inside the browser too', async () => {
+  // A scope never asks, so the operator has to allow this beforehand.
+  vi.stubEnv('AGENTBROWSER_ALLOW_LOOPBACK', '1');
   await start();
-  const { sessionId } = await local.agent.sessions.create({
-    policy: { scope: { allowedHosts: ['app.test'] } },
+  const app = await site(
+    `<button id="b">waiting</button><script>
+      fetch('/outside').then((r) => { b.textContent = 'got ' + r.status; })</script>`
+  );
+  const create = () =>
+    local.agent.sessions.create({
+      policy: {
+        scope: {
+          allowedHosts: ['localhost'],
+          pathRules: [{ prefix: '/app' }],
+          allowedPorts: [app.port],
+        },
+      },
+    });
+  const { sessions } = local.agent;
+  const { sessionId } = await create();
+  const { pageId } = await sessions.createPage(sessionId);
+  const visit = (url: string) => sessions.navigate(sessionId, pageId, { url });
+  expect(await visit(`${app.url}/app`)).toMatchObject({ status: 'success' });
+  await vi.waitFor(async () =>
+    expect(JSON.stringify(await sessions.observe(sessionId, pageId, {}))).toContain('got 403')
+  );
+  expect(app.seen).toEqual(['GET /app']);
+  expect(await sessions.get(sessionId)).toMatchObject({ egressEnforcement: 'gateway+routed' });
+  app.server.closeAllConnections();
+  await new Promise((resolve) => app.server.close(resolve));
+  expect((await refused(visit(`${app.url}/app`))).details).toMatchObject({
+    reason: 'connection_refused',
   });
-  expect(await local.agent.sessions.get(sessionId)).toMatchObject({ egressEnforcement: 'routed' });
 }, 60_000);
 
-it('does not start with a limit that it could not keep', async () => {
+it('keeps limits that a connection does not show', async () => {
   vi.stubEnv('AGENTBROWSER_MAX_RESPONSE_BYTES', '1000');
-  await expect(start()).rejects.toThrow('cannot be combined');
+  await start();
+  const { url } = await serve((request, response) => {
+    response.writeHead(200, { 'content-type': 'text/html' });
+    response.end(
+      request.url === '/'
+        ? '<button id="b">waiting</button><script>fetch("/large").then((r) => { b.textContent = "got " + r.status; })</script>'
+        : 'x'.repeat(2000)
+    );
+  });
+  const { text, sessionId } = await open(url);
+  await vi.waitFor(async () => expect(await text()).toContain('got 403'));
+  const view = await local.agent.sessions.get(sessionId);
+  expect(view).toMatchObject({ egressEnforcement: 'gateway+routed' });
+}, 60_000);
+
+it.each(['gateway', 'gateway+routed'])(
+  'never takes its own failures for answers (%s)',
+  async (lane) => {
+    vi.stubEnv('AGENTBROWSER_ALLOW_LOOPBACK', '1');
+    await start();
+    const gone = await serve(() => {});
+    gone.server.close();
+    const received: string[] = [];
+    const { url } = await serve((request, response) => {
+      received.push(`${request.method} ${request.url}`);
+      if (request.url === '/hang-up') return void request.socket.destroy();
+      if (request.url === '/slow') return void setTimeout(() => response.writeHead(404).end(), 400);
+      response.writeHead(200, { 'content-type': 'text/html' });
+      response.end(`<button id="b">waiting</button><script>
+      const ask = (to, options) => fetch(to, options).then((r) => r.status, () => 'failed');
+      const down = () => ask('${gone.url}/', { mode: 'no-cors' });
+      const post = (method) => ask('/hang-up', { method, body: 'x' });
+      Promise.all([ask('/slow'), post('POST'), post('PUT'), ...Array.from({ length: 30 }, down)])
+        .then((all) => { b.textContent = [...new Set(all)].join(' '); });
+    </script>`);
+    });
+    const { sessions } = local.agent;
+    const { sessionId } = await sessions.create(
+      lane === 'gateway' ? {} : { policy: { scope: { allowedHosts: ['localhost'] } } }
+    );
+    const { pageId } = await sessions.createPage(sessionId);
+    await sessions.navigate(sessionId, pageId, { url });
+    await vi.waitFor(
+      async () =>
+        expect((await sessions.observe(sessionId, pageId)).elements[0]?.name).toBe('404 failed'),
+      { timeout: 10_000 }
+    );
+    expect(received.filter((line) => line === 'POST /hang-up')).toHaveLength(1);
+  },
+  60_000
+);
+
+it('allows an IPv6 address that the scope names', async () => {
+  vi.stubEnv('AGENTBROWSER_ALLOW_LOOPBACK', '1');
+  await start();
+  const { server } = await site('<title>Six</title>');
+  const six = createServer(server.listeners('request')[0] as RequestListener);
+  await new Promise<void>((resolve) => six.listen(0, '::1', resolve));
+  try {
+    const { port } = six.address() as AddressInfo;
+    const { sessions } = local.agent;
+    for (const policy of [{ scope: { allowedHosts: ['[::1]'] } }, { allowedHosts: ['[::1]'] }]) {
+      const { sessionId } = await sessions.create({ policy });
+      const { pageId } = await sessions.createPage(sessionId);
+      const url = `http://[::1]:${port}/`;
+      expect(await sessions.navigate(sessionId, pageId, { url })).toMatchObject({
+        status: 'success',
+      });
+      await sessions.close(sessionId);
+    }
+  } finally {
+    six.closeAllConnections();
+    six.close();
+  }
 }, 60_000);

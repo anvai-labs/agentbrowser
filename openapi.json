@@ -12189,7 +12189,7 @@
             "type": "string"
           },
           "egressEnforcement": {
-            "description": "Where the network policy is enforced: nowhere, only for addresses the agent opens, for requests inside the browser, or for connections outside of it.",
+            "description": "Where the network policy is enforced: nowhere, only for addresses the agent opens, for requests inside the browser, for connections outside of it, or for both.",
             "anyOf": [
               {
                 "const": "none",
@@ -12205,6 +12205,10 @@
               },
               {
                 "const": "gateway",
+                "type": "string"
+              },
+              {
+                "const": "gateway+routed",
                 "type": "string"
               }
             ]

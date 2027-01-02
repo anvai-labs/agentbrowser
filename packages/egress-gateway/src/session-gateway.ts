@@ -14,12 +14,14 @@ import {
 } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { type Duplex, pipeline } from 'node:stream';
-import { EngineError, type RequestPolicy } from '@agentbrowser/engine';
+import { type EgressProxy, EngineError, type RequestPolicy } from '@agentbrowser/engine';
 import type { DestinationPolicy } from '@agentbrowser/policy';
 import {
   isNavigationFailureReason,
+  isScopeDenialCode,
   type NavigationFailureReason,
   refusalRule,
+  type ScopeDenialCode,
 } from '@agentbrowser/protocol';
 import {
   ConnectionAuthority,
@@ -36,6 +38,7 @@ const IDLE_MS = 10 * 60_000;
 /** Pages may hold a connection open for days. Ending the session ends it earlier. */
 const LIFETIME_MS = 7 * 24 * 60 * 60_000;
 const MAX_FAILURES = 256;
+const FAILURE_HEADER = 'x-agentbrowser-failure';
 const DRAIN_MS = 2_000;
 const STRANGER_MS = 30_000;
 /** For the end of the data, when the server is gone and the browser reads slowly. */
@@ -52,7 +55,7 @@ export interface GatewayRefusal {
 }
 
 export type GatewayFailure =
-  | { readonly blocked: true; readonly rule?: string }
+  | { readonly blocked: true; readonly rule?: string; readonly scope?: ScopeDenialCode }
   | { readonly blocked: false; readonly reason: NavigationFailureReason };
 
 export interface SessionGatewayOptions {
@@ -84,6 +87,8 @@ export class SessionGateway {
     readonly greeting: string;
   };
   private greeted = false;
+  /** Tells the gateway's own answers from those of sites, which may copy everything else. */
+  private readonly mark = randomBytes(16).toString('hex');
   readonly port: number;
   private readonly leases = new Set<ConnectionLease>();
   private readonly clients = new Set<Duplex>();
@@ -181,19 +186,34 @@ export class SessionGateway {
     return this.failures.get(placeOf(hostname, port));
   }
 
-  private noteFailure({ hostname, port }: ConnectionDestination, cause: unknown): void {
+  /** What a browser gets to work with. */
+  forBrowser(): EgressProxy {
+    return {
+      ...this.proxy,
+      failureOf: (hostname, port) => this.failureOf(hostname, port),
+      failureIn: (headers) => {
+        const [mark, failure] = (headers[FAILURE_HEADER] ?? '').split(' ');
+        return mark === this.mark && failure ? JSON.parse(decodeURIComponent(failure)) : undefined;
+      },
+    };
+  }
+
+  private noteFailure({ hostname, port }: ConnectionDestination, cause: unknown): GatewayFailure {
     const error = cause instanceof EngineError ? cause : undefined;
     const refused = error?.code === 'POLICY_DENIED';
-    const reason = error?.details?.failure;
-    this.failures.set(
-      placeOf(hostname, port),
-      refused
-        ? { blocked: true, ...refusalRule(error.details) }
-        : { blocked: false, reason: isNavigationFailureReason(reason) ? reason : 'engine_error' }
-    );
+    const { failure: reason, scope } = error?.details ?? {};
+    const failure: GatewayFailure = refused
+      ? {
+          blocked: true,
+          ...refusalRule(error.details),
+          ...(isScopeDenialCode(scope) ? { scope } : {}),
+        }
+      : { blocked: false, reason: isNavigationFailureReason(reason) ? reason : 'engine_error' };
+    this.failures.set(placeOf(hostname, port), failure);
     const [oldest] = this.failures.keys();
     if (this.failures.size > MAX_FAILURES && oldest !== undefined) this.failures.delete(oldest);
     if (refused) this.options.onRefusal?.({ hostname, port, error });
+    return failure;
   }
 
   /** Asks the policy again about every connection and cuts those it no longer allows. */
@@ -217,6 +237,7 @@ export class SessionGateway {
       const policy = destination.kind === 'request' ? requestPolicy : destinationPolicy;
       await policy.checkResolvedAddresses?.([endpoint.address], { hostname, port });
     } catch (cause) {
+      this.noteFailure(destination, cause);
       lease.close();
       throw cause;
     }
@@ -297,8 +318,7 @@ export class SessionGateway {
       return lease;
     } catch (cause) {
       client.removeListener('close', leave);
-      this.noteFailure(destination, cause);
-      throw cause;
+      throw new ConnectionFailure(cause, this.noteFailure(destination, cause));
     }
   }
 
@@ -324,7 +344,11 @@ export class SessionGateway {
       });
       client.once('close', () => lease.close());
     } catch (cause) {
-      refuse(client, statusOf(cause));
+      if (!(cause instanceof ConnectionFailure)) return refuse(client, 502);
+      // Who sends requests through a tunnel without a browser takes this for an answer of the site,
+      // unless it is marked. A page cannot read it.
+      const failure = encodeURIComponent(JSON.stringify(cause.failure));
+      refuse(client, statusOf(cause.cause), `${FAILURE_HEADER}: ${this.mark} ${failure}\r\n`);
     }
   }
 
@@ -349,10 +373,7 @@ export class SessionGateway {
         request.socket
       );
     } catch (cause) {
-      // A page must see a failed connection, as with a tunnel, and not an answer from the site.
-      // One that still waits for its turn cannot end the connection under the others.
-      if (response.socket) return void response.destroy();
-      return answer(response, statusOf(cause));
+      return hangUp(response, statusOf(cause instanceof ConnectionFailure ? cause.cause : cause));
     }
     // One connection for each request: the next one may be for another host, and is decided anew.
     const upstream = requestUpstream({
@@ -375,13 +396,12 @@ export class SessionGateway {
       try {
         // Node reads more from a server than it is willing to send on.
         if (status < 200 || status > 599) throw new Error('Invalid status');
-        const headers = endToEnd(found.rawHeaders);
-        // What is left of the upload would otherwise be taken for the next request.
-        if (!request.complete) headers.push('Connection', 'close');
-        response.writeHead(status, headers);
+        // The browser repeats a request when a connection that it used before ends without an answer.
+        // So it uses each one once: some requests must not arrive twice.
+        response.writeHead(status, [...endToEnd(found.rawHeaders), 'Connection', 'close']);
       } catch {
         lease.close();
-        return answer(response, 502);
+        return hangUp(response, 502);
       }
       if (request.method === 'HEAD' || status === 204 || status === 304) {
         // These have no body, whatever the server sends after them.
@@ -392,18 +412,24 @@ export class SessionGateway {
     });
     upstream.on('upgrade', () => {
       lease.close();
-      answer(response, 502);
+      hangUp(response, 502);
     });
     upstream.on('error', () => {
       lease.close();
       // A complete answer stands, whatever the server sent after it.
-      if (answered?.complete) return;
-      // The browser may send the same again after this, which only some methods allow.
-      if (!response.headersSent && /^(?:GET|HEAD)$/.test(request.method ?? '')) response.destroy();
-      else answer(response, 502);
+      if (!answered?.complete) hangUp(response, 502);
     });
     response.once('close', () => lease.close());
     request.pipe(upstream);
+  }
+}
+
+class ConnectionFailure extends Error {
+  constructor(
+    override readonly cause: unknown,
+    readonly failure: GatewayFailure
+  ) {
+    super('Connection failed');
   }
 }
 
@@ -536,6 +562,13 @@ function statusOf(cause: unknown): number {
   return code === 'ACTION_TIMEOUT' ? 504 : 502;
 }
 
+/** A page has to see a failed connection, as with a tunnel, and not an answer from the site. */
+function hangUp(response: ServerResponse, status: number): void {
+  // One that still waits for its turn cannot end the connection under the others.
+  if (response.socket) response.destroy();
+  else answer(response, status);
+}
+
 /** The page may read this, so it says nothing about why. */
 function answer(response: ServerResponse, status: number): void {
   if (response.headersSent) return void response.destroy();
@@ -546,11 +579,11 @@ function answer(response: ServerResponse, status: number): void {
   response.end();
 }
 
-function refuse(client: Duplex, status: number): void {
+function refuse(client: Duplex, status: number, headers = ''): void {
   if (!client.writable) return void client.destroy();
   const challenge = status === 407 ? 'Proxy-Authenticate: Basic realm="AgentBrowser"\r\n' : '';
   client.end(
-    `HTTP/1.1 ${status} ${REASONS[status]}\r\n${challenge}Content-Length: 0\r\nConnection: close\r\n\r\n`,
+    `HTTP/1.1 ${status} ${REASONS[status]}\r\n${challenge}${headers}Content-Length: 0\r\nConnection: close\r\n\r\n`,
     () => client.destroy()
   );
 }

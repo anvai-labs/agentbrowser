@@ -160,7 +160,6 @@ import {
 } from '@agentbrowser/core';
 import {
   type BrowserEngine,
-  type EgressProxy,
   EngineError,
   type EngineEvent,
   type EnginePage,
@@ -190,8 +189,10 @@ import {
 } from '@agentbrowser/extraction';
 import {
   compileUrlPattern as compileSharedUrlPattern,
+  type DestinationPolicy,
   EngagementScopePolicy,
   type EngagementScopeStatus,
+  effectivePort,
   type FloorPolicy,
   type NetworkPolicy,
   SessionHostPolicy,
@@ -679,6 +680,8 @@ export interface ServiceDependencies {
   ownPorts?: () => ReadonlySet<number>;
   /** ADR-035: give sessions their own gateway where the engine and the session allow it. */
   egressGateway?: boolean;
+  /** The operator limits the size of responses, which only a check inside the browser can do. */
+  limitsResponses?: boolean;
   /** Which local files an agent may attach to a page. */
   uploadGuard?: UploadGuard;
   /** Unset: downloads cannot be saved to folders. */
@@ -941,12 +944,6 @@ const currentUrlOf = async ({ enginePage }: PageContext): Promise<string> =>
   enginePage.getUrl ? enginePage.getUrl() : (await enginePage.observe({})).url;
 
 const RECHECK_MS = 30_000;
-/** The engine gets to know where the proxy is, and nothing of what decides behind it. */
-const egressProxyOf = (gateway: SessionGateway): EgressProxy => ({
-  ...gateway.proxy,
-  failureOf: (hostname, port) => gateway.failureOf(hostname, port),
-});
-
 export class AgentBrowserService {
   readonly authority: SessionAuthority;
   /**
@@ -969,6 +966,7 @@ export class AgentBrowserService {
   private readonly networkPolicy: NetworkPolicy;
   private readonly ownPorts: () => ReadonlySet<number>;
   private readonly egressGateway: boolean;
+  private readonly limitsResponses: boolean;
   private readonly gateways = new Set<SessionGateway>();
   private readonly gatewayConnections = gatewayBudget();
   private readonly egressEnforcement = new Map<string, EgressEnforcement>();
@@ -1240,6 +1238,7 @@ export class AgentBrowserService {
         ? ownPorts()
         : new Set([...ownPorts(), ...[...this.gateways].map(({ port }) => port)]);
     this.egressGateway = deps.egressGateway === true;
+    this.limitsResponses = deps.limitsResponses === true;
     this.downloadFolder =
       deps.downloadFolder ?? createDownloadFolder({ roots: [], protectedPaths: [] });
     this.uploadGuard = deps.uploadGuard ?? createUploadGuard({ protectedPaths: [] });
@@ -3045,10 +3044,13 @@ export class AgentBrowserService {
           : this.egressGateway &&
               capabilities.egressProxy === true &&
               sessionPolicy.checkDestination !== undefined
-            ? 'gateway'
+            ? // What a connection does not show: paths, and how many requests or bytes.
+              request.scope || pacing || this.limitsResponses
+              ? 'gateway+routed'
+              : 'gateway'
             : 'routed';
       const gateway =
-        enforcement === 'gateway'
+        enforcement === 'gateway' || enforcement === 'gateway+routed'
           ? await this.openGateway(sessionPolicy, () => recordOwnerId)
           : undefined;
       let allocation: Awaited<ReturnType<SessionCoordinator['createOwned']>>;
@@ -3061,8 +3063,8 @@ export class AgentBrowserService {
             ...(request.idleTimeoutMs !== undefined
               ? { idleTimeoutMs: request.idleTimeoutMs }
               : {}),
-            requestPolicy: sessionPolicy,
-            ...(gateway ? { egressProxy: egressProxyOf(gateway) } : {}),
+            ...(enforcement !== 'gateway' ? { requestPolicy: sessionPolicy } : {}),
+            ...(gateway ? { egressProxy: gateway.forBrowser() } : {}),
           },
           engine,
           (sessionId) => {
@@ -3638,13 +3640,19 @@ export class AgentBrowserService {
     const { checkDestination, checkResolvedAddresses } = policy;
     if (!checkDestination || !checkResolvedAddresses)
       throw new ServiceError('ENGINE_UNSUPPORTED', 'This network policy cannot decide connections');
+    const destinationPolicy: DestinationPolicy = {
+      checkDestination,
+      checkResolvedAddresses: (addresses, destination) =>
+        checkResolvedAddresses([...addresses], destination),
+    };
     const gateway = await SessionGateway.start({
-      requestPolicy: policy,
-      destinationPolicy: {
-        checkDestination,
-        checkResolvedAddresses: (addresses, destination) =>
-          checkResolvedAddresses([...addresses], destination),
+      // Also for requests that it could read: the browser lane has counted and paced them already.
+      requestPolicy: {
+        checkRequest: ({ hostname, url }) =>
+          checkDestination({ hostname, port: (url && effectivePort(url)) || 80 }),
+        checkResolvedAddresses,
       },
+      destinationPolicy,
       budget: this.gatewayConnections,
       // Nothing takes its place: the session has no network from then on.
       onFailure: (error) =>

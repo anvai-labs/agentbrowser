@@ -21,6 +21,8 @@ import {
 const MAX_TIMER_MS = 2_147_483_647;
 /** How long an address may stay silent while there are others to try. */
 const PATIENCE_MS = 1_000;
+/** All are checked, and the first few are tried. */
+const MAX_ANSWERS = 256;
 const codes = new Set<string>(Object.values(ErrorCode));
 type Stage = 'admission' | 'policy' | 'dns' | 'addressPolicy' | 'tcp' | 'lease';
 type Endpoint = Readonly<{ address: string; family: 4 | 6; port: number }>;
@@ -461,11 +463,7 @@ class ConnectionAttempt {
             dependencies.resolve(destination.hostname, this.controller.signal)
           );
       this.assertActive();
-      if (
-        !Array.isArray(answers) ||
-        answers.length === 0 ||
-        answers.length > this.options.maxDnsAnswers
-      ) {
+      if (!Array.isArray(answers) || answers.length === 0 || answers.length > MAX_ANSWERS) {
         throw error('POLICY_DENIED', 'dns', 'invalidAnswers');
       }
       const validated = Array.from(answers, (answer) => {
@@ -482,7 +480,7 @@ class ConnectionAttempt {
       );
       this.assertActive();
       this.stage = 'tcp';
-      this.untried = validated;
+      this.untried = validated.slice(0, this.options.maxDnsAnswers);
       this.dial();
     } catch (cause) {
       this.stop(
