@@ -377,6 +377,25 @@ record, under a keyed fingerprint that never collides with an ephemeral one. Eph
   records per history namespace is not yet offered. The CLI's `journal status` lists history
   namespaces and `journal operations` names unread ones.
 
+### Connections through a gateway
+
+With `AGENTBROWSER_EGRESS_GATEWAY=on`, a session's browser can connect only through a small gateway inside
+AgentBrowser. Your network rules decide each connection there, whatever in the page opened it.
+
+- WebSockets and server-sent events work, to the addresses that your rules allow.
+- Withdrawing an approval cuts the browser's connections that it had allowed. A file that AgentBrowser itself is
+  already downloading still completes. An approval that runs out does so within 30 seconds.
+- If the gateway fails, the session has no network. It never connects directly instead.
+- The gateway sees host and port, and no paths or content of `https` connections. Sessions with an engagement scope
+  therefore still check requests inside the browser. So do Firefox and WebKit.
+- `egressEnforcement` in a session's details says what applies: `gateway`, `routed` (requests inside the browser),
+  `preflight` (only addresses the agent opens, in your own Chrome) or `none`.
+- The limits of 10 MB for a response and of 10 redirects do not apply to `gateway` sessions. Bounty sessions stay
+  `routed`, because only there their requests can be paced.
+- A page can still make the browser look up names, which WebRTC does by itself. Nothing connects to them, but
+  whoever runs the DNS for a name sees the question.
+- It controls the browser's connections. It is not a sandbox for the browser process.
+
 ## Installation
 
 ### Release version consistency
@@ -566,6 +585,7 @@ and `ClientOptions.apiKey`; the SDK does not read these environment variables.
 | `AGENTBROWSER_CHROMIUM_ARGS` | service (Playwright engine) | **Security-relevant** (ADR-024 §4: trusted operator input that changes what the browser may do). Extra Chromium launch flags, space-separated, appended to **headed chromium launches only** — an engine-level escape hatch for Chromium policies the page stack cannot override (e.g. Local Network Access enforcement against a LAN-hosted console). Apart from the sandbox setting, the headless pool keeps stock launch defaults by design, firefox/webkit launches never receive the flags, and CDP attachment (operator attach or `cdpEndpoint`) cannot apply launch flags at all — the service logs a warning at engine construction if the variable is set in those cases. |
 | `AGENTBROWSER_LOGIN_BROWSER` | service entrypoint | **Trusted operator configuration** (ADR-025): `1` enables the operator login browser and adds the WebRTC IP-handling flag to the shared headless pool's launches. Requires `AGENTBROWSER_OPERATOR_KEYS_FILE` (startup refuses otherwise); hosted deployments refuse the open route. See [use your login safely](use-your-login-safely.md). |
 | `AGENTBROWSER_OPERATOR_KEYS_FILE` | service | **Trusted operator configuration** (ADR-025): a file of `key:tenant` lines authenticating the human operator on operator routes only (login browser, non-act approvals, leases). Exactly one tenant, no overlap with API keys, and API keys must be configured — violations abort startup. The key is never an environment variable value; only its file path is. Keep the file readable by you alone (`chmod 600`); the service warns at startup when it is not. |
+| `AGENTBROWSER_EGRESS_GATEWAY` | service entrypoint | `on`: each launched Chromium session connects through its own gateway, which applies your network rules to every connection. WebSockets and server-sent events then work; see [Connections through a gateway](#connections-through-a-gateway). `off` or unset: requests are checked inside the browser, and WebSockets are closed. Cannot be combined with a limit on response size. |
 | `AGENTBROWSER_PROFILE` | service | Optional, **trusted operator configuration**: `local` lets agents ask you to open loopback and private addresses that no rule covers. See [letting agents ask for local addresses](#letting-agents-ask-for-local-addresses). Makes the keys and the grants file itself if you set none: see [starting with the `local` profile](#starting-with-the-local-profile). |
 | `AGENTBROWSER_GRANTS_FILE` | service | Optional, **trusted operator configuration** (ADR-036): the absolute path of a file that records human decisions. Setting it means that an action needing approval is decided with an operator key, not by the agent. See [approving actions yourself](#approving-actions-yourself). Requires `AGENTBROWSER_OPERATOR_KEYS_FILE`. The service creates the file readable by you alone, and refuses to start if it is damaged, shared with other users, or in use by another server. Its folder must exist and be on a local disk. Needs Node.js 22.13 or later. |
 | `AGENTBROWSER_JOURNAL_DIR` | service | **Trusted operator configuration** (T5 C4b): an existing, private (`0700`), local directory for the durable operation journal's SQLite store. Set together with the other required variables below (`_ANCHOR_DIR`, `_KEY_FILE`, `_RESTORE_GENERATION`, `_ACCEPT_UNTIL`) or not at all; a partial set aborts startup. Without them, durable application execution is not offered and nothing changes. |

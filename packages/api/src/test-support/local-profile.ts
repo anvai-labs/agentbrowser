@@ -62,7 +62,7 @@ export function useLocalProfile() {
     await new Promise<void>((resolve) => server.listen(0, 'localhost', resolve));
     sites.push(server);
     const { port } = server.address() as AddressInfo;
-    return { port, url: `http://localhost:${port}` };
+    return { port, url: `http://localhost:${port}`, server };
   };
   return { local, serve };
 }

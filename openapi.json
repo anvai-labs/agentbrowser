@@ -12188,6 +12188,27 @@
           "policyVersion": {
             "type": "string"
           },
+          "egressEnforcement": {
+            "description": "Where the network policy is enforced: nowhere, only for addresses the agent opens, for requests inside the browser, or for connections outside of it.",
+            "anyOf": [
+              {
+                "const": "none",
+                "type": "string"
+              },
+              {
+                "const": "preflight",
+                "type": "string"
+              },
+              {
+                "const": "routed",
+                "type": "string"
+              },
+              {
+                "const": "gateway",
+                "type": "string"
+              }
+            ]
+          },
           "warnings": {
             "type": "array",
             "items": {
@@ -12274,6 +12295,9 @@
                     "type": "boolean"
                   },
                   "assetRequestClassification": {
+                    "type": "boolean"
+                  },
+                  "egressProxy": {
                     "type": "boolean"
                   },
                   "requestHeaderInjection": {
@@ -12509,6 +12533,9 @@
               "assetRequestClassification": {
                 "type": "boolean"
               },
+              "egressProxy": {
+                "type": "boolean"
+              },
               "requestHeaderInjection": {
                 "type": "boolean"
               },
@@ -12714,6 +12741,9 @@
             "type": "boolean"
           },
           "assetRequestClassification": {
+            "type": "boolean"
+          },
+          "egressProxy": {
             "type": "boolean"
           },
           "requestHeaderInjection": {

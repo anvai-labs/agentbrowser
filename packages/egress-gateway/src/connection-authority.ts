@@ -1,11 +1,17 @@
 import { randomUUID } from 'node:crypto';
 import { lookup } from 'node:dns/promises';
 import { BlockList, isIP, Socket } from 'node:net';
-import { EngineError, type ProtocolErrorCode, type RequestPolicy } from '@agentbrowser/engine';
+import {
+  classifyNavigationFailure,
+  EngineError,
+  type ProtocolErrorCode,
+  type RequestPolicy,
+} from '@agentbrowser/engine';
 import type { DestinationPolicy } from '@agentbrowser/policy';
 import {
   ErrorCode,
   isScopeDenialCode,
+  type NavigationFailureReason,
   refusalRule,
   type ScopeDenialCode,
 } from '@agentbrowser/protocol';
@@ -47,13 +53,13 @@ function error(
   stage: Stage,
   reason: string,
   scope?: ScopeDenialCode,
-  refusal: { rule?: string } = {}
+  known: { rule?: string; failure?: NavigationFailureReason } = {}
 ): EngineError {
   return new EngineError(code, 'Connection failed', false, {
     stage,
     reason,
     ...(scope !== undefined ? { scope } : {}),
-    ...refusal,
+    ...known,
   });
 }
 
@@ -66,12 +72,16 @@ function safeFailure(cause: unknown, stage: Stage, reason: string): EngineError 
       : undefined;
   const code = candidate?.code;
   const scope = candidate?.details?.scope;
+  const failure = classifyNavigationFailure(cause, stage === 'dns' ? 'dns' : 'transport');
   return error(
     typeof code === 'string' && codes.has(code) ? (code as ProtocolErrorCode) : 'INTERNAL',
     stage,
     reason,
     isScopeDenialCode(scope) ? scope : undefined,
-    refusalRule(candidate?.details)
+    {
+      ...refusalRule(candidate?.details),
+      ...(failure !== 'engine_error' ? { failure } : {}),
+    }
   );
 }
 

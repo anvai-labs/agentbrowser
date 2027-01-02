@@ -76,6 +76,8 @@ export function bountyPacing(base: RequestPolicy): { policy: RequestPolicy; stop
     policy: new Proxy(base, {
       get(target, property) {
         if (property === 'checkRequest') return checkRequest;
+        // Requests inside a connection cannot be counted, so a gateway could not pace them.
+        if (property === 'checkDestination') return undefined;
         const value: unknown = Reflect.get(target, property);
         return typeof value === 'function' ? value.bind(target) : value;
       },

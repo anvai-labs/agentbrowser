@@ -89,6 +89,7 @@ import type { FastifyError, FastifyInstance, FastifyReply, FastifyRequest } from
 import Fastify from 'fastify';
 import { ArtifactAuthorizer } from './artifact-auth.js';
 import { artifactStoreFromEnvironment } from './artifact-config.js';
+import { assertNoResponseLimit, egressGatewayFromEnvironment } from './egress-gateway-config.js';
 import { engagementConfigFromEnvironment } from './engagement-config.js';
 import { type GrantFile, openGrantFile } from './grant-file.js';
 import { registerGrantRoutes } from './grant-routes.js';
@@ -147,6 +148,11 @@ declare module 'fastify' {
 }
 
 export interface ServerOptions extends OperatorCdpAdmissionOptions {
+  /**
+   * ADR-035: give each session its own gateway; default: AGENTBROWSER_EGRESS_GATEWAY. The engine
+   * must have been made with `egressProxy`, or its sessions stay `routed`.
+   */
+  egressGateway?: boolean;
   /** Which local files an agent may attach; default: from AGENTBROWSER_UPLOAD_ROOTS. */
   uploadGuard?: UploadGuard;
   downloadFolder?: DownloadFolder;
@@ -642,6 +648,11 @@ export async function buildServer(options: ServerOptions = {}): Promise<FastifyI
     }
   }
   if (policyIsFile) extractMaxBytes = policyLimiter.limits.extractMaxBytes ?? extractMaxBytes;
+  const egressGateway = options.egressGateway ?? egressGatewayFromEnvironment(process.env);
+  if (egressGateway) {
+    assertNoResponseLimit(process.env.AGENTBROWSER_MAX_RESPONSE_BYTES);
+    assertNoResponseLimit(policyLimiter?.limits.maxResponseBytes);
+  }
   // TD-BROWSER-16 phase 4: the login browser. Not a session: no id, no refs,
   // no pages on any agent surface — only the operator routes below touch it.
   const loginBrowser = new LoginBrowserService({
@@ -770,6 +781,7 @@ export async function buildServer(options: ServerOptions = {}): Promise<FastifyI
       attachmentIdentity,
       cdpAttachAdmission: attachAdmission,
       ownPorts: () => ownPorts,
+      egressGateway,
       uploadGuard:
         options.uploadGuard ??
         uploadGuardFromEnvironment(
@@ -1265,15 +1277,20 @@ export async function buildServer(options: ServerOptions = {}): Promise<FastifyI
         return principal;
       };
 
-      registerGrantRoutes(v1, grants, (request) => {
-        const principal = principals.get(request);
-        if (principal?.tenant === undefined) throw new ServiceError(...FLOOR_OPERATOR_REQUIRED);
-        const { tenant, actor } = principal;
-        if (actor !== 'human-operator') return { tenant };
-        // Tells several operators' keys apart in the record, without the key.
-        const key = (request.headers.authorization ?? '').slice('Bearer '.length);
-        return { tenant, approver: `operator-key:${sha256Hex(key).slice(0, 12)}` };
-      });
+      registerGrantRoutes(
+        v1,
+        grants,
+        (request) => {
+          const principal = principals.get(request);
+          if (principal?.tenant === undefined) throw new ServiceError(...FLOOR_OPERATOR_REQUIRED);
+          const { tenant, actor } = principal;
+          if (actor !== 'human-operator') return { tenant };
+          // Tells several operators' keys apart in the record, without the key.
+          const key = (request.headers.authorization ?? '').slice('Bearer '.length);
+          return { tenant, approver: `operator-key:${sha256Hex(key).slice(0, 12)}` };
+        },
+        () => void service.recheckConnections()
+      );
 
       // T10 M2: export one of the caller's engagement ledgers as NDJSON (the
       // file, verbatim, so it verifies offline). Same credential rule as the
