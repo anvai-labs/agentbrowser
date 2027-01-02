@@ -5,6 +5,7 @@ import { createServer, type RequestListener } from 'node:http';
 import { createServer as httpsServer } from 'node:https';
 import type { Socket } from 'node:net';
 import { DownloadBudget, DownloadTransport } from '../packages/api/dist/download-transport.js';
+import { bytesOf } from '../packages/api/dist/downloaded-file.js';
 import { NetworkPolicy } from '../packages/policy/dist/index.js';
 import { certificates } from '../packages/testkit/src/tls-fixture.js';
 
@@ -58,7 +59,11 @@ for (const secure of [false, true]) {
         await Promise.race([contact, result]);
         controller.abort();
         await rejected;
-      } else assert.equal(Buffer.from((await result).bytes).toString(), 'native download');
+      } else {
+        const { content } = await result;
+        assert.equal(Buffer.from(await bytesOf(content)).toString(), 'native download');
+        await content.dispose();
+      }
       const deadline = performance.now() + 2000;
       while (
         (budget.connections.inUse || budget.transfers.inUse || sockets.size) &&

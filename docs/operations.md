@@ -588,6 +588,7 @@ and `ClientOptions.apiKey`; the SDK does not read these environment variables.
 | `AGENTBROWSER_CLAMD` | service entrypoint | The ClamAV daemon that must clear every downloaded file: an absolute socket path (not on Windows), or `tcp://127.0.0.1:3310`. Unset: files are not scanned, with a startup warning. An invalid value aborts startup. See [scanning downloads](#scanning-downloads). |
 | `AGENTBROWSER_CLAMD_ALLOW_REMOTE` | service entrypoint | `1`: accept a `tcp://` address on another machine. Downloaded files then cross the network unencrypted. |
 | `AGENTBROWSER_DOWNLOAD_HOOK` | service entrypoint | Your own program that must clear every downloaded file: an absolute path, or a JSON array with its arguments, e.g. `["/usr/local/bin/check-file","--strict"]`. Startup is refused when it is missing or, except on Windows, not executable or writable by every user. Only this file is checked, not its folder or its arguments. See [your own check](#your-own-check). |
+| `AGENTBROWSER_MAX_DOWNLOAD_BYTES` | service entrypoint | The largest file a session may download, from 1 to 2147483648 (2 GiB). Sessions get this limit unless they ask for less with `maxDownloadBytes`. Unset: 10 MiB, or up to 20 MiB for a session that asks. An invalid value aborts startup. See [large files](#large-files). |
 | `AGENTBROWSER_DOWNLOAD_ROOTS` | service entrypoint | Absolute directories that downloads may be saved into, separated as in `PATH` (`:`; `;` on Windows), e.g. `/Users/me/Downloads/agent`. Unset: downloads are kept only as artifacts. A relative or empty entry aborts startup. See [saving downloads](#saving-downloads-to-a-folder). |
 | `AGENTBROWSER_UPLOAD_ROOTS` | service entrypoint | Absolute directories that `upload` and `uploadAt` may read from, separated as in `PATH` (`:`; `;` on Windows), e.g. `/Users/me/outbox`. Symbolic links are resolved first. Unset: any file the service user can read, with a startup warning. A relative or empty entry aborts startup. AgentBrowser's own key, policy, journal, engagement and login-profile files, and `/proc`, `/sys` and `/dev`, are refused either way. **The service cannot know a file that only your launcher reads (such as the Homebrew `env` file holding API keys), the profile of an attached Chrome, saved artifacts, or a hard link into one of its directories: set roots to keep them out of reach.** |
 | `AGENTBROWSER_UPSTREAM_PROXY` | service | An HTTP proxy that all connections have to leave through, e.g. `http://user:password@proxy.example:3128`. Needs `AGENTBROWSER_EGRESS_GATEWAY=on`. See [Through your own proxy](#through-your-own-proxy). |
@@ -915,6 +916,26 @@ Every client that may download can save there, and files are not removed or limi
 folders made for this, never one whose files are run or loaded automatically, and do not let
 untrusted users change them.
 
+### Large files
+
+An artifact holds at most 10 MiB. For larger files, set `AGENTBROWSER_MAX_DOWNLOAD_BYTES`,
+`AGENTBROWSER_DOWNLOAD_ROOTS` and, for files that a page downloads, `AGENTBROWSER_EGRESS_GATEWAY=on`.
+
+- Such a file needs `saveTo`. Without it the answer is `download.needs-folder`; a file that a page
+  downloaded can then still be collected with `saveTo`.
+- The folder has the only copy. The answer has `savedOnly: true`, and reading its artifact fails.
+- Large files go through the scanners and into the folder piece by piece, so they cost little memory.
+  They do need disk space in the system's temporary folder. A session keeps files of up to twice the
+  limit there until they are collected, and gives up the oldest first. It also has at most two files
+  in progress, so plan for four times the limit for each session.
+- Chromium is told to stop a file that gets too large. It reports progress only now and then, so a
+  fast site can go some hundred megabytes over first. Firefox and WebKit only tell the size at the end.
+- Fetching and scanning together get about four minutes. Set ClamAV's `StreamMaxLength`,
+  `MaxFileSize` and `MaxScanSize` to match, or it refuses large files or passes parts that it did not read.
+- The limit for page responses also stops files that a page downloads, in these cases: without the
+  gateway, in scope and bounty sessions, and when you set that limit yourself
+  (`AGENTBROWSER_MAX_RESPONSE_BYTES`, or `maxResponseBytes` in a policy file).
+
 ### Scanning downloads
 
 With `AGENTBROWSER_CLAMD` set, every file downloaded by URL or captured from a page is sent to a
@@ -992,12 +1013,12 @@ validated connection address, and bound decoded bytes and the whole-operation
 deadline. Captured browser downloads are disabled unless `allowDownloads` is
 enabled. Completed captures have unique `downloadId` values; collect by ID when
 filenames repeat. Collection consumes the retained bytes, and page close drops
-uncollected captures (at most 100 entries / 20 MiB retained per page).
+uncollected captures. A session keeps at most 100, and at most twice its size limit (at least 20 MiB) of them.
 
 These are application limits, not a process-isolation guarantee. Playwright's
 interception fetch buffers a response before the actual-size check, and its
-connection resolution is separate from the policy DNS check. Browser downloads
-can also occupy temporary disk before the completed-file size check. Untrusted
+connection resolution is separate from the policy DNS check. Firefox and WebKit
+downloads can also occupy temporary disk before the completed-file size check. Untrusted
 multi-tenant deployments need network-enforced egress and memory/disk quotas at
 the process/container boundary described by ADR-008; trusted local deployments
 retain that explicit deferral.

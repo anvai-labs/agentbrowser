@@ -9,6 +9,8 @@ built by `.github/workflows/release.yml` (binaries + server tarballs on GitHub R
 
 ### Fixed
 
+- **A website can no longer fill the disk with an endless download.** Chromium now stops a file soon after it passes
+  the session's limit. Before, its size was checked only once it was complete.
 - **The service stops at once** when a request was still running. Before, it could take 70 seconds more, with its
   browsers still open.
 - **Direct downloads try every address of a name**, after checking all of them. Before, a file on `localhost` failed
@@ -70,6 +72,9 @@ built by `.github/workflows/release.yml` (binaries + server tarballs on GitHub R
 
 ### Added
 
+- **Large downloads, up to 2 GiB.** Set `AGENTBROWSER_MAX_DOWNLOAD_BYTES`, and agents can save such files into your
+  download folders with `saveTo`. They are fetched, scanned and saved without being held in memory. For files that a
+  page downloads, also turn on the gateway. See [large files](docs/operations.md#large-files).
 - **Policy answers say when the operator is asked.** `policy check`, the policy summary and MCP `policy` add
   `approval: "operator"` where a person has the last word. `allowed` keeps its meaning.
 - **The gateway can use your own HTTP proxy** (`AGENTBROWSER_UPSTREAM_PROXY`) for pages and downloads. Names are still

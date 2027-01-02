@@ -16484,6 +16484,10 @@
                 "sizeBytes"
               ],
               "properties": {
+                "savedOnly": {
+                  "const": true,
+                  "type": "boolean"
+                },
                 "coordinates": {
                   "additionalProperties": false,
                   "type": "object",
@@ -17006,6 +17010,10 @@
           "sizeBytes"
         ],
         "properties": {
+          "savedOnly": {
+            "const": true,
+            "type": "boolean"
+          },
           "coordinates": {
             "additionalProperties": false,
             "type": "object",

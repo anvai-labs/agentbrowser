@@ -10,6 +10,7 @@ import { link, realpath, rm, stat, writeFile } from 'node:fs/promises';
 import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
 import { promisify } from 'node:util';
 import { writePrivateFile } from '@agentbrowser/core/private-file';
+import type { FileContent } from '@agentbrowser/engine';
 import { pathProblem, protectedPathsFromEnvironment, rootsFromEnvironment } from './path-guard.js';
 
 export interface SavedDownload {
@@ -21,7 +22,13 @@ export interface SavedDownload {
 export interface DownloadFolder {
   /** The folder's real path, or undefined when nothing may be saved there. */
   admit(directory: string): Promise<string | undefined>;
-  save(directory: string, filename: string | undefined, bytes: Uint8Array): Promise<SavedDownload>;
+  save(
+    directory: string,
+    filename: string | undefined,
+    content: Pick<FileContent, 'read'>,
+    /** Throws when the file may not appear after all. Asked once it is complete. */
+    assertAllowed?: () => void
+  ): Promise<SavedDownload>;
 }
 
 export const downloadFolderFromEnvironment = (
@@ -51,7 +58,7 @@ export function createDownloadFolder(options: {
   };
   return {
     admit,
-    async save(directory, filename, bytes) {
+    async save(directory, filename, content, assertAllowed) {
       // Again: the folder can change while the file is fetched and scanned.
       const folder = await admit(directory);
       if (folder === undefined) throw new Error('the folder is no longer available');
@@ -59,12 +66,13 @@ export function createDownloadFolder(options: {
       // unmarked file ever has the real name.
       const draft = join(folder, `.agentbrowser-${randomUUID()}.part`);
       try {
-        await writePrivateFile(draft, bytes);
+        await writePrivateFile(draft, content.read());
         const marked = await mark(draft).then(
           () => true,
           () => false
         );
         const reserved = await reservedNames(folder, options.protectedPaths);
+        assertAllowed?.();
         const path = await publish(draft, folder, safeFilename(filename), reserved);
         return { path, marked };
       } finally {

@@ -8,6 +8,7 @@
 import { createHash } from 'node:crypto';
 import { SecretManager, StructuredLogger } from '@agentbrowser/core';
 import type { BrowserEngine } from '@agentbrowser/engine';
+import { contentInMemory, type FileContent } from '@agentbrowser/engine';
 import { FakeEngine } from '@agentbrowser/testkit';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { buildServer, startServer } from './server.js';
@@ -629,10 +630,10 @@ describe('server edge branches', () => {
         if (!engineSession) throw new Error('no engine session');
         (
           engineSession as unknown as {
-            takeDownload: () => Promise<{ bytes: Uint8Array; filename: string }>;
+            takeDownload: () => Promise<{ content: FileContent; filename: string }>;
           }
         ).takeDownload = async () => ({
-          bytes: new TextEncoder().encode('a,b\n1,2'),
+          content: contentInMemory(new TextEncoder().encode('a,b\n1,2')),
           filename: 'export.csv',
         });
         const collected = await server.inject({

@@ -1,5 +1,6 @@
 import { createServer } from 'node:http';
 import { gzipSync } from 'node:zlib';
+import { bytesOf } from '@agentbrowser/engine';
 import { NetworkPolicy, SessionHostPolicy } from '@agentbrowser/policy';
 import { describe, expect, it, vi } from 'vitest';
 import {
@@ -182,9 +183,9 @@ describe('bounded download transport', () => {
         },
       };
       const origin = `http://download.invalid:${address.port}`;
-      expect(Buffer.from((await downloadWithPolicy(origin, options)).bytes).toString()).toBe(
-        'download'
-      );
+      expect(
+        Buffer.from(await bytesOf((await downloadWithPolicy(origin, options)).content)).toString()
+      ).toBe('download');
       expect(hosts).toEqual([`download.invalid:${address.port}`]);
       await expect(downloadWithPolicy(`${origin}/redirect`, options)).rejects.toMatchObject({
         code: 'POLICY_DENIED',

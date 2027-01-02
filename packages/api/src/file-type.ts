@@ -3,6 +3,8 @@
  * headers come from the website, so they can say anything.
  */
 
+import type { ExaminedFile } from './downloaded-file.js';
+
 interface Kind {
   readonly contentType: string;
   readonly program?: true;
@@ -94,7 +96,7 @@ const PROGRAM_ENDINGS = new Set(
 const startsWith = (bytes: Uint8Array, start: readonly number[]) =>
   bytes.length >= start.length && start.every((byte, index) => bytes[index] === byte);
 
-function kindOf(bytes: Uint8Array): Kind | undefined {
+function kindOf({ start: bytes, size }: Pick<ExaminedFile, 'start' | 'size'>): Kind | undefined {
   const known = SIGNATURES.find(([start]) => startsWith(bytes, start))?.[1];
   if (known !== undefined) return known;
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
@@ -105,14 +107,16 @@ function kindOf(bytes: Uint8Array): Kind | undefined {
   // Two letters alone could begin any text, so follow the pointer to the real header.
   if (bytes.length >= 0x40 && startsWith(bytes, ascii('MZ'))) {
     const header = view.getUint32(0x3c, true);
-    if (startsWith(bytes.subarray(header, header + 4), ascii('PE\0\0'))) return WINDOWS;
+    const at = bytes.subarray(header, header + 4);
+    // A header further in than we kept counts as one, or a program could hide that way.
+    if (startsWith(at, ascii('PE\0\0')) || (at.length < 4 && header + 4 <= size)) return WINDOWS;
   }
   return undefined;
 }
 
 /** UTF-16 is full of zero bytes, but says so at its start. */
-const isText = (bytes: Uint8Array) =>
-  startsWith(bytes, [0xff, 0xfe]) || startsWith(bytes, [0xfe, 0xff]) || !bytes.includes(0);
+const isText = ({ start, textual }: Pick<ExaminedFile, 'start' | 'textual'>) =>
+  startsWith(start, [0xff, 0xfe]) || startsWith(start, [0xfe, 0xff]) || textual;
 
 /** Longer than any real ending; the name can be as long as the website likes. */
 const NAME_END = 64;
@@ -141,15 +145,15 @@ export interface FileType {
 
 /** `declared`: what the website said, used only when the file does not tell. */
 export function fileTypeOf(file: {
-  readonly bytes: Uint8Array;
+  readonly examined: Omit<ExaminedFile, 'sha256'>;
   readonly filename?: string | undefined;
   /** Other names that it goes by: any of them can show that it is a program. */
   readonly alsoNamed?: readonly string[];
   readonly declared?: string | undefined;
 }): FileType {
   const ending = endingOf(file.filename ?? '') ?? '';
-  const kind = kindOf(file.bytes);
-  const text = isText(file.bytes) ? TEXT_TYPES.get(ending) : undefined;
+  const kind = kindOf(file.examined);
+  const text = isText(file.examined) ? TEXT_TYPES.get(ending) : undefined;
   const declared =
     file.declared !== undefined && MEDIA_TYPE.test(file.declared) ? file.declared : undefined;
   const expected = EXPECTED.get(ending) ?? (TEXT_TYPES.has(ending) ? [] : undefined);

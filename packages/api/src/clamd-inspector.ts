@@ -4,14 +4,13 @@
  * clamd has no authentication or encryption, which is why an address on
  * another machine needs an explicit opt-in.
  */
-import { connect, type NetConnectOpts } from 'node:net';
+import { connect, type NetConnectOpts, type Socket } from 'node:net';
 import { isAbsolute } from 'node:path';
-import type { DownloadInspector, DownloadVerdict } from './download-inspection.js';
+import type { DownloadInspector, DownloadSubject, DownloadVerdict } from './download-inspection.js';
 
 export type ClamdAddress =
   { readonly path: string } | { readonly host: string; readonly port: number };
 
-const CHUNK_BYTES = 64 * 1024;
 const MAX_REPLY_BYTES = 4096;
 const LOOPBACK = new Set(['127.0.0.1', '::1']);
 
@@ -51,7 +50,8 @@ export function clamdAddressFromEnvironment(env: NodeJS.ProcessEnv): ClamdAddres
 
 export const clamdInspector = (address: ClamdAddress): DownloadInspector => ({
   name: 'clamav',
-  inspect: async ({ bytes }, signal) => verdictFrom(await ask(address, 'INSTREAM', signal, bytes)),
+  inspect: async ({ content }, signal) =>
+    verdictFrom(await ask(address, 'INSTREAM', signal, content)),
 });
 
 /** The daemon's engine and signature versions, for example `ClamAV 1.4.1/27500/Fri Jan 1 …`. */
@@ -112,12 +112,12 @@ function ask(
   address: ClamdAddress,
   command: 'INSTREAM' | 'VERSION',
   signal: AbortSignal,
-  bytes?: Uint8Array
+  content?: DownloadSubject['content']
 ): Promise<string> {
   return new Promise((resolve, reject) => {
     const socket = connect({ ...address, signal } as NetConnectOpts);
     let reply = Buffer.alloc(0);
-    let sent = bytes === undefined;
+    let sent = content === undefined;
     const fail = (error: Error) => {
       socket.destroy();
       reject(error);
@@ -135,16 +135,32 @@ function ask(
       } else if (reply.length > MAX_REPLY_BYTES) fail(new Error('clamd answered too much'));
     });
     socket.write(`z${command}\0`);
-    if (bytes === undefined) return;
-    for (let offset = 0; offset < bytes.length; offset += CHUNK_BYTES) {
-      const chunk = bytes.subarray(offset, offset + CHUNK_BYTES);
-      const size = Buffer.alloc(4);
-      size.writeUInt32BE(chunk.length);
-      socket.write(size);
-      socket.write(chunk);
-    }
-    socket.write(Buffer.alloc(4), () => {
-      sent = true;
-    });
+    if (content === undefined) return;
+    void (async () => {
+      for await (const piece of content.read()) {
+        // It answered, or failed: nobody reads the rest.
+        if (socket.destroyed) return;
+        const size = Buffer.alloc(4);
+        size.writeUInt32BE(piece.length);
+        socket.write(size);
+        // As fast as clamd takes it, or a large file would wait in memory.
+        if (!socket.write(piece)) await drained(socket);
+      }
+      socket.write(Buffer.alloc(4), () => {
+        sent = true;
+      });
+    })().catch(fail);
   });
 }
+
+const drained = (socket: Socket): Promise<void> =>
+  new Promise((resolve) => {
+    const done = () => {
+      socket.off('drain', done);
+      socket.off('close', done);
+      resolve();
+    };
+    socket.once('drain', done);
+    socket.once('close', done);
+    if (socket.destroyed) done();
+  });

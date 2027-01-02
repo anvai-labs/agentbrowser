@@ -21,8 +21,9 @@
  */
 import { spawn } from 'node:child_process';
 import { constants } from 'node:fs';
-import { type FileHandle, open } from 'node:fs/promises';
+import { type FileHandle, open, stat } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
+import { Readable } from 'node:stream';
 
 /**
  * Which step failed. `create`: nothing was written (the path existed, its
@@ -46,12 +47,15 @@ export interface PrivateFileResult {
   bytes: number;
 }
 
+/** Pieces are for files that may be too large for memory. */
+export type PrivateContent = string | Uint8Array | AsyncIterable<Uint8Array>;
+
 /** One invocation of the Windows writer (injected in tests). */
 export type RunWindowsWriter = (request: {
   command: string;
   args: string[];
   env: NodeJS.ProcessEnv;
-  input: Buffer;
+  input: Buffer | AsyncIterable<Uint8Array>;
 }) => Promise<{ code: number | null; stderr: string }>;
 
 export interface PrivateFileOptions {
@@ -94,7 +98,7 @@ const runWindowsWriter: RunWindowsWriter = ({ command, args, env, input }) =>
       stdio: ['pipe', 'ignore', 'pipe'],
     });
     let stderr = '';
-    const timer = setTimeout(() => child.kill(), 30_000);
+    const timer = setTimeout(() => child.kill(), Buffer.isBuffer(input) ? 30_000 : 300_000);
     child.stderr.setEncoding('utf8');
     child.stderr.on('data', (chunk) => {
       if (stderr.length < 4096) stderr += chunk;
@@ -108,10 +112,15 @@ const runWindowsWriter: RunWindowsWriter = ({ command, args, env, input }) =>
       resolveRun({ code, stderr });
     });
     child.stdin.on('error', () => undefined);
-    child.stdin.end(input);
+    if (Buffer.isBuffer(input)) child.stdin.end(input);
+    // A file that cannot be read to its end must not look complete.
+    else
+      Readable.from(input)
+        .on('error', () => child.kill())
+        .pipe(child.stdin);
   });
 
-async function writeWindows(path: string, text: string | Uint8Array, options: PrivateFileOptions) {
+async function writeWindows(path: string, text: PrivateContent, options: PrivateFileOptions) {
   const env = options.env ?? process.env;
   // Absolute System32 path: never resolve PowerShell through PATH.
   const powershell = join(
@@ -134,7 +143,12 @@ async function writeWindows(path: string, text: string | Uint8Array, options: Pr
         WINDOWS_WRITER_SCRIPT,
       ],
       env: { ...env, [PRIVATE_PATH_ENV]: resolve(path) },
-      input: typeof text === 'string' ? Buffer.from(text, 'utf8') : Buffer.from(text),
+      input:
+        typeof text === 'string'
+          ? Buffer.from(text, 'utf8')
+          : text instanceof Uint8Array
+            ? Buffer.from(text)
+            : text,
     });
   } catch (error) {
     throw new PrivateFileError(
@@ -153,7 +167,7 @@ async function writeWindows(path: string, text: string | Uint8Array, options: Pr
   );
 }
 
-async function writePosix(path: string, text: string | Uint8Array) {
+async function writePosix(path: string, text: PrivateContent) {
   let file: FileHandle;
   try {
     file = await open(
@@ -186,11 +200,12 @@ async function writePosix(path: string, text: string | Uint8Array) {
 /** Create `path` exclusively as an owner-only file holding `text`. */
 export async function writePrivateFile(
   path: string,
-  text: string | Uint8Array,
+  text: PrivateContent,
   options: PrivateFileOptions = {}
 ): Promise<PrivateFileResult> {
   const platform = options.platform ?? process.platform;
   if (platform === 'win32') await writeWindows(path, text, options);
   else await writePosix(path, text);
-  return { path, bytes: Buffer.byteLength(text, 'utf8') };
+  const size = typeof text === 'string' || text instanceof Uint8Array;
+  return { path, bytes: size ? Buffer.byteLength(text, 'utf8') : (await stat(path)).size };
 }

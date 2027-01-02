@@ -23,6 +23,7 @@ import {
   isScopeDenialCode,
   refusalRule,
 } from '@agentbrowser/protocol';
+import { contentInMemory, type FileContent, Spool } from './downloaded-file.js';
 
 export interface DownloadOptions {
   maxBytes: number;
@@ -37,7 +38,7 @@ export interface DownloadTransportOptions extends DownloadOptions {
   policy: RequestPolicy;
 }
 /** `url`: where the file came from in the end. */
-type Payload = { bytes: Uint8Array; contentType: string; url?: string };
+type Payload = { content: FileContent; contentType: string; url?: string };
 // The protocol owns the stage list (DOWNLOAD_TRANSFER_STAGES); this alias
 // keeps local call sites short while deriving from that single source.
 type Stage = DownloadTransferStage;
@@ -83,6 +84,8 @@ interface TransportOwner {
   budget: DownloadBudget;
   admission?: SessionTcpAdmission;
   maxConnections?: number;
+  /** Each download's own `maxBytes` is the only size limit, not the policy's for page responses. */
+  onlyOwnSizeLimit?: boolean;
   signal?: AbortSignal;
   onOutcome?(outcome: DownloadOutcome): void;
   onCleanupFailure?(fields: {
@@ -97,7 +100,10 @@ interface TransportDependencies {
   upstream?: UpstreamProxy | undefined;
   /** Fixture-local trust only, never supplied by an API request. */
   ca?: string;
-  fetch?(url: string, options: DownloadTransportOptions): Promise<Payload>;
+  fetch?(
+    url: string,
+    options: DownloadTransportOptions
+  ): Promise<{ bytes: Uint8Array; contentType: string; url?: string }>;
 }
 
 /** Private, single-generation HTTP caller over the verified TCP authority. */
@@ -125,11 +131,15 @@ export class DownloadTransport {
       ...(policy.checkResolvedAddresses
         ? { checkResolvedAddresses: policy.checkResolvedAddresses.bind(policy) }
         : {}),
-      ...(policy.checkResponse ? { checkResponse: policy.checkResponse.bind(policy) } : {}),
+      ...(policy.checkResponse && !owner.onlyOwnSizeLimit
+        ? { checkResponse: policy.checkResponse.bind(policy) }
+        : {}),
       ...(policy.checkRedirectChain
         ? { checkRedirectChain: policy.checkRedirectChain.bind(policy) }
         : {}),
-      ...(policy.checkBodySize ? { checkBodySize: policy.checkBodySize.bind(policy) } : {}),
+      ...(policy.checkBodySize && !owner.onlyOwnSizeLimit
+        ? { checkBodySize: policy.checkBodySize.bind(policy) }
+        : {}),
     });
     this.local = new ConnectionBudget(owner.maxConnections ?? 8);
     this.authority = new ConnectionAuthority(
@@ -248,13 +258,13 @@ export class DownloadTransport {
         if (this.dependencies.fetch) {
           await this.policy.checkRequest({ hostname: current.hostname, url: current.href });
           active();
-          const result = await this.dependencies.fetch(current.href, {
+          const { bytes, ...about } = await this.dependencies.fetch(current.href, {
             ...options,
             policy: this.policy,
             signal: controller.signal,
           });
           active();
-          return result;
+          return { ...about, content: contentInMemory(bytes) };
         }
         stage = 'connect';
         const lease = await this.authority.connect(
@@ -398,7 +408,7 @@ export class DownloadTransport {
           const stream = decoder ? response.pipe(decoder) : response;
           const failed = (error: Error) => decoder?.destroy(error);
           response.on('error', failed);
-          const chunks: Buffer[] = [];
+          const spool = new Spool();
           let size = 0;
           try {
             for await (const chunk of stream) {
@@ -412,11 +422,11 @@ export class DownloadTransport {
                 );
               await this.policy.checkBodySize?.(size);
               active();
-              chunks.push(bytes);
+              await spool.write(bytes);
             }
             active();
             return {
-              bytes: Buffer.concat(chunks, size),
+              content: await spool.finish(),
               contentType: headers['content-type'] ?? 'application/octet-stream',
               url: current.href,
             };
@@ -424,6 +434,7 @@ export class DownloadTransport {
             response.removeListener('data', countEncoded);
             response.removeListener('error', failed);
             decoder?.destroy();
+            await spool.discard();
           }
         } finally {
           controller.signal.removeEventListener('abort', abortIO);
@@ -433,6 +444,7 @@ export class DownloadTransport {
       }
     };
     // Keep cancelled callback reservations until their actual continuation settles.
+    let delivered = false;
     const work = transfer().finally(() => {
       release?.();
       releaseGlobal?.();
@@ -440,6 +452,7 @@ export class DownloadTransport {
     try {
       const result = await Promise.race([work, aborted]);
       active();
+      delivered = true;
       report();
       return result;
     } catch (cause) {
@@ -450,6 +463,8 @@ export class DownloadTransport {
       report(failure);
       throw failure;
     } finally {
+      // A file that arrives after the caller was told otherwise belongs to nobody.
+      if (!delivered) void work.then(({ content }) => content.dispose()).catch(() => {});
       clearTimeout(timer);
       controller.signal.removeEventListener('abort', onAbort);
       this.cancellation.signal.removeEventListener('abort', cancelOwner);

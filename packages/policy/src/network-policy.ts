@@ -144,6 +144,7 @@ export class NetworkPolicy {
   private exceptions: EgressExceptions;
   /** Only an injected hook is shared with snapshots; the default is rebuilt per copy. */
   private customExceptions: EgressExceptions | undefined;
+  private responseLimitChosen: boolean;
   private readonly logs: RingBuffer<LogEntry>;
 
   constructor(options: NetworkPolicyOptions = {}) {
@@ -167,9 +168,15 @@ export class NetworkPolicy {
       throw new Error('maxRedirects must be non-negative');
     }
 
+    this.responseLimitChosen = options.maxResponseSize !== undefined;
     this.logs = new RingBuffer({ capacity: this.options.maxLogEntries });
     this.customExceptions = options.exceptions;
     this.exceptions = options.exceptions ?? this.defaultExceptions();
+  }
+
+  /** Whether somebody set the limit for responses, or it is only the default. */
+  get limitsResponses(): boolean {
+    return this.responseLimitChosen;
   }
 
   /** Today's rules: no loopback exception; private only within the operator CIDRs. */
@@ -523,6 +530,7 @@ export class NetworkPolicy {
    * Update policy configuration
    */
   updateConfig(options: Partial<NetworkPolicyOptions>): void {
+    if (options.maxResponseSize !== undefined) this.responseLimitChosen = true;
     if (options.maxRedirects !== undefined && options.maxRedirects < 0) {
       throw new Error('maxRedirects must be non-negative');
     }

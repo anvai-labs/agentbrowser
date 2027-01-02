@@ -9,6 +9,7 @@ import { constants } from 'node:fs';
 import { access, chmod, mkdtemp, readdir, rm, stat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { isAbsolute, join } from 'node:path';
+import { Readable } from 'node:stream';
 import type { DownloadInspector, DownloadSubject, DownloadVerdict } from './download-inspection.js';
 
 export interface DownloadHook {
@@ -107,14 +108,14 @@ function verdictFrom(code: number | null, output: string): DownloadVerdict {
 /** Settles only when the program has ended, so its place in the queue stays taken until then. */
 function run(
   hook: DownloadHook,
-  { bytes, ...about }: DownloadSubject,
+  { content, ...about }: DownloadSubject,
   signal: AbortSignal,
   directory: string
 ): Promise<{ readonly code: number | null; readonly output: string }> {
   return new Promise((resolve, reject) => {
     signal.throwIfAborted();
     const env: NodeJS.ProcessEnv = {
-      AGENTBROWSER_DOWNLOAD: JSON.stringify({ ...about, size: bytes.length }),
+      AGENTBROWSER_DOWNLOAD: JSON.stringify({ ...about, size: content.size }),
       TMPDIR: directory,
       TEMP: directory,
       TMP: directory,
@@ -167,6 +168,14 @@ function run(
     });
     // A program may decide without reading everything.
     child.stdin.on('error', () => {});
-    child.stdin.end(bytes);
+    const file = Readable.from(content.read());
+    child.on('close', () => file.destroy());
+    file
+      // Without the rest of the file, whatever it says is no verdict.
+      .on('error', (error) => {
+        kill();
+        reject(error);
+      })
+      .pipe(child.stdin);
   });
 }

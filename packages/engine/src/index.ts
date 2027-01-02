@@ -4,6 +4,7 @@
 
 export * from './child-environment.js';
 export * from './errors.js';
+export * from './file-content.js';
 export * from './handoff.js';
 export * from './native-form-evidence.js';
 export * from './navigation-failure.js';

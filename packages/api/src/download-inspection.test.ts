@@ -1,3 +1,5 @@
+import { createHash } from 'node:crypto';
+import { contentInMemory, type FileContent } from '@agentbrowser/engine';
 import { FakeEngine } from '@agentbrowser/testkit';
 import { afterEach, expect, it, vi } from 'vitest';
 import {
@@ -12,8 +14,10 @@ afterEach(async () => {
   await Promise.all(services.splice(0).map((service) => service.shutdown()));
 });
 
+const bytes = new TextEncoder().encode('payload');
 const file = {
-  bytes: new TextEncoder().encode('payload'),
+  content: contentInMemory(bytes),
+  sha256: 'fixed',
   contentType: 'text/plain',
   sessionId: 's',
 };
@@ -78,13 +82,13 @@ it.each([
 
 async function session(
   downloadInspectors: DownloadInspector[],
-  take?: () => { downloadId: string; filename: string; bytes: Uint8Array }
+  take?: () => { downloadId: string; filename: string; content: FileContent }
 ) {
   const engine = new FakeEngine();
   const service = new AgentBrowserService({
     engine,
     downloadInspectors,
-    downloader: async () => ({ bytes: file.bytes, contentType: 'text/plain' }),
+    downloader: async () => ({ bytes, contentType: 'text/plain' }),
   });
   services.push(service);
   const { sessionId } = await service.createSession({ allowDownloads: true });
@@ -101,14 +105,18 @@ async function session(
     captured: () => service.collectDownload(sessionId, pageId, 'a.txt'),
   };
 }
-const captured = () => ({ downloadId: 'd1', filename: 'a.txt', bytes: file.bytes });
+const captured = () => ({ downloadId: 'd1', filename: 'a.txt', content: file.content });
 
 it.each(['byUrl', 'captured'] as const)('inspects a download taken %s', async (how) => {
   const inspector = clean();
   const ok = await session([inspector], captured);
   expect(await ok[how]()).toMatchObject({ type: 'download', scan: 'clean' });
   expect(inspector.inspect).toHaveBeenCalledWith(
-    expect.objectContaining({ bytes: file.bytes, sessionId: ok.sessionId }),
+    expect.objectContaining({
+      content: expect.objectContaining({ size: bytes.length }),
+      sha256: createHash('sha256').update(bytes).digest('hex'),
+      sessionId: ok.sessionId,
+    }),
     expect.any(AbortSignal)
   );
 
@@ -166,22 +174,27 @@ it.each([
 it('stores the bytes that arrived, whatever an inspector does with its copy', async () => {
   const vandal: DownloadInspector = {
     name: 'vandal',
-    inspect: async ({ bytes }) => {
-      bytes.fill(0);
-      structuredClone(bytes.buffer, { transfer: [bytes.buffer as ArrayBuffer] });
+    inspect: async ({ content }) => {
+      for await (const piece of content.read()) {
+        piece.fill(0);
+        structuredClone(piece.buffer, { transfer: [piece.buffer as ArrayBuffer] });
+      }
       return { verdict: 'clean' };
     },
   };
-  const second = clean();
+  const seen: Uint8Array[] = [];
+  const second: DownloadInspector = {
+    name: 'second',
+    inspect: async ({ content }) => {
+      for await (const piece of content.read()) seen.push(piece);
+      return { verdict: 'clean' };
+    },
+  };
   const f = await session([vandal, second]);
   const { artifactId } = await f.byUrl();
-  expect(f.service.getArtifact(f.sessionId, artifactId)?.bytes).toEqual(
-    new TextEncoder().encode('payload')
-  );
-  expect(second.inspect).toHaveBeenCalledWith(
-    expect.objectContaining({ bytes: new TextEncoder().encode('payload') }),
-    expect.any(AbortSignal)
-  );
+  const stored = f.service.getArtifact(f.sessionId, artifactId);
+  expect(Buffer.from(stored?.bytes ?? []).toString()).toBe('payload');
+  expect(Buffer.concat(seen).toString()).toBe('payload');
 });
 
 it('gives all inspectors together one time limit, and stops them afterwards', async () => {
@@ -297,7 +310,9 @@ it('explains that a captured file is too large to store', async () => {
   const engine = (
     service as unknown as { requireSession(id: string): { engineSession: object } }
   ).requireSession(sessionId).engineSession;
-  Object.assign(engine, { takeDownload: async () => ({ ...captured(), bytes }) });
+  Object.assign(engine, {
+    takeDownload: async () => ({ ...captured(), content: contentInMemory(bytes) }),
+  });
   await expect(service.collectDownload(sessionId, pageId, 'a.txt')).rejects.toMatchObject({
     code: 'DOWNLOAD_BLOCKED',
   });

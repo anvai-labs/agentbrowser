@@ -6,6 +6,7 @@
  */
 
 import http from 'node:http';
+import { bytesOf } from '@agentbrowser/engine';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { extraChromiumArgs, PlaywrightChromiumEngine, resolveContextViewport } from './index';
 
@@ -792,7 +793,7 @@ describe('dialog actions (real Chromium)', () => {
         }
       })();
 
-      // Click opens the prompt; the engine holds it. The triggering click
+      // Click opens the prompt; the engine keeps it. The triggering click
       // cannot resolve until the dialog settles, so fire it without
       // awaiting - exactly the stall the design documents.
       const clickPromise = page.act({ type: 'click', target: { ref: ask?.ref } });
@@ -1284,7 +1285,7 @@ describe('in-page download interception (spec 10)', () => {
         // download handler captures the file.
       });
 
-      // Chromium downloads the "attachment" body; the engine holds it.
+      // Chromium downloads the "attachment" body; the engine keeps it.
       // Poll briefly for the finished event.
       for (let i = 0; i < 20 && !events.some((e) => e.startsWith('download.finished')); i++) {
         await new Promise((resolve) => setTimeout(resolve, 100));
@@ -1293,12 +1294,8 @@ describe('in-page download interception (spec 10)', () => {
       expect(events.some((e) => e.startsWith('download.created:report.csv'))).toBe(true);
       expect(events.some((e) => e.startsWith('download.finished:report.csv'))).toBe(true);
 
-      const bytes = await (
-        session as unknown as {
-          downloadBytes(pageId: string, filename: string): Promise<Uint8Array | undefined>;
-        }
-      ).downloadBytes(page.id, 'report.csv');
-      expect(bytes && Buffer.from(bytes).toString('utf8')).toContain('col1,col2');
+      const taken = await session.takeDownload?.(page.id, 'report.csv');
+      expect(taken && Buffer.from(await bytesOf(taken.content)).toString()).toContain('col1,col2');
     } finally {
       await engine.close();
       await new Promise((done) => server.close(() => done()));

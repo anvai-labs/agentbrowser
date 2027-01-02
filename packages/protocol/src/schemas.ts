@@ -1296,6 +1296,8 @@ export const LocalArtifactFileSchema = Type.Object({
   expiresAt: Type.Optional(Type.Number()),
 });
 export const ArtifactRefSchema = Type.Object({
+  /** Too large to keep as an artifact: the only copy is at `savedPath`. */
+  savedOnly: Type.Optional(Type.Literal(true)),
   coordinates: Type.Optional(ViewportCaptureSchema),
   file: Type.Optional(LocalArtifactFileSchema),
   artifactId: Type.String(),

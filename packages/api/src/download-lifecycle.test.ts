@@ -1,5 +1,6 @@
 import { createServer } from 'node:http';
 import { brotliCompressSync, deflateSync, gzipSync } from 'node:zlib';
+import { bytesOf } from '@agentbrowser/engine';
 import { NetworkPolicy } from '@agentbrowser/policy';
 import { describe, expect, it, vi } from 'vitest';
 import { DownloadBudget, DownloadTransport } from './download-transport.js';
@@ -92,7 +93,7 @@ describe('download ownership', () => {
         const result = await transport.download(`http://127.0.0.1:${address.port}`, {
           maxBytes: 4096,
         });
-        expect(Buffer.from(result.bytes).toString()).toBe(payload);
+        expect(Buffer.from(await bytesOf(result.content)).toString()).toBe(payload);
         expect(budget.transfers.inUse).toBe(0);
       } finally {
         transport.revoke();
@@ -123,7 +124,9 @@ describe('download ownership', () => {
       if (!address || typeof address === 'string') throw new Error('Missing address');
       const url = `http://download.invalid:${address.port}/start`;
       expect(
-        Buffer.from((await transport.download(url, { maxBytes: 1024 })).bytes).toString()
+        Buffer.from(
+          await bytesOf((await transport.download(url, { maxBytes: 1024 })).content)
+        ).toString()
       ).toBe('done');
       expect(hits).toEqual(['/start', '/middle', '/end']);
       expect(resolve).toHaveBeenCalledTimes(3);
@@ -335,9 +338,11 @@ describe('download ownership', () => {
       });
       finish();
       await vi.waitFor(() => expect(budget.transfers.inUse).toBe(0));
-      expect(Buffer.from((await second.download(url, { maxBytes: 1024 })).bytes).toString()).toBe(
-        'ok'
-      );
+      expect(
+        Buffer.from(
+          await bytesOf((await second.download(url, { maxBytes: 1024 })).content)
+        ).toString()
+      ).toBe('ok');
     } finally {
       finish();
       first.revoke();

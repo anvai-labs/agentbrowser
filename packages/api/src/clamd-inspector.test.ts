@@ -2,6 +2,7 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { type AddressInfo, createServer, type Server, type Socket } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { contentInMemory } from '@agentbrowser/engine';
 import { afterEach, expect, it, vi } from 'vitest';
 import {
   type ClamdAddress,
@@ -67,7 +68,12 @@ function parse(data: Buffer): Buffer | undefined {
 
 const scan = (address: ClamdAddress, bytes: Uint8Array = Buffer.from('file'), timeoutMs = 2000) => {
   const inspection = new DownloadInspection([clamdInspector(address)], { timeoutMs });
-  const file = { bytes, contentType: 'text/plain', sessionId: 's' };
+  const file = {
+    content: contentInMemory(bytes),
+    sha256: '',
+    contentType: 'text/plain',
+    sessionId: 's',
+  };
   return inspection
     .reserve(file, (slot) => inspection.inspect(file, new AbortController().signal, slot))
     .then((reserved) => reserved?.result);
