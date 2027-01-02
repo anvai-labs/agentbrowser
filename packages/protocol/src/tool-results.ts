@@ -256,6 +256,20 @@ export const SessionInspectionResultSchema = Type.Object(
 );
 
 /** MCP `scope` (T10 M2): the scope status, or a dry-run verdict when a url was given. */
+/** What a change can affect. The rest of a scope is in the answer of `scope`. */
+export const ScopeChangeToolResultSchema = Type.Object(
+  {
+    sessionId: Type.String({ minLength: 1 }),
+    revision: Type.Integer({ minimum: 0 }),
+    budgetLimit: Type.Optional(Type.Number({ minimum: 0 })),
+    budgetRemaining: Type.Optional(Type.Number({ minimum: 0 })),
+    assetHosts: Type.Array(
+      Type.Object({ host: Type.String(), class: Type.String({ enum: ['asset', 'resource'] }) })
+    ),
+  },
+  { $id: 'urn:agentbrowser:scope-change:v1' }
+);
+
 export const ScopeToolResultSchema = Type.Object(
   {
     sessionId: Type.String({ minLength: 1 }),

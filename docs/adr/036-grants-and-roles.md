@@ -119,6 +119,11 @@ qualify, with no other control, frame or closed part in or around them, and an o
 Where the engine refuses before the page got anything, the action is asked for alone. A page can still hide a
 handler on plain text, which rules cannot name either. `POST /v1/sessions/:id/lease` stays in 1.x.
 
+Fourth adapter: budget top-ups and asset hosts (ADR-029, ADR-028). The agent asks for one exact result, by
+`POST /v1/sessions/:id/scope/budget` or `.../assets`, and a grant covers only that result at that revision. Only a
+change that would succeed is asked about, and it is on record in the ledger, with the grant, before it takes
+effect. The operator's own routes stay.
+
 ## Consequences
 
 - An operator can allow one destination or action for one task without editing policy.

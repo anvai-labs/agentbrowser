@@ -2644,6 +2644,30 @@ export async function buildServer(options: ServerOptions = {}): Promise<FastifyI
         { capability: 'session.control' }
       );
 
+      // ADR-036: the agent asks for a wider scope, and sends the same again once it is approved.
+      const scopeChange =
+        (change: (sessionId: string, body: unknown, who: SessionPrincipal) => Promise<unknown>) =>
+        async (request: RequestData) => {
+          const { sessionId } = params(request, 'sessionId');
+          requireOwnership(sessionId, tenantOf(request));
+          requireBody(request.body);
+          const { principal } = request;
+          if (!principal) throw new ServiceError(...FLOOR_OPERATOR_REQUIRED);
+          return responseDraft(await change(sessionId, request.body, principal), 200);
+        };
+      on(
+        'POST',
+        '/sessions/:sessionId/scope/budget',
+        scopeChange((id, body, who) => service.topUpScopeBudget(id, body as never, who)),
+        { safe: true }
+      );
+      on(
+        'POST',
+        '/sessions/:sessionId/scope/assets',
+        scopeChange((id, body, who) => service.amendScopeAssets(id, body as never, who)),
+        { safe: true }
+      );
+
       // TD-BROWSER-16 phase 6 (ADR-025 section 3): the cookie handoff. Agent-
       // invoked (the agent relays APPROVAL_REQUIRED to the operator and
       // retries with the token); the DECISION it consumes is human-operator

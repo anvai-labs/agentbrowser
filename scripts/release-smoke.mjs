@@ -35,6 +35,7 @@ export const EXPECTED_TOOLS = Object.freeze([
   'policy',
   'cookie_handoff',
   'scope',
+  'scope_change',
   'artifact',
 ]);
 
@@ -51,6 +52,7 @@ export const EXPECTED_DELEGATED_TOOLS = Object.freeze([
         'session_close',
         'cookies',
         'cookie_handoff',
+        'scope_change',
         'download',
         'download_collect',
         'approval_status',

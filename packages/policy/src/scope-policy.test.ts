@@ -454,3 +454,17 @@ it('decides connections by what some request there could be allowed, and spends 
   await expect(to('www.app.test')).rejects.toThrow();
   expect(asked).toHaveLength(4);
 });
+
+it('completes an asset change whose budget the page spends while it is recorded', async () => {
+  const base = { checkRequest: async () => {}, checkResolvedAddresses: async () => {} };
+  const scope = new EngagementScopePolicy(base, {
+    allowedHosts: ['app.test'],
+    requestBudget: 1,
+  });
+  const url = 'https://app.test/';
+  const added = [{ host: 'cdn.test', class: 'asset' as const }];
+  await scope.appendAssets(added, 0, () =>
+    scope.checkRequest({ url, hostname: 'app.test', method: 'GET' })
+  );
+  expect(scope.status()).toMatchObject({ revision: 1, budget: { remaining: 0 } });
+});

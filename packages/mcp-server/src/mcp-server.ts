@@ -66,6 +66,11 @@ import {
   parsePlanSteps,
   parseScreenshotRequest,
   refusalFacts,
+  type ScopeAssetAmendment,
+  ScopeAssetAmendmentSchema,
+  type ScopeBudgetTopup,
+  ScopeBudgetTopupSchema,
+  ScopeChangeToolResultSchema,
   ScopeToolResultSchema,
   ScreenshotRequestSchema,
   SessionClosedResultSchema,
@@ -124,6 +129,8 @@ export interface McpClient {
         | 'get'
         | 'listPages'
         | 'operation'
+        | 'requestScopeAssets'
+        | 'requestScopeBudget'
         | 'scopeStatus'
         | 'checkScope'
         | 'traceDenials'
@@ -1620,6 +1627,55 @@ export function buildTools(
       annotations: { readOnlyHint: true, idempotentHint: true },
     },
     {
+      name: 'scope_change',
+      requiredCapabilities: ['session.control', 'page.navigate'],
+      description:
+        'Ask the operator to widen the engagement scope of a live session: a larger requestBudget (the new total, not an increase), or more assetHosts that pages may load resources from. ' +
+        'The first call is refused with APPROVAL_REQUIRED and a requestId: tell the operator why it is needed, wait with approval_status, then send exactly the same call again. Nothing else of a scope can be changed. Read scope first for expectedRevision.',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          sessionId: { type: 'string', minLength: 1 },
+          expectedRevision: ScopeBudgetTopupSchema.properties.expectedRevision,
+          requestBudget: ScopeBudgetTopupSchema.properties.requestBudget,
+          assetHosts: ScopeAssetAmendmentSchema.properties.assetHosts,
+        },
+        required: ['sessionId', 'expectedRevision'],
+      },
+      handler: async (args) => {
+        const sessionId = requireSessionId(args);
+        const { expectedRevision, requestBudget, assetHosts } = args;
+        if ((requestBudget === undefined) === (assetHosts === undefined))
+          throw new UsageError('Give either requestBudget or assetHosts');
+        if (!client.sessions.requestScopeBudget || !client.sessions.requestScopeAssets)
+          throw new UsageError('Client does not support scope changes');
+        // The service checks the values, as it has to for every client.
+        const status =
+          assetHosts === undefined
+            ? await client.sessions.requestScopeBudget(sessionId, {
+                expectedRevision,
+                requestBudget,
+              } as ScopeBudgetTopup)
+            : await client.sessions.requestScopeAssets(sessionId, {
+                expectedRevision,
+                assetHosts,
+              } as ScopeAssetAmendment);
+        return {
+          sessionId,
+          revision: status.revision ?? 0,
+          ...(status.budget
+            ? { budgetLimit: status.budget.limit, budgetRemaining: status.budget.remaining }
+            : {}),
+          assetHosts: (status.assetHosts ?? []).map((entry) => ({
+            host: entry.host,
+            class: entry.class,
+          })),
+        };
+      },
+      outputSchema: ScopeChangeToolResultSchema,
+      annotations: { readOnlyHint: false, idempotentHint: false },
+    },
+    {
       name: 'session_status',
       requiredCapabilities: ['session.control', 'page.observe'],
       description:
@@ -1771,6 +1827,7 @@ export function buildMcpServer(deps: McpDependencies): McpServer {
           'session_close',
           'cookies',
           'cookie_handoff',
+          'scope_change',
           // A delegated credential may not read requests: it sends the action again.
           'approval_status',
         ].includes(tool.name))

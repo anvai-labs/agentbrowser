@@ -76,6 +76,15 @@ import {
 import { handoffGrant } from './handoff-grant.js';
 import { type OwnerPublication, ownerPublication } from './owner-publication.js';
 import { PRODUCT_VERSION } from './product-version.js';
+import {
+  amendScope,
+  assetChange,
+  budgetChange,
+  byGrant,
+  byOperator,
+  SCOPE_CHANGES,
+  type ScopeChange,
+} from './scope-amendments.js';
 import { SessionAuthority } from './session-authority.js';
 import {
   actingAsOperator,
@@ -2301,117 +2310,86 @@ export class AgentBrowserService {
     return { scope, ledger };
   }
 
-  /** ADR-028. The authenticated operator request is the explicit grant for these assets. */
+  /** ADR-028: add hosts that pages may load their resources from. */
   async amendScopeAssets(
     sessionId: string,
     input: import('@agentbrowser/protocol').ScopeAssetAmendment,
     principal: SessionPrincipal
   ): Promise<EngagementScopeStatus> {
-    if (principal.actor !== 'human-operator') throw new ServiceError(...FLOOR_OPERATOR_REQUIRED);
-    const owner = this.coordinator.inspect(sessionId)?.context;
-    if (!owner || owner.metadata.tenantId !== principal.tenant)
-      throw new ServiceError('SESSION_NOT_FOUND', 'Session not found');
-    const checked = validateScopeAssetAmendment(input);
-    if (!checked.ok) throw new ServiceError('INVALID_REQUEST', 'Invalid scope asset amendment');
-    const request = structuredClone(checked.value);
-    return this.serializeHandoff(sessionId, async () => {
-      const current = () => {
-        if (owner.signal.aborted || this.coordinator.inspect(sessionId)?.context !== owner)
-          throw new ServiceError('SESSION_NOT_FOUND', 'Session ended during amendment');
-      };
-      current();
-      if (!this.assetClassified.has(sessionId))
-        throw new ServiceError(
-          'ENGINE_UNSUPPORTED',
-          'The selected engine cannot classify asset requests'
-        );
-      const { scope, ledger } = this.scopeAmendmentState(sessionId, request.expectedRevision);
-      let evidence: Record<string, unknown> | undefined;
-      try {
-        const status = await scope.appendAssets(
-          request.assetHosts,
-          request.expectedRevision,
-          async (next) => {
-            evidence = {
-              expectedRevision: request.expectedRevision,
-              ...next,
-              authorizedBy: 'human-operator',
-              tenantId: principal.tenant,
-              policyVersion: this.policyVersion ?? 'legacy',
-            };
-            await ledger.appendCritical('scope.amendment.authorized', evidence);
-            current();
-          }
-        );
-        if (evidence) await ledger.appendCritical('scope.amendment.completed', evidence);
-        current();
-        return status;
-      } catch (error) {
-        if (evidence !== undefined || ledger.state !== 'open') scope.stop('amendment incomplete');
-        if (evidence !== undefined && !(error instanceof Error && 'code' in error))
-          throw new ServiceError(
-            'POLICY_DENIED',
-            'Scope amendment could not be durably completed',
-            false,
-            { scope: 'SCOPE_LEDGER_UNAVAILABLE', rule: 'scope.amendment.commit' }
-          );
-        throw this.mapError(error);
-      }
+    return this.changeScope(sessionId, principal, () => {
+      const checked = validateScopeAssetAmendment(input);
+      if (!checked.ok) throw new ServiceError('INVALID_REQUEST', 'Invalid scope asset amendment');
+      return assetChange(structuredClone(checked.value));
     });
   }
 
-  /** ADR-029: separately authenticated finite budget increase, audited before grant. */
+  /** ADR-029: a larger budget. What was spent stays spent. */
   async topUpScopeBudget(
     sessionId: string,
     input: import('@agentbrowser/protocol').ScopeBudgetTopup,
     principal: SessionPrincipal
   ): Promise<EngagementScopeStatus> {
-    if (principal.actor !== 'human-operator') throw new ServiceError(...FLOOR_OPERATOR_REQUIRED);
+    return this.changeScope(sessionId, principal, () => {
+      try {
+        return budgetChange(structuredClone(parseScopeBudgetTopup(input)));
+      } catch {
+        throw new ServiceError('INVALID_REQUEST', 'Invalid scope budget top-up');
+      }
+    });
+  }
+
+  /** The operator changes a scope directly. The owner of a session can ask for it (ADR-036). */
+  private async changeScope(
+    sessionId: string,
+    principal: SessionPrincipal,
+    parse: () => ScopeChange
+  ): Promise<EngagementScopeStatus> {
+    const asks = principal.actor === 'operator' ? this.grants : undefined;
+    if (principal.actor !== 'human-operator' && !asks)
+      throw new ServiceError(...FLOOR_OPERATOR_REQUIRED);
     const owner = this.coordinator.inspect(sessionId)?.context;
     if (!owner || owner.metadata.tenantId !== principal.tenant)
       throw new ServiceError('SESSION_NOT_FOUND', 'Session not found');
-    let request: import('@agentbrowser/protocol').ScopeBudgetTopup;
-    try {
-      request = structuredClone(parseScopeBudgetTopup(input));
-    } catch {
-      throw new ServiceError('INVALID_REQUEST', 'Invalid scope budget top-up');
-    }
+    const change = parse();
     return this.serializeHandoff(sessionId, async () => {
       const current = () => {
         if (owner.signal.aborted || this.coordinator.inspect(sessionId)?.context !== owner)
           throw new ServiceError('SESSION_NOT_FOUND', 'Session ended during amendment');
       };
       current();
-      const { scope, ledger } = this.scopeAmendmentState(sessionId, request.expectedRevision);
-      let evidence: Record<string, unknown> | undefined;
-      try {
-        const status = await scope.topUpBudget(
-          request.requestBudget,
-          request.expectedRevision,
-          async (next) => {
-            evidence = {
-              expectedRevision: request.expectedRevision,
-              ...next,
-              authorizedBy: 'human-operator',
-              tenantId: principal.tenant,
-              policyVersion: this.policyVersion ?? 'legacy',
-            };
-            await ledger.appendCritical('scope.budget.authorized', evidence);
-            current();
-          }
+      if (change.record === 'scope.amendment' && !this.assetClassified.has(sessionId))
+        throw new ServiceError(
+          'ENGINE_UNSUPPORTED',
+          'The selected engine cannot classify asset requests'
         );
-        if (evidence) await ledger.appendCritical('scope.budget.completed', evidence);
-        current();
+      const chain = this.policyVersion ?? 'legacy';
+      const session = { tenant: principal.tenant ?? '', sessionId, chain };
+      try {
+        const status = await amendScope({
+          ...this.scopeAmendmentState(sessionId, change.expectedRevision),
+          change,
+          authorize: asks
+            ? byGrant(
+                asks,
+                session,
+                refuseForOperator,
+                () => new ServiceError('INVALID_REQUEST', 'Ask for fewer hosts in one request')
+              )
+            : byOperator,
+          evidence: { tenantId: principal.tenant, policyVersion: chain },
+          current,
+          notRecorded: () =>
+            new ServiceError(
+              'POLICY_DENIED',
+              'Scope amendment could not be durably completed',
+              false,
+              { scope: 'SCOPE_LEDGER_UNAVAILABLE', rule: 'scope.amendment.commit' }
+            ),
+        });
+        if (status.revision !== change.expectedRevision)
+          this.grants?.outdated(sessionId, SCOPE_CHANGES);
         return status;
       } catch (error) {
-        if (evidence !== undefined || ledger.state !== 'open') scope.stop('amendment incomplete');
-        if (evidence !== undefined && !(error instanceof Error && 'code' in error))
-          throw new ServiceError(
-            'POLICY_DENIED',
-            'Scope amendment could not be durably completed',
-            false,
-            { scope: 'SCOPE_LEDGER_UNAVAILABLE', rule: 'scope.amendment.commit' }
-          );
         throw this.mapError(error);
       }
     });
