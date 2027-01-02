@@ -15,6 +15,7 @@ import {
   scopeIdentityHints,
   summarizeDeniedHosts,
 } from '@agentbrowser/core';
+import { gatewayBudget, SessionGateway } from '@agentbrowser/egress-gateway';
 import type { GrantService } from '@agentbrowser/grants';
 import {
   attachmentIdentityKind,
@@ -159,6 +160,7 @@ import {
 } from '@agentbrowser/core';
 import {
   type BrowserEngine,
+  type EgressProxy,
   EngineError,
   type EngineEvent,
   type EnginePage,
@@ -190,6 +192,7 @@ import {
   compileUrlPattern as compileSharedUrlPattern,
   EngagementScopePolicy,
   type EngagementScopeStatus,
+  type FloorPolicy,
   type NetworkPolicy,
   SessionHostPolicy,
   scopeConfigurationIssues,
@@ -205,6 +208,7 @@ import {
 } from '@agentbrowser/policy-engine';
 import type {
   ActionNavigationObservation,
+  EgressEnforcement,
   EventReplaySelector,
   ObservationRequest,
   OperatorApprovalView,
@@ -673,6 +677,8 @@ export interface ServiceDependencies {
   networkPolicy?: NetworkPolicy;
   /** Ports of this service that no session may reach; may grow once the server listens. */
   ownPorts?: () => ReadonlySet<number>;
+  /** ADR-035: give sessions their own gateway where the engine and the session allow it. */
+  egressGateway?: boolean;
   /** Which local files an agent may attach to a page. */
   uploadGuard?: UploadGuard;
   /** Unset: downloads cannot be saved to folders. */
@@ -934,6 +940,13 @@ const refuseForOperator: Refusal = (code, message, details) =>
 const currentUrlOf = async ({ enginePage }: PageContext): Promise<string> =>
   enginePage.getUrl ? enginePage.getUrl() : (await enginePage.observe({})).url;
 
+const RECHECK_MS = 30_000;
+/** The engine gets to know where the proxy is, and nothing of what decides behind it. */
+const egressProxyOf = (gateway: SessionGateway): EgressProxy => ({
+  ...gateway.proxy,
+  failureOf: (hostname, port) => gateway.failureOf(hostname, port),
+});
+
 export class AgentBrowserService {
   readonly authority: SessionAuthority;
   /**
@@ -955,6 +968,10 @@ export class AgentBrowserService {
   private readonly executor: ActionExecutor;
   private readonly networkPolicy: NetworkPolicy;
   private readonly ownPorts: () => ReadonlySet<number>;
+  private readonly egressGateway: boolean;
+  private readonly gateways = new Set<SessionGateway>();
+  private readonly gatewayConnections = gatewayBudget();
+  private readonly egressEnforcement = new Map<string, EgressEnforcement>();
   private readonly uploadGuard: UploadGuard;
   private readonly downloadFolder: DownloadFolder;
   private readonly downloadInspection: DownloadInspection;
@@ -1216,7 +1233,13 @@ export class AgentBrowserService {
     // SSRF defenses are on by default (ADR-006): loopback, private ranges and
     // cloud metadata endpoints are blocked unless a policy is injected.
     const noPorts: ReadonlySet<number> = new Set();
-    this.ownPorts = deps.ownPorts ?? (() => noPorts);
+    const ownPorts = deps.ownPorts ?? (() => noPorts);
+    // A page must not reach the gateway of another session either.
+    this.ownPorts = () =>
+      this.gateways.size === 0
+        ? ownPorts()
+        : new Set([...ownPorts(), ...[...this.gateways].map(({ port }) => port)]);
+    this.egressGateway = deps.egressGateway === true;
     this.downloadFolder =
       deps.downloadFolder ?? createDownloadFolder({ roots: [], protectedPaths: [] });
     this.uploadGuard = deps.uploadGuard ?? createUploadGuard({ protectedPaths: [] });
@@ -1312,6 +1335,7 @@ export class AgentBrowserService {
    */
   private deleteSessionState(sessionId: string, expectedSecretDisposer?: () => void): void {
     this.initializingEvidence.delete(sessionId);
+    this.egressEnforcement.delete(sessionId);
     this.deniedHosts.delete(sessionId);
     this.scopeTracers.delete(sessionId);
     this.scopeTraceModes.delete(sessionId);
@@ -3014,6 +3038,19 @@ export class AgentBrowserService {
           : undefined;
       const sessionPolicy = withFloor(pacing?.policy ?? scopedPolicy, this.ownPorts);
 
+      const enforcement: EgressEnforcement = request.cdpAttach
+        ? 'preflight'
+        : alwaysHeaded
+          ? 'none'
+          : this.egressGateway &&
+              capabilities.egressProxy === true &&
+              sessionPolicy.checkDestination !== undefined
+            ? 'gateway'
+            : 'routed';
+      const gateway =
+        enforcement === 'gateway'
+          ? await this.openGateway(sessionPolicy, () => recordOwnerId)
+          : undefined;
       let allocation: Awaited<ReturnType<SessionCoordinator['createOwned']>>;
       try {
         allocation = await this.coordinator.createOwned(
@@ -3025,6 +3062,7 @@ export class AgentBrowserService {
               ? { idleTimeoutMs: request.idleTimeoutMs }
               : {}),
             requestPolicy: sessionPolicy,
+            ...(gateway ? { egressProxy: egressProxyOf(gateway) } : {}),
           },
           engine,
           (sessionId) => {
@@ -3045,6 +3083,7 @@ export class AgentBrowserService {
           }
         );
       } catch (error) {
+        await gateway?.close();
         let failure: ServiceError;
         try {
           failure = this.mapError(error, 'session.create', recordOwnerId, recordRedactor);
@@ -3061,6 +3100,11 @@ export class AgentBrowserService {
       }
 
       const { response: session, context } = allocation;
+      if (gateway) {
+        const end = () => void gateway.close();
+        if (!context || context.signal.aborted) end();
+        else context.signal.addEventListener('abort', end, { once: true });
+      }
       recordOwnerContext = context;
       try {
         if (recordingFailed)
@@ -3079,6 +3123,9 @@ export class AgentBrowserService {
         ) {
           throw new ServiceError('SESSION_NOT_FOUND', 'Session ended during creation');
         }
+        // Nothing may run under the belief that the gateway decides when it does not.
+        if (gateway && context.engineSession.egressProxied !== true)
+          throw new ServiceError('INTERNAL', 'The browser did not accept its gateway');
         askForWorkers('take');
         // A late old allocation must not publish cleanup into a replacement
         // owner's textual session id. Fence every owner-indexed publication.
@@ -3121,6 +3168,7 @@ export class AgentBrowserService {
           maxDownloadBytes: request.maxDownloadBytes ?? 10 * 1024 * 1024,
         });
         this.sessionPolicies.set(session.sessionId, sessionPolicy);
+        this.egressEnforcement.set(session.sessionId, enforcement);
         if (access) this.destinationAccess.set(session.sessionId, access);
         if (asking)
           this.siteAccess.set(
@@ -3501,6 +3549,7 @@ export class AgentBrowserService {
   ): ServiceSessionView {
     const scope = this.sessionScopes.get(context.id)?.status();
     const userAgent = this.sessionUserAgents.get(context.id);
+    const enforcement = this.egressEnforcement.get(context.id);
     const trace = this.scopeTraceModes.get(context.id);
     const traceDropped = this.scopeTraceDropped.get(context.id) ?? 0;
     const seedWarnings = this.sessionSeedWarnings.get(context.id);
@@ -3578,7 +3627,45 @@ export class AgentBrowserService {
         ? { tenantId: context.metadata.tenantId }
         : {}),
       ...(this.policyVersion !== undefined ? { policyVersion: this.policyVersion } : {}),
+      ...(enforcement !== undefined ? { egressEnforcement: enforcement } : {}),
     };
+  }
+
+  private async openGateway(
+    policy: FloorPolicy,
+    sessionId: () => string | undefined
+  ): Promise<SessionGateway> {
+    const { checkDestination, checkResolvedAddresses } = policy;
+    if (!checkDestination || !checkResolvedAddresses)
+      throw new ServiceError('ENGINE_UNSUPPORTED', 'This network policy cannot decide connections');
+    const gateway = await SessionGateway.start({
+      requestPolicy: policy,
+      destinationPolicy: {
+        checkDestination,
+        checkResolvedAddresses: (addresses, destination) =>
+          checkResolvedAddresses([...addresses], destination),
+      },
+      budget: this.gatewayConnections,
+      // Nothing takes its place: the session has no network from then on.
+      onFailure: (error) =>
+        this.logger?.warn('egress.gateway-failed', {
+          sessionId: sessionId(),
+          error: error.message,
+        }),
+    });
+    this.gateways.add(gateway);
+    // Approvals also run out without anybody withdrawing them.
+    const timer = setInterval(() => void gateway.recheck(), RECHECK_MS).unref();
+    void gateway.closed.then(() => {
+      clearInterval(timer);
+      this.gateways.delete(gateway);
+    });
+    return gateway;
+  }
+
+  /** Cuts the connections that approvals or rules no longer cover. */
+  async recheckConnections(): Promise<void> {
+    await Promise.all([...this.gateways].map((gateway) => gateway.recheck()));
   }
 
   listSessions(tenantId?: string): ServiceSessionView[] {
@@ -8423,7 +8510,9 @@ export class AgentBrowserService {
         throw floor('service-workers', 'the session must not allow service workers');
       // WebSocket policy (floor.handoff.websocket): the api never configures
       // engineSessionOptions.webSocketPolicy, so every session's upgrades are
-      // denied (close code 1014) by construction. The fact field below is the
+      // denied (close code 1014) by construction, except behind a gateway, where
+      // the host lists, all within the handed-off sites, decide about them like about
+      // any connection, also those of workers. The fact field below is the
       // guard: whoever adds a webSocketPolicy option must set it honestly,
       // and the floor refuses the handoff the day it turns false.
       if (!this.webSocketPolicyDefaultDeny)

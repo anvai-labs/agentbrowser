@@ -142,8 +142,8 @@ it('refuses what the policy refuses, and tells the session but not the page why'
   const hits = vi.fn();
   const { port } = await listen(createTcpServer(hits));
   const { gateway: proxy, refusals, basic } = await gateway([]);
-  const answer = await get(proxy.port, `http://a.test:${port}/`, { 'Proxy-Authorization': basic });
-  expect(answer).toMatchObject({ status: 403, text: '' });
+  const answer = get(proxy.port, `http://a.test:${port}/`, { 'Proxy-Authorization': basic });
+  await expect(answer).rejects.toThrow('socket hang up');
   expect((await tunnel(proxy.port, `a.test:${port}`, basic)).status).toBe(403);
   expect(hits).not.toHaveBeenCalled();
   expect(refusals.map(({ hostname, port: to, error }) => [hostname, to, error.code])).toEqual([
@@ -344,12 +344,40 @@ it.each([
   ['HTTP/1.1 101 Switching Protocols\r\nUpgrade: x\r\nConnection: Upgrade\r\n\r\n', 502],
   ['HTTP/1.1 204 No Content\r\nContent-Length: 5\r\n\r\nhello', 204],
   ['HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok, and more', 200],
-  ['nonsense', 502],
+  ['nonsense', 'socket hang up'],
 ])('survives a server that answers %j', async (text, status) => {
   const { port } = await raw(text);
   const { gateway: proxy, basic } = await gateway([port]);
-  const answer = await get(proxy.port, `http://a.test:${port}/`, { 'Proxy-Authorization': basic });
+  const answer = await get(proxy.port, `http://a.test:${port}/`, {
+    'Proxy-Authorization': basic,
+  }).catch((error) => ({ status: error.message }));
   expect(answer.status).toBe(status);
+});
+
+it('answers its greeting once, and only with the credentials', async () => {
+  const { gateway: proxy, basic } = await gateway([]);
+  const greet = (headers = {}) => get(proxy.port, proxy.proxy.greeting, headers);
+  expect((await greet()).status).toBe(407);
+  expect((await greet({ 'Proxy-Authorization': basic })).status).toBe(200);
+  await expect(greet({ 'Proxy-Authorization': basic })).rejects.toThrow('socket hang up');
+});
+
+it('says why the latest connection failed, and nothing about earlier ones', async () => {
+  const server = createTcpServer();
+  const { port } = await listen(server);
+  const { gateway: proxy, basic } = await gateway([port]);
+  const visit = (to: number) => tunnel(proxy.port, `a.test:${to}`, basic);
+  expect(proxy.failureOf('a.test', port)).toBeUndefined();
+  await visit(port);
+  expect(proxy.failureOf('A.test', port)).toBeUndefined();
+  server.close();
+  expect((await visit(port)).status).toBe(502);
+  expect(proxy.failureOf('a.test', port)).toEqual({
+    blocked: false,
+    reason: 'connection_refused',
+  });
+  await visit(port + 1);
+  expect(proxy.failureOf('a.test', port + 1)).toMatchObject({ blocked: true });
 });
 
 it('closes connections of strangers soon', async () => {
@@ -406,7 +434,7 @@ it('answers when the server is gone before the policy has answered again', async
   await proxy.recheck();
   slow = true;
   found([{ address: '127.0.0.1', family: 4 }]);
-  expect((await answer).status).toBe(502);
+  await expect(answer).rejects.toThrow('socket hang up');
 });
 
 it('delivers the end of a tunnel to a slow reader', async () => {

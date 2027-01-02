@@ -209,6 +209,8 @@ export interface ExtractResult {
     hash: string;
   }>;
   warnings?: string[];
+  /** Where the network policy is enforced for this session. */
+  egressEnforcement?: 'none' | 'preflight' | 'routed' | 'gateway';
   /** Which model adapter contributed (only when one is injected). */
   modelUsed?: string;
   tokenUsage?: Record<string, unknown>;

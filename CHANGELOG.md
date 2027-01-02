@@ -68,6 +68,9 @@ built by `.github/workflows/release.yml` (binaries + server tarballs on GitHub R
 
 ### Added
 
+- **Sessions can connect through their own gateway** (`AGENTBROWSER_EGRESS_GATEWAY=on`, launched Chromium). It applies
+  your network rules to every connection, so WebSockets and server-sent events work, and withdrawing an approval
+  cuts them. `egressEnforcement` in a session's details says where its rules are enforced.
 - **You can approve an agent's actions yourself.** Set `AGENTBROWSER_GRANTS_FILE`, and an action that needs
   approval waits for a decision made with your operator key. Without it, nothing changes: the agent can still
   confirm by sending back a token. See "Approving actions yourself" in `docs/operations.md`.
