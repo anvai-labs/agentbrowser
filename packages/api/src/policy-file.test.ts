@@ -5,11 +5,8 @@ import { NetworkPolicy } from '@agentbrowser/policy';
 import {
   approvalModeOf,
   CedarAuthorizer,
-  egressExceptionsOf,
   loadPolicyFile,
-  MemoizedAuthorizer,
   ShadowAuthorizer,
-  TenantBindingAuthorizer,
 } from '@agentbrowser/policy-engine';
 import { FakeEngine } from '@agentbrowser/testkit';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -17,9 +14,10 @@ import {
   legacyAuthorizerFromEnvironment,
   unknownRiskFromEnvironment,
 } from './network-policy-config.js';
-import { sessionPolicyFactoryFor } from './policy-session.js';
+import { policyEdition } from './policy-session.js';
 import { startServer } from './server.js';
 import { AgentBrowserService } from './service.js';
+import { PolicyEditions } from './session-rules.js';
 
 /**
  * TD-BROWSER-15 phase 4: the policy file end to end — per-session tenant-bound
@@ -64,24 +62,20 @@ const perTenantDocument = {
   ],
 };
 
-/** The factory startServer builds when a policy file is loaded. */
-const sessionFactory =
-  (authorizer: CedarAuthorizer, keyed: boolean, memoSpy?: MemoizedAuthorizer[]) =>
-  (tenantId: string | undefined) => {
-    const memo = new MemoizedAuthorizer(
-      new TenantBindingAuthorizer(authorizer, keyed ? tenantId : undefined)
-    );
-    memoSpy?.push(memo);
-    return {
-      networkPolicy: new NetworkPolicy({
-        blockLoopback: true,
-        blockPrivateIPs: true,
-        blockMetadata: true,
-        exceptions: egressExceptionsOf(memo),
-      }),
-      clear: () => memo.clear(),
-    };
-  };
+const editionFor = (authorizer: CedarAuthorizer) =>
+  policyEdition({ authorizer, version: authorizer.version, limits: {} }, { extractMaxBytes: 1 });
+
+/** The network rules that the service gives a session of this tenant. */
+const sessionFactory = (authorizer: CedarAuthorizer, keyed: boolean) => (tenantId?: string) => ({
+  networkPolicy: new PolicyEditions(editionFor(authorizer), keyed).begin(tenantId).networkPolicy(),
+});
+const sessionPolicyFactoryFor =
+  (policy: Parameters<typeof policyEdition>[0], env?: Parameters<typeof policyEdition>[2]) =>
+  (tenantId: string) => ({
+    networkPolicy: new PolicyEditions(policyEdition(policy, { extractMaxBytes: 1 }, env), false)
+      .begin(tenantId)
+      .networkPolicy(),
+  });
 
 const serviceWith = (deps: ConstructorParameters<typeof AgentBrowserService>[0]) =>
   new AgentBrowserService({ engine: new FakeEngine(), ...deps });
@@ -94,9 +88,8 @@ describe('policy file: per-session decisions', () => {
       return loadPolicyFile(path, { apiKeysConfigured: true });
     })();
     const service = serviceWith({
-      authorizer: loaded.authorizer,
-      policyVersion: loaded.authorizer.version,
-      sessionPolicyFactory: sessionFactory(loaded.authorizer, true),
+      policy: editionFor(loaded.authorizer),
+      tenantsConfigured: true,
     });
     // A loopback request through the session's policy chain: the floor blocks
     // loopback, and only the policy's exception can let it through.
@@ -139,9 +132,7 @@ describe('policy file: per-session decisions', () => {
     await writeFile(path, JSON.stringify(localDocument));
     const loaded = await loadPolicyFile(path, { apiKeysConfigured: false });
     const service = serviceWith({
-      authorizer: loaded.authorizer,
-      policyVersion: loaded.authorizer.version,
-      sessionPolicyFactory: sessionFactory(loaded.authorizer, false),
+      policy: editionFor(loaded.authorizer),
     });
     const session = await service.createSession({});
     expect(session.policyVersion).toBe(loaded.authorizer.version);
@@ -149,23 +140,14 @@ describe('policy file: per-session decisions', () => {
     await service.shutdown();
   });
 
-  it('closing a session clears its memo', async () => {
-    const path = join(dir, 'memo.json');
-    await writeFile(path, JSON.stringify(localDocument));
-    const loaded = await loadPolicyFile(path, { apiKeysConfigured: false });
-    const memos: MemoizedAuthorizer[] = [];
-    const service = serviceWith({
-      authorizer: loaded.authorizer,
-      policyVersion: loaded.authorizer.version,
-      sessionPolicyFactory: sessionFactory(loaded.authorizer, false, memos),
-    });
+  it('a closed session no longer hears of new policies', async () => {
+    const authorizer = new CedarAuthorizer({ document: localDocument });
+    const service = serviceWith({ policy: editionFor(authorizer) });
+    const next = { ...editionFor(authorizer), id: 'next' };
     const session = await service.createSession({});
-    expect(memos.length).toBe(1);
-    // A decision through the session's chain warms the memo.
-    await memos[0]!.decide({ action: 'downloads', context: {} });
-    expect(memos[0]?.size).toBeGreaterThan(0);
+    expect(await service.replacePolicy(next)).toMatchObject({ changed: true, sessions: 1 });
     await service.closeSession(session.sessionId);
-    expect(memos[0]?.size).toBe(0);
+    expect(await service.replacePolicy({ ...next, id: 'later' })).toMatchObject({ sessions: 0 });
     await service.shutdown();
   });
 });
@@ -308,8 +290,12 @@ describe('review of phase 4, round 2: shadow parity', () => {
     // The exact repro: AGENTBROWSER_MAX_RESPONSE_BYTES=1024 must reject a
     // 5000-byte body in shadow mode exactly as it does without one.
     const policy = sessionPolicyFactoryFor(
-      { kind: 'shadow', authorizer: new CedarAuthorizer({ document: localDocument }), limits: {} },
-      true,
+      {
+        kind: 'shadow',
+        authorizer: new CedarAuthorizer({ document: localDocument }),
+        version: 'v',
+        limits: {},
+      },
       { AGENTBROWSER_MAX_RESPONSE_BYTES: '1024' }
     )('t1');
     await expect(policy.networkPolicy.checkBodySize(5000)).rejects.toMatchObject({
@@ -318,30 +304,34 @@ describe('review of phase 4, round 2: shadow parity', () => {
     await expect(policy.networkPolicy.checkBodySize(500)).resolves.toBeUndefined();
     // Without the env var the default applies (10 MB): 5000 passes.
     const unshackled = sessionPolicyFactoryFor(
-      { kind: 'shadow', authorizer: new CedarAuthorizer({ document: localDocument }), limits: {} },
-      true,
+      {
+        kind: 'shadow',
+        authorizer: new CedarAuthorizer({ document: localDocument }),
+        version: 'v',
+        limits: {},
+      },
       {}
     )('t1');
     await expect(unshackled.networkPolicy.checkBodySize(5000)).resolves.toBeUndefined();
   });
 
   it('R1: file limits still set the cap, and only for files', async () => {
-    const file = sessionPolicyFactoryFor(
-      {
-        kind: 'file',
-        authorizer: new CedarAuthorizer({ document: localDocument }),
-        limits: { maxResponseBytes: 2048 },
-      },
-      true
-    )('t1');
+    const file = sessionPolicyFactoryFor({
+      kind: 'file',
+      authorizer: new CedarAuthorizer({ document: localDocument }),
+      version: 'v',
+      limits: { maxResponseBytes: 2048 },
+    })('t1');
     await expect(file.networkPolicy.checkBodySize(5000)).rejects.toMatchObject({
       code: 'POLICY_DENIED',
     });
     // A file with no limit: the default applies.
-    const unbounded = sessionPolicyFactoryFor(
-      { kind: 'file', authorizer: new CedarAuthorizer({ document: localDocument }), limits: {} },
-      true
-    )('t1');
+    const unbounded = sessionPolicyFactoryFor({
+      kind: 'file',
+      authorizer: new CedarAuthorizer({ document: localDocument }),
+      version: 'v',
+      limits: {},
+    })('t1');
     await expect(unbounded.networkPolicy.checkBodySize(5000)).resolves.toBeUndefined();
   });
 

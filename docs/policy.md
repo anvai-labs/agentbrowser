@@ -343,6 +343,36 @@ asks unless it only reads, or that an action which names no control asks when a 
 limits, and one decision per capability "for a default session of the caller's tenant". Both
 routes are rate-limited per tenant.
 
+## Changing it while the service runs
+
+Replace the policy file, then load it. Write a new file and rename it over the old one, so that nobody reads half of it.
+
+```bash
+# in the local profile
+agentbrowser --operator-key-file operator.keys operator policy-reload
+# everywhere else, with AGENTBROWSER_POLICY_ADMIN_KEY_FILE set
+agentbrowser operator policy-reload --admin-key-file policy-admin.key
+```
+
+- **New sessions** get the new policy.
+- **Open sessions** must satisfy it as well as every policy that they had before. So a change can take something away
+  from them at once, and never gives them more, not even what an earlier change took away. Close a session and open a
+  new one for that, or approve single requests where human approvals are on.
+- **A file that is not valid** changes nothing. The answer says what is wrong with it.
+- **Some things cannot be taken back** from an open session: a visible window, service workers, cookies it was given,
+  and an attached browser. `outdated` in the answer counts the sessions that still have them, and those that cannot
+  follow a new `maxResponseBytes`: only sessions that route their requests can. `egressEnforcement` in a session's
+  details ends in `routed` for these. Close the others to end that.
+- **Connections** that the policy no longer allows are cut in sessions that use the
+  [gateway](operations.md#connections-through-a-gateway). In others, only new requests are refused.
+- **Approvals** that were given before the change no longer count in open sessions, a lease included. Only those for an
+  address still do, and the new policy can refuse that address.
+- **An action that was waiting** while the policy changed is refused with `policy.reloaded`. Send it again.
+- After 16 different policies, close the oldest sessions before you load another one.
+
+`policyChain` in a session's details lists the policies that it follows, and `documentIdentity` in `GET /v1/policy` says
+which file is loaded. The service does not watch the file, and `SIGHUP` still stops it.
+
 ## Shadow mode
 
 `AGENTBROWSER_POLICY_SHADOW=1` (without a file) evaluates the document this environment would

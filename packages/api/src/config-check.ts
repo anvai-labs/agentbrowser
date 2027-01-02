@@ -21,6 +21,7 @@ import {
   unknownRiskFromEnvironment,
 } from './network-policy-config.js';
 import { operatorKeysFromEnvironment } from './operator-keys.js';
+import { policyAdminKeyFromEnvironment } from './policy-admin-key.js';
 import { policyFileOptions } from './policy-option.js';
 import { requestOriginGuardFromEnvironment } from './request-origin-guard.js';
 import { apiKeysFromEnv, assertBindAuthenticated, resolveBindHost } from './server.js';
@@ -65,7 +66,10 @@ export async function checkConfig(
     lines.push(`Keys and decisions: in ${madeKeys.folder}, made at the first start`);
   }
   const apiKeys = await attempt(() => apiKeysFromEnv(env));
-  await attempt(() => operatorKeysFromEnvironment(env, apiKeys === undefined ? {} : { apiKeys }));
+  const operatorKeys = await attempt(() =>
+    operatorKeysFromEnvironment(env, apiKeys === undefined ? {} : { apiKeys })
+  );
+  await attempt(() => policyAdminKeyFromEnvironment(env, [apiKeys, operatorKeys?.byHash]));
   const bindHost = resolveBindHost(env.HOST);
   const authenticated = (apiKeys?.size ?? 0) > 0;
   const gateway = await attempt(() => egressGatewayFromEnvironment(env));

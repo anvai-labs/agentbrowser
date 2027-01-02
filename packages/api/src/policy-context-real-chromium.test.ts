@@ -3,7 +3,8 @@ import type { AddressInfo } from 'node:net';
 import { PlaywrightChromiumEngine } from '@agentbrowser/engine-playwright';
 import { CedarAuthorizer } from '@agentbrowser/policy-engine';
 import { expect, it } from 'vitest';
-import { sessionPolicyFactoryFor } from './policy-session.js';
+import { policyEdition } from './policy-session.js';
+import { PolicyEditions } from './session-rules.js';
 
 // The operator's case the policy exists for: open one local port, by the name
 // people type, and leave every other local service closed.
@@ -36,11 +37,12 @@ it('opens localhost on one port and never reaches another', async () => {
       ],
     },
   });
-  const { networkPolicy } = sessionPolicyFactoryFor(
-    { authorizer, limits: {} },
-    true,
+  const edition = policyEdition(
+    { authorizer, version: authorizer.version, limits: {} },
+    { extractMaxBytes: 1 },
     {}
-  )(undefined);
+  );
+  const networkPolicy = new PolicyEditions(edition, false).begin(undefined).networkPolicy();
   const engine = new PlaywrightChromiumEngine();
   try {
     const session = await engine.createSession({ requestPolicy: networkPolicy });

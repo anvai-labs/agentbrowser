@@ -1,6 +1,6 @@
 # ADR-026: Policy Reload Without Restart — Tighten Live Sessions, Never Relax Them
 
-**Status:** Accepted (2027-01-01) with the three changes below; nothing is implemented
+**Status:** Accepted (2027-01-01) with the changes below; implemented
 **Related:** [ADR-024](024-server-policy-engine-cedar.md) (server policy engine; this ADR
 resolves its "reload without restart" out-of-scope line),
 [ADR-007](007-approval-tokens-side-effects.md) (approval tokens),
@@ -19,6 +19,15 @@ resolves its "reload without restart" out-of-scope line),
 3. **Gateway sessions cut connections that a reload denies.** In sessions that use the gateway
    ([ADR-035](035-session-egress-gateway.md)), a reload decides open tunnels again and closes those now
    denied. "Established connections continue" in section 4 still holds for other lanes.
+
+4. **The route is `POST /v1/policy/reload`**, next to the other policy routes. It always exists, and refuses where there
+   is no policy file or the key does not fit.
+5. **A chain holds at most 16 documents.** A further reload is refused until the sessions that reached this are closed.
+6. **A new `maxResponseBytes` does not reach a session whose requests are not routed**: a gateway cannot measure a
+   response inside TLS, and an attached browser is not measured at all. Such sessions are counted in the reload response like creation-time grants.
+7. **A session that started during a reload** and holds something that the new policy denies fails to open. It joins
+   the live set when its creation begins, so no lock is needed.
+8. **Downloads are decided again at each use**, so a reload does take them back from open sessions.
 
 ## Context
 

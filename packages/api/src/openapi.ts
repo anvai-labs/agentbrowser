@@ -2373,6 +2373,11 @@ export function buildOpenApiDocument(options: { serverUrl?: string } = {}): obje
                     type: 'string',
                     description: 'The document SHA-256, or "legacy".',
                   },
+                  documentIdentity: {
+                    type: 'string',
+                    description:
+                      'The SHA-256 of the whole policy file, limits included. Absent without a file.',
+                  },
                   limits: {
                     type: 'object',
                     description: 'The loaded limits (extractMaxBytes, maxResponseBytes).',
@@ -2393,6 +2398,55 @@ export function buildOpenApiDocument(options: { serverUrl?: string } = {}): obje
               }),
             },
             '429': errorResponse('Policy query rate limit exceeded.'),
+          },
+        },
+      },
+
+      '/v1/policy/reload': {
+        post: {
+          operationId: 'reloadPolicy',
+          summary: 'Load the changed policy file',
+          description:
+            'ADR-026. Needs the key in AGENTBROWSER_POLICY_ADMIN_KEY_FILE, or the operator key in the local profile. New sessions get the new policy. Open sessions must satisfy it as well as every policy that they had before, so a reload can only take something away from them. A file that is not valid changes nothing.',
+          tags: ['policy'],
+          security: [{ bearerAuth: [] }],
+          responses: {
+            '200': {
+              description: 'The policy now in force.',
+              content: json({
+                type: 'object',
+                required: [
+                  'changed',
+                  'policyVersion',
+                  'documentIdentity',
+                  'previousDocumentIdentity',
+                  'sessions',
+                  'outdated',
+                ],
+                properties: {
+                  changed: {
+                    type: 'boolean',
+                    description: 'False when the file says the same as before.',
+                  },
+                  policyVersion: { type: 'string' },
+                  documentIdentity: { type: 'string' },
+                  previousDocumentIdentity: { type: 'string' },
+                  sessions: {
+                    type: 'integer',
+                    description: 'Open sessions, which now follow this policy as well.',
+                  },
+                  outdated: {
+                    type: 'object',
+                    additionalProperties: { type: 'integer' },
+                    description:
+                      'How many of them still have what the policy no longer allows, such as service workers, or cannot follow maxResponseBytes. Only closing them ends that.',
+                  },
+                },
+              }),
+            },
+            '400': errorResponse('No policy file is in use, or the file was refused.'),
+            '401': errorResponse('Authentication required.'),
+            '403': errorResponse('The credential does not allow this.'),
           },
         },
       },

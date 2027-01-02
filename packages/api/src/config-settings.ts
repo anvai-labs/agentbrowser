@@ -186,6 +186,7 @@ export const SETTINGS: readonly Setting[] = [
   setting('access.policyFile', 'POLICY_FILE', path),
   setting('access.apiKeysFile', 'API_KEYS_FILE', path),
   setting('access.operatorKeysFile', 'OPERATOR_KEYS_FILE', path),
+  setting('access.policyAdminKeyFile', 'POLICY_ADMIN_KEY_FILE', path),
   setting('access.grantsFile', 'GRANTS_FILE', path),
 
   setting('browser.executable', 'CHROME_PATH', path),

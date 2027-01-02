@@ -319,6 +319,13 @@ export const SessionViewSchema = Type.Object({
   /** The operator-granted action lease, projected with its remaining count. */
   actionLease: Type.Optional(ActionLeaseSchema),
   /** Derived from the action lease at projection time; never stored as a countdown. */
+  policyVersion: Type.Optional(Type.String()),
+  policyChain: Type.Optional(
+    Type.Array(Type.String(), {
+      description:
+        'Every policy document that the session has to satisfy: the one it began with, and each one loaded since.',
+    })
+  ),
   actionLeaseRemainingMs: Type.Optional(
     Type.Integer({ minimum: 0, maximum: Number.MAX_SAFE_INTEGER })
   ),

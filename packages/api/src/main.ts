@@ -62,8 +62,10 @@ const policyBearing = [
   'AGENTBROWSER_APPROVAL_POLICY',
   'AGENTBROWSER_MAX_RESPONSE_BYTES',
 ];
+type FilePolicy = { kind: 'file' } & Awaited<ReturnType<typeof loadPolicyFile>>;
+let loadPolicy: (() => Promise<FilePolicy>) | undefined;
 let policy:
-  | ({ kind: 'file' } & Awaited<ReturnType<typeof loadPolicyFile>>)
+  | FilePolicy
   | {
       kind: 'shadow';
       authorizer: ShadowAuthorizer;
@@ -73,20 +75,24 @@ let policy:
   | undefined;
 if (policyFilePath !== undefined) {
   const options = policyFileOptions(process.env, apiKeysFromEnv());
-  policy = { kind: 'file', ...(await loadPolicyFile(policyFilePath, options)) };
-  // Conservative by design: warn when any loaded permit can grant the
-  // loopback or private exception actions at all.
-  for (const action of ['request.loopback', 'request.private']) {
-    if (
-      policy.document.policies.some(
-        (p) => p.cedar.includes('permit(') && p.cedar.includes(`"${action}"`)
-      )
-    ) {
-      console.warn(
-        `[agentbrowser] The policy file permits ${action} for at least some requests; the floor's other blocks remain.`
-      );
+  loadPolicy = async () => {
+    const loaded = await loadPolicyFile(policyFilePath, options);
+    // Conservative by design: warn when any loaded permit can grant the
+    // loopback or private exception actions at all.
+    for (const action of ['request.loopback', 'request.private']) {
+      if (
+        loaded.document.policies.some(
+          (p) => p.cedar.includes('permit(') && p.cedar.includes(`"${action}"`)
+        )
+      ) {
+        console.warn(
+          `[agentbrowser] The policy file permits ${action} for at least some requests; the floor's other blocks remain.`
+        );
+      }
     }
-  }
+    return { kind: 'file', ...loaded };
+  };
+  policy = await loadPolicy();
 } else {
   for (const name of policyBearing) {
     if (process.env[name] !== undefined) {
@@ -226,6 +232,8 @@ if (process.env.AGENTBROWSER_SKIP_ENGINE_PREFLIGHT !== '1') {
   }
 }
 
+const reload = loadPolicy && (async () => serverPolicyOption(await loadPolicy()));
+
 const server = await startServer({
   ...(operatorCdp ? { operatorCdp } : {}),
   deploymentMode,
@@ -234,7 +242,7 @@ const server = await startServer({
   ...(loginBrowserEnabled ? { loginBrowser: true } : {}),
   ...(policy !== undefined
     ? {
-        policy: serverPolicyOption(policy),
+        policy: { ...serverPolicyOption(policy), ...(reload ? { reload } : {}) },
       }
     : {}),
   engine,

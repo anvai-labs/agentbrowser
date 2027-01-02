@@ -111,6 +111,29 @@ describe('operator commands (TD-BROWSER-16 phase 7)', () => {
     expect(fetchCalls[0]?.authorization).toBe('Bearer op-key-one-aaaaaaaa');
   });
 
+  it.each([
+    ['--operator-key-file', 'op-key-one-aaaaaaaa:acme\n'],
+    ['--admin-key-file', 'op-key-one-aaaaaaaa\n'],
+  ])('operator policy-reload sends the key from %s', async (flag, content) => {
+    const path = join(dir, 'keys');
+    await writeFile(path, content, { mode: 0o600 });
+    const command = ['operator', 'policy-reload'];
+    const keys: Array<string | undefined> = [];
+    const { cli, out } = buildCapturedCli(({ apiKey }) => {
+      keys.push(apiKey);
+      return {
+        reloadPolicy: async () => ({ changed: true, sessions: 2, outdated: { downloads: 1 } }),
+      } as unknown as CliClient;
+    });
+    await cli.run(
+      flag === '--admin-key-file' ? [...command, flag, path] : [flag, path, ...command]
+    );
+    expect(keys.at(-1)).toBe('op-key-one-aaaaaaaa');
+    expect(out.join('\n')).toMatch(
+      /2 open sessions now follow it.*1 open sessions still have: downloads/s
+    );
+  });
+
   it('operator approve posts the decision and a parsed lease', async () => {
     const path = join(dir, 'keys');
     await writeFile(path, 'op-key-one-aaaaaaaa:acme\n');

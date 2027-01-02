@@ -72,6 +72,10 @@ built by `.github/workflows/release.yml` (binaries + server tarballs on GitHub R
 
 ### Added
 
+- **The policy can change while the service runs.** Edit the policy file, then run `agentbrowser operator policy-reload`.
+  New sessions get the new policy, and open ones must satisfy it as well, so they can only lose by it. This needs the
+  operator key in the `local` profile, and the key in `AGENTBROWSER_POLICY_ADMIN_KEY_FILE` elsewhere. See
+  [changing the policy](docs/policy.md#changing-it-while-the-service-runs).
 - **All service settings in one file.** `AGENTBROWSER_CONFIG_FILE` names a JSON file. A variable that disagrees with
   it stops the start, and so does an unknown setting. `agentbrowser-server config check` tests the settings without
   starting. API keys and the upstream proxy can now come from files of their own. See

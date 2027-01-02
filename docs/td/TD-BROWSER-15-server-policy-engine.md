@@ -481,10 +481,9 @@ keyed deployments are per tenant.
   - `@internal` exists for confidentiality.
 - **ADR-024 status → Accepted** when phase 5 ships.
 
-### Phase 8 (accepted in ADR-026, not started): reload without restart
+### Phase 8 (implemented): reload without restart
 
-Not scheduled; implement only after [ADR-026](../adr/026-policy-reload-without-restart.md) is
-accepted.
+[ADR-026](../adr/026-policy-reload-without-restart.md) lists where the implementation differs from this plan.
 
 - **Trigger and credential:** `POST /v1/admin/policy/reload`, enabled only when
   `AGENTBROWSER_POLICY_ADMIN_KEY_FILE` is configured, accepting only that server-scope admin key

@@ -71,6 +71,8 @@ export interface EgressExceptions {
    * about it, and not because one forbids it. Absent: assume that it is forbidden.
    */
   unruled?(context: EgressExceptionContext): boolean;
+  /** The most bytes that a response may have now. Undefined: what the options say. */
+  responseLimit?(): number | undefined;
 }
 
 /** What a resolved address was looked up for. */
@@ -176,7 +178,11 @@ export class NetworkPolicy {
 
   /** Whether somebody set the limit for responses, or it is only the default. */
   get limitsResponses(): boolean {
-    return this.responseLimitChosen;
+    return this.responseLimitChosen || this.exceptions.responseLimit?.() !== undefined;
+  }
+
+  private get responseLimit(): number {
+    return this.exceptions.responseLimit?.() ?? this.options.maxResponseSize;
   }
 
   /** Today's rules: no loopback exception; private only within the operator CIDRs. */
@@ -394,12 +400,12 @@ export class NetworkPolicy {
     if (contentLength !== undefined) {
       const size = Number.parseInt(contentLength, 10);
 
-      if (!Number.isNaN(size) && size > this.options.maxResponseSize) {
+      if (!Number.isNaN(size) && size > this.responseLimit) {
         throw new NetworkPolicyError(
           'RESPONSE_TOO_LARGE',
-          `Response size ${size} bytes exceeds maximum ${this.options.maxResponseSize} bytes`,
+          `Response size ${size} bytes exceeds maximum ${this.responseLimit} bytes`,
           false,
-          { size, max: this.options.maxResponseSize }
+          { size, max: this.responseLimit }
         );
       }
     }
@@ -407,11 +413,11 @@ export class NetworkPolicy {
 
   /** Actual decoded bytes, including chunked and compressed responses. */
   async checkBodySize(bytes: number): Promise<void> {
-    if (!Number.isFinite(bytes) || bytes < 0 || bytes > this.options.maxResponseSize) {
+    if (!Number.isFinite(bytes) || bytes < 0 || bytes > this.responseLimit) {
       throw new NetworkPolicyError('POLICY_DENIED', 'Response exceeds the actual-byte cap', false, {
         rule: 'responseBodySize',
         size: bytes,
-        max: this.options.maxResponseSize,
+        max: this.responseLimit,
       });
     }
   }

@@ -626,6 +626,12 @@ export const SessionResponseSchema = Type.Object({
   trace: Type.Optional(ScopeTraceModeSchema),
   traceDropped: Type.Optional(Type.Integer({ minimum: 0 })),
   policyVersion: Type.Optional(Type.String()),
+  policyChain: Type.Optional(
+    Type.Array(Type.String(), {
+      description:
+        'Every policy document that the session has to satisfy: the one it began with, and each one loaded since.',
+    })
+  ),
   egressEnforcement: Type.Optional(EgressEnforcementSchema),
   warnings: Type.Optional(Type.Array(Type.String())),
   sessionId: Type.String({ pattern: '^ses_[a-zA-Z0-9_]+$' }),

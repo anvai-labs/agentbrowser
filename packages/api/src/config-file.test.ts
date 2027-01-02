@@ -60,6 +60,7 @@ const EXAMPLE = {
     policyFile: resolve('/etc/policy.json'),
     apiKeysFile: '',
     operatorKeysFile: resolve('/etc/operator'),
+    policyAdminKeyFile: resolve('/etc/policy-admin'),
     grantsFile: resolve('/etc/grants'),
   },
   browser: {
