@@ -73,6 +73,10 @@ built by `.github/workflows/release.yml` (binaries + server tarballs on GitHub R
 
 ### Added
 
+- **Sessions can use Obscura, a small browser engine, to open and read public pages** (`engine: "obscura"`, off unless
+  `AGENTBROWSER_OBSCURA_PATH` is set). With ten sessions open it used 59% less memory than Chromium. It is a read-only
+  preview: no actions, logins, screenshots or downloads. Every connection goes through the session's gateway
+  ([ADR-038](docs/adr/038-obscura-read-only-preview.md)).
 - **A strict profile for shared services.** `AGENTBROWSER_PROFILE=hosted` refuses downloads, service workers, cookie
   reads, file uploads and changes in signed-in sessions unless a rule allows them, and lets no agent approve itself. See
   [the `hosted` profile](docs/operations.md#the-hosted-profile).
@@ -179,7 +183,8 @@ built by `.github/workflows/release.yml` (binaries + server tarballs on GitHub R
   only builds the docs site.
 - Cedar moves to 4.16.0 with its packaged WebAssembly file re-pinned by hash. `re2js`, `tldts`,
   `commander`, `ajv`, the GitHub Actions and the Docker build stage (Node 24.24.0) move too.
-- **Playwright stays at 1.64.1**, because later Docker base images ship Node 26.
+- **Playwright moves to 1.66.1**, with newer browsers. Its Docker base image now ships Node 26, so our image brings
+  its own Node 24.
 
 ## [1.35.1] — 2026-11-10
 

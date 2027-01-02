@@ -95,10 +95,16 @@ suite('Obscura egress', () => {
     cleanups.push(() => obscura.shutdown());
     return obscura;
   };
-  const rawPage = async (extra: string[] = []): Promise<Page> => {
-    const server: ObscuraServer = await startObscura({ binary, args: [...args, ...extra] });
+  const rawPage = async (proxy?: string): Promise<Page> => {
+    const server: ObscuraServer = await startObscura({
+      binary,
+      args,
+      ...(proxy !== undefined ? { proxy } : {}),
+    });
     cleanups.push(() => server.stop());
-    const browser: Browser = await chromium.connectOverCDP(server.wsEndpoint);
+    const browser: Browser = await chromium.connectOverCDP(server.wsEndpoint, {
+      headers: server.headers,
+    });
     cleanups.push(() => browser.close());
     return (await browser.newContext()).newPage();
   };
@@ -142,7 +148,7 @@ suite('Obscura egress', () => {
   }, 30_000);
 
   it('sends every request of a page, and redirects, through its proxy', async () => {
-    const page = await rawPage(['--proxy', proxyUrl]);
+    const page = await rawPage(proxyUrl);
     await page.goto(`${base}/rich`, { waitUntil: 'domcontentloaded' });
     await settle();
     expect(new Set(hits)).toEqual(
@@ -154,7 +160,7 @@ suite('Obscura egress', () => {
   }, 30_000);
 
   it('does not connect directly when its proxy is gone', async () => {
-    const page = await rawPage(['--proxy', 'http://127.0.0.1:9']);
+    const page = await rawPage('http://127.0.0.1:9');
     await expect(page.goto(`${base}/rich`)).rejects.toThrow();
     await settle();
     expect(hits).toEqual([]);

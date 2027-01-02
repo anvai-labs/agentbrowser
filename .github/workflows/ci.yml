@@ -219,6 +219,13 @@ jobs:
           # The login-browser suite runs headless in CI (TD-BROWSER-16 phase 4).
           AGENTBROWSER_LOGIN_HEADLESS: '1'
 
+      # Sessions with a window have their own browser and launch options.
+      - name: Hold browsers with windows to the gateway, on a virtual screen
+        timeout-minutes: 10
+        run: xvfb-run -a pnpm --filter @agentbrowser/api exec vitest run src/gateway-matrix-real-chromium.test.ts
+        env:
+          AGENTBROWSER_TEST_WINDOWS: '1'
+
       - name: Qualify Firefox production dependency independence
         run: |
           node --test scripts/firefox-deployment-audit.test.mjs
@@ -365,6 +372,11 @@ jobs:
 
       - name: Smoke + contract + egress suites
         run: pnpm --filter @agentbrowser/engine-obscura test
+
+      - name: The read-only preview in the service
+        run: pnpm --filter @agentbrowser/api exec vitest run src/obscura-preview.test.ts
+        env:
+          OBSCURA_BIN: ${{ github.workspace }}/.cache/obscura/v0.3.0/obscura
 
   # TD-BROWSER-5: a change that breaks single-binary bundling (a new dynamic
   # import, a node-only API, a dependency regression) must fail the PR that

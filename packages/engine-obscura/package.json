@@ -5,6 +5,7 @@
   "type": "module",
   "description": "Obscura engine adapter: binary acquisition, process lifecycle, and a BrowserEngine composing the CDP path",
   "main": "dist/index.js",
+  "files": ["dist"],
   "types": "dist/index.d.ts",
   "scripts": {
     "build": "tsc",
@@ -24,7 +25,7 @@
     "@agentbrowser/testkit": "workspace:*",
     "@biomejs/biome": "^2.6.12",
     "@types/node": "^22.20.8",
-    "playwright": "~1.64.1",
+    "playwright": "~1.66.1",
     "typescript": "^5.7.2",
     "vitest": "^5.1.2"
   }

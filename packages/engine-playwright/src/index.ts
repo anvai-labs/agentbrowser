@@ -21,6 +21,7 @@ import {
   logIn,
   PROXY_ONLY_ARGS,
   proxyOptions,
+  replacedArgs,
   watchRequests,
 } from './gateway-lane.js';
 import { InFlightRequests } from './in-flight-requests.js';
@@ -1659,6 +1660,13 @@ export interface PlaywrightEngineOptions {
    * Fixed for each browser at its launch, so it cannot be asked for later.
    */
   egressProxy?: boolean;
+  /**
+   * The browser at `cdpEndpoint` was started with the proxy of its only session. So there is none
+   * to set here, and the caller answers for it.
+   */
+  startedWithProxy?: boolean;
+  /** For a browser whose errors are its own: what a failed navigation to `asked` means. */
+  explainNavigation?: (error: unknown, asked: string) => unknown;
   /** Browser family: chromium (default), firefox, or webkit. */
   browser?: 'chromium' | 'firefox' | 'webkit';
   /**
@@ -1667,6 +1675,8 @@ export interface PlaywrightEngineOptions {
    * path (browser pools, container isolation). Requires chromium.
    */
   cdpEndpoint?: string;
+  /** Sent with the connection to `cdpEndpoint`, for one that asks who connects. */
+  cdpHeaders?: Record<string, string>;
   /** Explicit local-operator attachment to an already-running Chromium profile. */
   operatorCdp?: { endpoint: string; allowUnenforcedEgress?: boolean };
   /**
@@ -1843,6 +1853,7 @@ export class PlaywrightChromiumEngine implements BrowserEngine {
   /** ADR-030: isolated-world probes need CDP worlds + Fetch interception. */
   readonly supportsPageFetch: boolean;
   private readonly cdpEndpoint: string | undefined;
+  private readonly cdpHeaders: Record<string, string>;
   private readonly operatorCdp: { endpoint: string; allowUnenforcedEgress: boolean } | undefined;
   private operatorAttachReserved = false;
   private readonly chromiumSandbox: boolean | undefined;
@@ -1853,6 +1864,8 @@ export class PlaywrightChromiumEngine implements BrowserEngine {
   readonly snapshotTimeoutMs: number;
   private readonly forceWebrtcIpHandlingPolicy: boolean;
   private readonly proxyOnly: boolean;
+  private readonly startedWithProxy: boolean;
+  readonly explainNavigation: PlaywrightEngineOptions['explainNavigation'];
 
   constructor(options: PlaywrightEngineOptions = {}) {
     this.dialogGraceMs = options.dialogGraceMs ?? 5000;
@@ -1860,10 +1873,13 @@ export class PlaywrightChromiumEngine implements BrowserEngine {
     this.webSocketPolicy = options.webSocketPolicy;
     this.forceWebrtcIpHandlingPolicy = options.forceWebrtcIpHandlingPolicy === true;
     this.browserFamily = options.browser ?? 'chromium';
+    this.explainNavigation = options.explainNavigation;
+    this.startedWithProxy = options.startedWithProxy === true && options.cdpEndpoint !== undefined;
     this.proxyOnly =
-      options.egressProxy === true &&
-      this.browserFamily === 'chromium' &&
-      options.cdpEndpoint === undefined;
+      this.startedWithProxy ||
+      (options.egressProxy === true &&
+        this.browserFamily === 'chromium' &&
+        options.cdpEndpoint === undefined);
     // Read once, here: a bad value fails at construction, not per session.
     this.chromiumSandbox = this.browserFamily === 'chromium' ? chromiumSandboxEnabled() : undefined;
     this.supportsCoordinateInput =
@@ -1873,6 +1889,7 @@ export class PlaywrightChromiumEngine implements BrowserEngine {
     // An operator-attached session is refused on its own: it has no probe lane.
     this.supportsPageFetch = this.browserFamily === 'chromium' && options.cdpEndpoint === undefined;
     this.cdpEndpoint = options.cdpEndpoint;
+    this.cdpHeaders = options.cdpHeaders ?? {};
     this.operatorCdp =
       options.operatorCdp === undefined
         ? undefined
@@ -1895,6 +1912,13 @@ export class PlaywrightChromiumEngine implements BrowserEngine {
           'that browser when it starts, or drop the CDP endpoint to let agentbrowser launch it.'
       );
     }
+    const replaced = this.proxyOnly
+      ? replacedArgs(extraChromiumArgs(process.env.AGENTBROWSER_CHROMIUM_ARGS))
+      : [];
+    if (replaced.length > 0)
+      console.warn(
+        `[agentbrowser] These flags in AGENTBROWSER_CHROMIUM_ARGS have no effect while sessions have gateways: ${replaced.map((arg) => arg.split('=')[0]).join(', ')}`
+      );
     this.chromeBinaryPath = options.chromeBinaryPath ?? process.env.AGENTBROWSER_CHROME_PATH;
     this.preferBundled = options.preferBundled ?? preferBundledEnv();
     this.brandedChromeCandidates =
@@ -1983,20 +2007,22 @@ export class PlaywrightChromiumEngine implements BrowserEngine {
     }
     const pending =
       this.cdpEndpoint !== undefined
-        ? chromium.connectOverCDP(this.cdpEndpoint).then((browser) => {
-            const version = browserVersion(browser);
-            return {
-              browser,
-              facts: {
-                attachment: 'remote_cdp' as const,
-                browserFamily: 'chromium' as const,
-                ...(version !== undefined ? { browserVersion: version } : {}),
-                executableSelection: 'not_applicable' as const,
-                launchMode: 'unknown' as const,
-                resourceModel: 'shared_remote_connection' as const,
-              },
-            };
-          })
+        ? chromium
+            .connectOverCDP(this.cdpEndpoint, { headers: this.cdpHeaders })
+            .then((browser) => {
+              const version = browserVersion(browser);
+              return {
+                browser,
+                facts: {
+                  attachment: 'remote_cdp' as const,
+                  browserFamily: 'chromium' as const,
+                  ...(version !== undefined ? { browserVersion: version } : {}),
+                  executableSelection: 'not_applicable' as const,
+                  launchMode: 'unknown' as const,
+                  resourceModel: 'shared_remote_connection' as const,
+                },
+              };
+            })
         : this.launchBrowser(true, false);
     this.sharedBrowser = pending;
     void pending.catch(() => {
@@ -2084,7 +2110,7 @@ export class PlaywrightChromiumEngine implements BrowserEngine {
         // accept that hole for one session via allowServiceWorkers - e.g. a
         // destination whose anti-fraud tooling keys off service-worker
         // presence and rejects sessions that block it. Off by default.
-        ...(proxy ? { proxy: proxyOptions(proxy) } : {}),
+        ...(proxy && !this.startedWithProxy ? { proxy: proxyOptions(proxy) } : {}),
         ...((proxy ?? egress) !== undefined && options.allowServiceWorkers !== true
           ? { serviceWorkers: 'block' as const }
           : {}),
@@ -2094,7 +2120,7 @@ export class PlaywrightChromiumEngine implements BrowserEngine {
       disconnectObserver = new SessionDisconnectObserver(browser, context);
       assertSessionConnected(disconnectObserver);
       this.requireOpen();
-      if (proxy) await logIn(context, proxy);
+      if (proxy && !this.startedWithProxy) await logIn(context, proxy);
       // Sensitivity classification policy for every document in this context
       // (all frames, all navigations). Installed unconditionally, headed or
       // headless: observed-value redaction must not depend on session flavor.
@@ -4473,7 +4499,9 @@ class PlaywrightPage implements EnginePage {
     try {
       return await this.performNavigation(request);
     } catch (error) {
-      const failure = normalizeNavigationFailure(error);
+      const failure = normalizeNavigationFailure(
+        this.engine.explainNavigation?.(error, request.url) ?? error
+      );
       throw new EngineError(failure.code, failure.message, failure.retryable, failure.details);
     } finally {
       this.navigationDispatches -= 1;

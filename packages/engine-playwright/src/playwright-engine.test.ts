@@ -233,6 +233,22 @@ describe('PlaywrightChromiumEngine', () => {
       expect(options.args).toContain('--disable-blink-features=AutomationControlled');
     });
 
+    it('says which flags have no effect while sessions have gateways', () => {
+      const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+      vi.stubEnv(
+        'AGENTBROWSER_CHROMIUM_ARGS',
+        '--lang=de --no-proxy-server --host-resolver-rules=x'
+      );
+      new PlaywrightChromiumEngine();
+      expect(warn).not.toHaveBeenCalled();
+      new PlaywrightChromiumEngine({ egressProxy: true });
+      expect(warn.mock.calls.flat().join()).toMatch(
+        /gateways: --no-proxy-server, --host-resolver-rules$/
+      );
+      warn.mockRestore();
+      vi.unstubAllEnvs();
+    });
+
     it('an unset or blank AGENTBROWSER_CHROMIUM_ARGS adds no flags', async () => {
       vi.stubEnv('AGENTBROWSER_CHROMIUM_ARGS', '   ');
       const blank = await opts(new PlaywrightChromiumEngine({ preferBundled: true }));

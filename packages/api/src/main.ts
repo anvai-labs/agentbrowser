@@ -184,6 +184,14 @@ if (process.platform === 'darwin') {
   const { SafaridriverEngine } = await import('@agentbrowser/engine-safari');
   engines.safari = new SafaridriverEngine();
 }
+// ADR-038: a read-only preview that sessions have to ask for by name.
+const obscuraPath = process.env.AGENTBROWSER_OBSCURA_PATH?.trim();
+if (obscuraPath) {
+  const { ObscuraPreviewEngine } = await import('@agentbrowser/engine-obscura');
+  const obscura = new ObscuraPreviewEngine(obscuraPath);
+  await obscura.check();
+  engines.obscura = obscura;
+}
 const metrics = new MetricsRegistry();
 const logLevel = parseLogLevel(process.env.AGENTBROWSER_LOG_LEVEL);
 if (logLevel.warning !== undefined) console.warn(logLevel.warning);

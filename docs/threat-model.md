@@ -157,11 +157,9 @@ proves the control works. Residual risks are named, not hidden.
   unauthenticated probes with a minimal `{status}` (no engine/version
   disclosure) and returns the full payload only when authenticated;
   `/health/live` stays open (liveness must never depend on auth).
-- **Obscura engine (NOT ENFORCEABLE, experimental-only)**: checked against v0.3.0 (2027-01-01).
-  Denied navigations are now blocked, but stylesheets and ES modules are fetched without
-  interception, so the engine-level egress choke point never sees them. The adapter is therefore
-  benchmark-only (spec §17.2). Tests in CI pin each gap and fail when upstream closes it. Full list:
-  `docs/engines.md`.
+- **Obscura engine (opt-in, read-only)**: it fetches stylesheets and ES modules without asking, so rules inside the
+  browser cannot hold it. Sessions with it exist only behind the session gateway, which decides every connection, and
+  carry no cookies. Nothing limits the memory that a page takes there ([ADR-038](adr/038-obscura-read-only-preview.md)).
 - **No-keys local mode** is trusted single-tenant by spec; the startup
   warning is the contract with the operator.
 - **In-memory secrets**: the SecretManager registry lives in process

@@ -198,6 +198,7 @@ export const SETTINGS: readonly Setting[] = [
   setting('browser.sandbox', 'CHROMIUM_SANDBOX', flag(YES)),
   setting('browser.arguments', 'CHROMIUM_ARGS', browserFlags),
   setting('browser.assumeDisplay', 'ASSUME_DISPLAY', flag()),
+  setting('browser.obscura', 'OBSCURA_PATH', path),
 
   setting('network.gateway', 'EGRESS_GATEWAY', flag({ on: ['on'], off: ['off'] })),
   setting(

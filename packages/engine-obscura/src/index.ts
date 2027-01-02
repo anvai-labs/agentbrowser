@@ -6,3 +6,5 @@
 
 export * from './engine.js';
 export * from './launcher.js';
+export { PINNED_VERSION } from './pinned.js';
+export * from './preview.js';

@@ -403,6 +403,8 @@ With `AGENTBROWSER_EGRESS_GATEWAY=on`, a session's browser can connect only thro
 AgentBrowser. Your network rules decide each connection there, whatever in the page opened it.
 
 - WebSockets and server-sent events work, to the addresses that your rules allow.
+- It holds browsers with a window as well. WebRTC and WebTransport, which would pass by a proxy, send nothing.
+- A new window that you open yourself, with Ctrl+N, belongs to no session and has no network. Use the session's window.
 - Withdrawing an approval cuts the browser's connections that it had allowed. A file that AgentBrowser itself is
   already downloading still completes. An approval that runs out does so within 30 seconds.
 - If the gateway fails, the session has no network. It never connects directly instead.
@@ -630,6 +632,7 @@ the durable journal and of engagements open.
 | `browser.sandbox` | `AGENTBROWSER_CHROMIUM_SANDBOX` |
 | `browser.arguments` | `AGENTBROWSER_CHROMIUM_ARGS` |
 | `browser.assumeDisplay` | `AGENTBROWSER_ASSUME_DISPLAY` |
+| `browser.obscura` | `AGENTBROWSER_OBSCURA_PATH` |
 | `network.gateway` | `AGENTBROWSER_EGRESS_GATEWAY` |
 | `network.upstreamProxy` | `AGENTBROWSER_UPSTREAM_PROXY` |
 | `network.upstreamProxyFile` | `AGENTBROWSER_UPSTREAM_PROXY_FILE` |
@@ -716,8 +719,9 @@ and `ClientOptions.apiKey`; the SDK does not read these environment variables.
 | `AGENTBROWSER_MAX_RESPONSE_BYTES` | service entrypoint | Per-response network byte cap, default 10485760 (10 MiB). Startup-only decimal integer from 1 to 67108864 (64 MiB); unset/blank keeps the default, invalid input aborts startup. Example: 33554432 for large LinkedIn JavaScript bundles. Applies to all sessions on that server; session input cannot raise it. Host/SSRF rules remain intact. Distinct from extraction and download budgets. Playwright buffers before its actual-byte check, so this does not bound peak transport memory. |
 | `AGENTBROWSER_CHROME_PATH` | service (Playwright engine) | Explicit Chrome binary for headed sessions; wrapper scripts included ([ADR-013](adr/013-headed-sessions-and-walled-logins.md)). When set, branded-Chrome auto-detection is skipped — an existing path launches that exact binary, a missing path falls back to bundled Chromium ([ADR-016](adr/016-branded-chrome-first-headed-launches.md)). |
 | `AGENTBROWSER_PREFER_BUNDLED` | service (Playwright engine) | `1`/`true` skips branded-Chrome auto-detection for headed sessions — always launches bundled Chromium, for deterministic CI and test farms ([ADR-016](adr/016-branded-chrome-first-headed-launches.md)). An explicit `AGENTBROWSER_CHROME_PATH` still wins. |
+| `AGENTBROWSER_OBSCURA_PATH` | service entrypoint | Absolute path of the Obscura program, v0.3.0 exactly. Lets sessions ask for `engine: "obscura"`, which only opens and reads pages. Needs `AGENTBROWSER_EGRESS_GATEWAY=on` ([ADR-038](adr/038-obscura-read-only-preview.md)). |
 | `AGENTBROWSER_CHROMIUM_SANDBOX` | service (Playwright engine) | `1`/`0`: run launched Chromium, including the login browser, inside its OS sandbox. Default: on for macOS and Windows; **off on Linux, with a startup warning**, because containers and some distributions deny the unprivileged user namespaces it needs (2.0 will require it there). Any other value aborts startup. There is no automatic fallback: if Chromium cannot start its sandbox, the startup preflight aborts the service, or pages fail to open if the preflight is skipped. This also happens when the service itself runs inside another sandbox, such as macOS `sandbox-exec`; set `0` there. `--no-sandbox` in `AGENTBROWSER_CHROMIUM_ARGS` counts as off for every launch and conflicts with `1`. Session diagnostics report `chromiumSandbox`. |
-| `AGENTBROWSER_CHROMIUM_ARGS` | service (Playwright engine) | **Security-relevant** (ADR-024 §4: trusted operator input that changes what the browser may do). Extra Chromium launch flags, space-separated, appended to **headed chromium launches only** — an engine-level escape hatch for Chromium policies the page stack cannot override (e.g. Local Network Access enforcement against a LAN-hosted console). Apart from the sandbox setting, the headless pool keeps stock launch defaults by design, firefox/webkit launches never receive the flags, and CDP attachment (operator attach or `cdpEndpoint`) cannot apply launch flags at all — the service logs a warning at engine construction if the variable is set in those cases. |
+| `AGENTBROWSER_CHROMIUM_ARGS` | service (Playwright engine) | **Security-relevant** (ADR-024 §4: trusted operator input that changes what the browser may do). Extra Chromium launch flags, space-separated, appended to **headed chromium launches only** — an engine-level escape hatch for Chromium policies the page stack cannot override (e.g. Local Network Access enforcement against a LAN-hosted console). Apart from the sandbox setting, the headless pool keeps stock launch defaults by design, firefox/webkit launches never receive the flags, and CDP attachment (operator attach or `cdpEndpoint`) cannot apply launch flags at all — the service logs a warning at engine construction if the variable is set in those cases. With a gateway, flags for proxies, name lookup, WebRTC addresses and QUIC have no effect, and the service says so. `--disable-features` replaces the list that Playwright sets. |
 | `AGENTBROWSER_POLICY_ADMIN_KEY_FILE` | service | Optional, **trusted operator configuration** (ADR-026): a file with one key of 16-128 characters, which may [load a changed policy file](policy.md#changing-it-while-the-service-runs) and nothing else. Requires `AGENTBROWSER_POLICY_FILE`. It must differ from every API and operator key. Not for `AGENTBROWSER_PROFILE=local`, where the operator key does this. Keep the file readable by you alone (`chmod 600`). |
 | `AGENTBROWSER_LOGIN_BROWSER` | service entrypoint | **Trusted operator configuration** (ADR-025): `1` enables the operator login browser and adds the WebRTC IP-handling flag to the shared headless pool's launches. Requires `AGENTBROWSER_OPERATOR_KEYS_FILE` (startup refuses otherwise); hosted deployments refuse the open route. See [use your login safely](use-your-login-safely.md). |
 | `AGENTBROWSER_OPERATOR_KEYS_FILE` | service | **Trusted operator configuration** (ADR-025): a file of `key:tenant` lines authenticating the human operator on operator routes only (login browser, non-act approvals, leases). Exactly one tenant, no overlap with API keys, and API keys must be configured — violations abort startup. The key is never an environment variable value; only its file path is. Keep the file readable by you alone (`chmod 600`); the service warns at startup when it is not. |
@@ -1555,9 +1559,8 @@ including per-engine egress guarantees, is in the
   offers no network interception or console/network event evidence. Driver
   requests have whole-response deadlines, but timeout does not prove an
   action failed to execute and must not trigger an automatic mutation retry.
-- **Obscura** (`engine-obscura`) is experimental, unregistered, and
-  benchmark-only — it cannot be selected by a session, by design; see the
-  Obscura section in [engines.md](engines.md).
+- **Obscura** is an opt-in preview that opens and reads public pages with far less memory than Chromium. Set
+  `AGENTBROWSER_OBSCURA_PATH`; see [engines.md](engines.md#obscura-experimental).
 
 ## Scoped origin-context API probes (`page fetch`)
 
