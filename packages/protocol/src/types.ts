@@ -267,6 +267,8 @@ export interface EngineCapabilities {
   coordinateInput?: boolean;
   /** ADR-030: scoped origin-context API probes (prepareFetch + fetch action). */
   pageFetch?: boolean;
+  /** Can make sure that an action works the named control and no other. */
+  exactTarget?: boolean;
   requestHeaderInjection?: boolean;
   userAgentOverride?: boolean;
   supportedObservationModes: ObservationMode[];

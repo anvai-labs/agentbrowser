@@ -2,7 +2,14 @@ import { chromiumSandboxEnabled, explainSandboxFailure } from './chromium-sandbo
 import { CoordinateController } from './coordinate-input.js';
 import { checkDestination } from './destination-check.js';
 import { type SummaryInfo, selectDisclosureRows } from './disclosure-rows.js';
-import { assertPlainOptions, assertTakesText, pressOnly } from './exact-target.js';
+import {
+  assertField,
+  assertNoChoice,
+  assertPlainOptions,
+  assertTakesText,
+  keysOnly,
+  pressOnly,
+} from './exact-target.js';
 import { InFlightRequests } from './in-flight-requests.js';
 import { denyWorkersInDocument } from './worker-document-policy.js';
 /**
@@ -1894,6 +1901,7 @@ export class PlaywrightChromiumEngine implements BrowserEngine {
       // per-session availability is decided at prepareFetch — a session with
       // no engagement scope refuses the probe before input.
       ...(this.supportsPageFetch ? { pageFetch: true } : {}),
+      exactTarget: true,
       ...(this.operatorCdp?.allowUnenforcedEgress &&
       this.browserFamily === 'chromium' &&
       this.cdpEndpoint === undefined
@@ -6992,7 +7000,7 @@ class PlaywrightPage implements EnginePage {
     };
     assertOrigin();
     const press = (target: ElementHandle, run: () => Promise<void>) =>
-      action.exactTarget ? pressOnly(target, run) : run();
+      action.exactTarget ? pressOnly(target, run, action.exactTarget) : run();
     onDispatch();
     // Execute action based on type. Targeted actions go through the ref
     // store, addressing elements semantically; selectors never appear.
@@ -7048,6 +7056,7 @@ class PlaywrightPage implements EnginePage {
       }
       case 'fill': {
         const locator = this.locatorFor(targetRef(action));
+        if (action.exactTarget) await assertField(locator);
         const expected = action.expectValue;
         if (expected !== undefined && typeof expected !== 'string')
           throw new EngineError('INVALID_REQUEST', 'expectValue must be a string');
@@ -7264,11 +7273,17 @@ class PlaywrightPage implements EnginePage {
         const locator = action.target ? this.locatorFor(targetRef(action)) : undefined;
         let delivered = 0;
         try {
-          for (let i = 0; i < count; i += 1) {
-            assertOrigin();
-            await (locator ?? this.page.keyboard).press(String(action.key));
-            delivered += 1;
-          }
+          const pressAll = async () => {
+            for (let i = 0; i < count; i += 1) {
+              assertOrigin();
+              await (locator ?? this.page.keyboard).press(String(action.key));
+              delivered += 1;
+            }
+          };
+          if (action.exactTarget && locator) {
+            await assertNoChoice(locator, String(action.key));
+            await keysOnly(locator, pressAll, action.exactTarget);
+          } else await pressAll();
         } finally {
           // Landed presses mutated the page even if a later press failed:
           // bump so stale refs cannot be trusted after a partial run.
@@ -7321,8 +7336,9 @@ class PlaywrightPage implements EnginePage {
         const exact = action.exactTarget ? locator : undefined;
         if (exact) {
           // Before anything that would end an approval for this state of the page.
+          await assertField(exact);
           await exact.focus();
-          await assertTakesText(exact, false);
+          await assertTakesText(exact);
         }
         try {
           // focus + keyboard.type is the same event stream Playwright's
@@ -7336,12 +7352,19 @@ class PlaywrightPage implements EnginePage {
           }
           if (action.onOrigin === undefined && !exact)
             await this.page.keyboard.type(text, { delay });
-          else
-            for (const [index, character] of [...text].entries()) {
-              assertOrigin();
-              if (exact) await assertTakesText(exact, index > 0);
-              await this.page.keyboard.type(character, { delay });
-            }
+          else {
+            const typeAll = async () => {
+              for (const character of text) {
+                assertOrigin();
+                if (exact) await assertTakesText(exact);
+                await this.page.keyboard.type(character, { delay });
+              }
+            };
+            // A line break is the Enter key.
+            if (exact && action.exactTarget && /[\r\n]/.test(text))
+              await keysOnly(exact, typeAll, action.exactTarget);
+            else await typeAll();
+          }
         } finally {
           this.bumpRevision();
         }
@@ -7349,6 +7372,7 @@ class PlaywrightPage implements EnginePage {
       }
       case 'clear': {
         const locator = this.locatorFor(targetRef(action));
+        if (action.exactTarget) await assertField(locator);
         await locator.fill('');
         this.bumpRevision();
         break;

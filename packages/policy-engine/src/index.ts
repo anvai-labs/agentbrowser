@@ -9,5 +9,6 @@ export * from './check.js';
 export * from './legacy-authorizer.js';
 export * from './memoized-authorizer.js';
 export * from './policy-file.js';
+export { combineControls } from './ruled-controls.js';
 export * from './shadow-authorizer.js';
 export * from './tenant-binding.js';

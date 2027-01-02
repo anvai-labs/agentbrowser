@@ -20,6 +20,10 @@ export class ShadowAuthorizer implements Authorizer {
     private readonly warn: (message: string) => void = console.warn
   ) {}
 
+  get ruledControls() {
+    return this.deciding.ruledControls;
+  }
+
   /** The shadow's health only; the deciding authorizer has its own. */
   get shadowHealthy(): boolean {
     const health = (this.shadow as { healthy?: boolean }).healthy;

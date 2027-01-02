@@ -24,6 +24,10 @@ export class MemoizedAuthorizer implements Authorizer {
     this.version = inner.version;
   }
 
+  get ruledControls() {
+    return this.inner.ruledControls;
+  }
+
   decide(request: AuthorizationRequest): PolicyDecision {
     const key = JSON.stringify([request.action, request.context]);
     const hit = this.cache.get(key);

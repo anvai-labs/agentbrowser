@@ -16,6 +16,10 @@ export class TenantBindingAuthorizer implements Authorizer {
     this.version = inner.version;
   }
 
+  get ruledControls() {
+    return this.inner.ruledControls;
+  }
+
   decide(request: AuthorizationRequest): ReturnType<Authorizer['decide']> {
     if (this.tenantId === undefined) return this.inner.decide(request);
     // The binding always wins: a caller-supplied tenantId is never trusted.

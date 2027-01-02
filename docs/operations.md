@@ -23,6 +23,19 @@ A rule may carry an optional `id`, which names it as the deciding rule
 unique, and is not `none` or `rule-<n>`, which name unmatched and unnamed rules. An
 invalid id stops the service at startup, naming the rule.
 
+A rule with a `name` or `role`, here or as an `act` rule in a policy file, also covers ways to work that control
+without naming it. This applies only on sites and for actions that such a rule matches:
+
+- An action on an observed element goes ahead, but the browser lets it work that control only. A double-click on a
+  button that turns into another one, or Enter in a form whose button you deny, stops.
+- An action that names no element (`nearText`, or keys without a target), or one on a control with others in or around
+  it, gets the strictest answer that such a rule could give. A human is asked if `deny` is that answer and somebody
+  other than the agent decides; otherwise it is refused. An approval for the named control alone does not cover it.
+- Drop-down options count as controls with the role `option`. Choose them by their visible text, not with keys.
+
+Leave `action` out of a rule to cover every way to use a control. Real Safari cannot check what a click reaches, so
+there only the named element counts. Rules cannot see a handler on plain text, or what page scripts do with a key.
+
 Unknown-risk actions default to `allow` for local automation; select `required`
 for conservative operation. Recognized high-risk effects require confirmation
 unless an operator rule explicitly allows or denies them. Session
